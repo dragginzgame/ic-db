@@ -104,6 +104,59 @@ impl<'de> serde::Deserialize<'de> for QueryCursor {
     }
 }
 
+fn hash_term(hash: &mut Sha256, term: &super::Term<'_>, entity: &EntitySchema) {
+    hash.update([term.field.position as u8, term.comparison as u8]);
+
+    match &term.operand {
+        TermOperand::Literal { bytes, value } => {
+            let mut literal = bytes.as_slice();
+            if let Some(member) = term.field.member {
+                hash.update((u32::MAX - 2).to_le_bytes());
+                hash.update([
+                    member.position() as u8,
+                    u8::from(*value == crate::IndexValue::Absent),
+                ]);
+                literal = &literal[usize::from(term.field.optional(entity))..];
+            }
+            hash.update((literal.len() as u32).to_le_bytes());
+            hash.update(literal);
+        }
+        TermOperand::Member {
+            needle: MemberNeedle::Literal(value),
+            ..
+        } => {
+            let bytes = value.component(false);
+            hash.update((bytes.len() as u32).to_le_bytes());
+            hash.update(bytes);
+        }
+        TermOperand::Length(threshold) => {
+            if let Some(member) = term.field.member {
+                hash.update((u32::MAX - 3).to_le_bytes());
+                hash.update([member.position() as u8]);
+            } else {
+                hash.update((u32::MAX - 1).to_le_bytes());
+            }
+            hash.update(threshold.to_le_bytes());
+        }
+        TermOperand::Field(right)
+        | TermOperand::Member {
+            needle: MemberNeedle::Field(right),
+            ..
+        } => {
+            if term.field.member.is_none() && right.member.is_none() {
+                hash.update(u32::MAX.to_le_bytes());
+                hash.update([right.position as u8]);
+            } else {
+                hash.update((u32::MAX - 4).to_le_bytes());
+                let slot = |field: super::ResolvedField| {
+                    field.member.map_or(u8::MAX, |m| m.position() as u8)
+                };
+                hash.update([slot(term.field), right.position as u8, slot(*right)]);
+            }
+        }
+    }
+}
+
 impl Plan<'_> {
     pub(super) fn bind_cursor(
         &mut self,
@@ -121,56 +174,7 @@ impl Plan<'_> {
         hash.update((self.cursor_prefix_len as u32).to_le_bytes());
         hash.update(&self.prefix[..self.cursor_prefix_len]);
         for term in &self.terms {
-            hash.update([term.field.position as u8, term.comparison as u8]);
-
-            match &term.operand {
-                TermOperand::Literal { bytes, value } => {
-                    let mut literal = bytes.as_slice();
-                    if let Some(member) = term.field.member {
-                        hash.update((u32::MAX - 2).to_le_bytes());
-                        hash.update([
-                            member.position() as u8,
-                            u8::from(*value == crate::IndexValue::Absent),
-                        ]);
-                        literal = &literal[usize::from(term.field.optional(entity))..];
-                    }
-                    hash.update((literal.len() as u32).to_le_bytes());
-                    hash.update(literal);
-                }
-                TermOperand::Member {
-                    needle: MemberNeedle::Literal(value),
-                    ..
-                } => {
-                    let bytes = value.component(false);
-                    hash.update((bytes.len() as u32).to_le_bytes());
-                    hash.update(bytes);
-                }
-                TermOperand::Length(threshold) => {
-                    if let Some(member) = term.field.member {
-                        hash.update((u32::MAX - 3).to_le_bytes());
-                        hash.update([member.position() as u8]);
-                    } else {
-                        hash.update((u32::MAX - 1).to_le_bytes());
-                    }
-                    hash.update(threshold.to_le_bytes());
-                }
-                TermOperand::Field(right)
-                | TermOperand::Member {
-                    needle: MemberNeedle::Field(right),
-                    ..
-                } => {
-                    if term.field.member.is_none() && right.member.is_none() {
-                        hash.update(u32::MAX.to_le_bytes());
-                        hash.update([right.position as u8]);
-                    } else {
-                        hash.update((u32::MAX - 4).to_le_bytes());
-                        let slot = |field: super::ResolvedField| {
-                            field.member.map_or(u8::MAX, |m| m.position() as u8)
-                        };
-                        hash.update([slot(term.field), right.position as u8, slot(*right)]);
-                    }
-                }
-            }
+            hash_term(&mut hash, term, entity);
         }
         // The clause mask records which adjacent terms are joined by OR.
         let clauses = super::or_clause_mask(self.terms.iter().map(|term| term.or_next));

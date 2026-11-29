@@ -30,6 +30,32 @@ as users and mappings in existing fixtures do not prescribe product entities or
 establish application compatibility. The private Toko GitHub repository is a
 separate tier-2 coverage target; the obsolete local checkout is not evidence.
 
+## Query and schema inspection cleanup after 0.42.3
+
+The control was `v0.42.3` (`8064ee1`). Both runs used the same lockfiles, release
+profile, fixture schemas and PocketIC workload. The query-measurement canister
+went from 984,993 to 984,812 uncompressed Wasm bytes (−181). Its code section
+went from 926,661 to 926,479 bytes (−182).
+
+| Matched workload | Observations | Median handler instruction change | Range |
+| --- | ---: | ---: | ---: |
+| Records sorting, including refusals and post-upgrade calls | 54 | +0.009% | −0.001% to +0.173% |
+| Membership, empty text, ordinary scan and blob reads | 16 | −0.012% | −0.022% to +0.037% |
+| Nested-path fixture reads, including indexed and flat controls | 70 | +0.256% | +0.005% to +1.384% |
+| Unindexed nested-path fixtures, descending sort with and without a filter, including the flat control | 16 | +0.037% | +0.008% to +1.134% |
+
+The records sorting calls had a median charged-cycle increase of 0.004%.
+The initial implementation that returned the value to the sorter before
+encoding it cost 0.94% more instructions at the median on those same calls.
+The selected implementation encodes within the field reader's flat or nested
+branch. On the 32-path fixture, a descending sort on the first nested member
+took 847,062 → 847,134 instructions. With a lower-bound filter it took
+830,700 → 840,122 instructions.
+
+`toko-cloc -d 1` counted 93,927 → 93,898 Rust lines across both workspaces,
+including a regression for bounds on distinct children or parents. The library
+and application category went from 18,083 to 18,077 lines.
+
 ## Schema admission and timestamp cleanup after 0.42.2
 
 The control was the working tree after the field codec and membership cleanup below.

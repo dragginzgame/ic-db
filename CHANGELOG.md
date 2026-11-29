@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.42.4] - Unreleased
+
+### 🔄 Changed
+
+- Query planning uses resolved fields to detect empty ranges, and sorting shares nested-field access with predicate evaluation. [Wasm size and query measurements](qualification/README.md#query-and-schema-inspection-cleanup-after-0423)
+
 ## [0.42.3] - 2026-11-29
 
 ### 🔄 Changed

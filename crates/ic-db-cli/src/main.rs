@@ -120,6 +120,16 @@ impl FixtureCalls<'_> {
             .map_err(|e| format!("{e:?}"))?;
         fixture_codec::decode(&reply, id, Direction::Response, MAX_BYTES).map_err(|e| e.to_string())
     }
+    async fn fallible<T: serde::de::DeserializeOwned>(
+        &mut self,
+        kind: CallKind,
+        method: &str,
+        id: u64,
+        request: &(impl serde::Serialize + ?Sized),
+    ) -> Result<T, String> {
+        self.framed::<Result<T, String>>(kind, method, id, request)
+            .await?
+    }
 }
 
 #[derive(Parser)]

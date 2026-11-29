@@ -11,13 +11,10 @@ use ic_db_cli::{
 use ic_host_text::{bordered_table, escape};
 
 async fn count(calls: &mut FixtureCalls<'_>, entity: &str) -> Result<(), String> {
-    let count: Result<u64, String> = calls
-        .framed(CallKind::Query, "cardinality", 148, entity)
+    let count: u64 = calls
+        .fallible(CallKind::Query, "cardinality", 148, entity)
         .await?;
-    println!(
-        "{}",
-        bordered_table(&["count"], &[vec![count?.to_string()]])
-    );
+    println!("{}", bordered_table(&["count"], &[vec![count.to_string()]]));
     Ok(())
 }
 
@@ -63,14 +60,13 @@ async fn entities(calls: &mut FixtureCalls<'_>, json: bool) -> Result<(), String
         name: String,
         columns: usize,
     }
-    let mut summaries: Vec<_> = entities
+    let summaries: Vec<_> = entities
         .into_iter()
         .map(|entity| Summary {
             name: entity.name,
             columns: entity.fields.len(),
         })
         .collect();
-    summaries.sort_by(|a, b| a.name.cmp(&b.name));
 
     if json {
         println!(
@@ -93,8 +89,8 @@ async fn migration(calls: &mut FixtureCalls<'_>, wasm: &[u8]) -> Result<(), Stri
     use ic_db_cli::MigrationAction;
     let mut step = async |action: MigrationAction| -> Result<(bool, Vec<Vec<String>>), String> {
         calls
-            .framed(CallKind::Update, "migration_demo", 142, &action)
-            .await?
+            .fallible(CallKind::Update, "migration_demo", 142, &action)
+            .await
     };
     let (_, rows) = step(MigrationAction::Seed).await?;
     println!(
@@ -179,8 +175,6 @@ async fn query(calls: &mut FixtureCalls<'_>, args: QueryArgs) -> Result<(), Stri
             filters: args.filters.into_filters()?,
         },
     };
-    let result: Result<ConsolePage, String> =
-        calls.framed(CallKind::Query, "query", 3, &request).await?;
     let ConsolePage {
         page: DisplayPage {
             columns,
@@ -190,7 +184,9 @@ async fn query(calls: &mut FixtureCalls<'_>, args: QueryArgs) -> Result<(), Stri
         examined,
         fetched,
         output_bytes: bytes,
-    } = result?;
+    } = calls
+        .fallible(CallKind::Query, "query", 3, &request)
+        .await?;
     let count = rows.len();
     println!("\n{}\n{}", request.entity, bordered_table(&columns, &rows));
     let noun = if count == 1 { "row" } else { "rows" };
@@ -214,8 +210,8 @@ async fn aggregate(calls: &mut FixtureCalls<'_>, args: AggregateArgs) -> Result<
         order: (args.order.order_by, args.order.desc),
     };
     let handle = calls
-        .framed::<Result<Vec<u8>, String>>(CallKind::Update, "aggregate_start", 120, &selection)
-        .await??;
+        .fallible::<Vec<u8>>(CallKind::Update, "aggregate_start", 120, &selection)
+        .await?;
     println!("\n{} — {}", selection.entity, selection.select);
     let mut request = ic_db_cli::RetainedResume {
         selection,
@@ -230,9 +226,8 @@ async fn aggregate(calls: &mut FixtureCalls<'_>, args: AggregateArgs) -> Result<
     // Cleanup also runs after an output/resource refusal. No automatic
     // restart, lost cursor, or client-side aggregation is hidden here.
     let cleanup = calls
-        .framed::<Result<(), String>>(CallKind::Update, "aggregate_cancel", 122, &request.handle)
-        .await
-        .and_then(|result| result);
+        .fallible::<()>(CallKind::Update, "aggregate_cancel", 122, &request.handle)
+        .await;
 
     match (run, cleanup) {
         (Ok(()), result) | (result, Ok(())) => result,
@@ -247,16 +242,15 @@ async fn resume(
     // At most six rows per entity and two groups. A finite host bound
     // prevents transport/progress regressions from looping forever.
     for call in 1..=32 {
-        let result: Result<RetainedProgress, String> = calls
-            .framed(CallKind::Update, "aggregate_resume", 121, request)
-            .await?;
         let RetainedProgress {
             sequence: saved,
             phase,
             examined,
             input_bytes,
             output_bytes,
-        } = result?;
+        } = calls
+            .fallible(CallKind::Update, "aggregate_resume", 121, request)
+            .await?;
         let label = phase.label();
         println!(
             "Call {call}: {label}; sequence {saved}; {examined} examined; {input_bytes} input bytes; {output_bytes} output bytes."

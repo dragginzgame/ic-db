@@ -1,6 +1,6 @@
 //! Named record boundary; field codecs and type rules stay in `field`.
 
-use super::{declaration, field::Field, meta_items, once, text};
+use super::{declaration, field::Field, once, text};
 use proc_macro2::TokenStream;
 use quote::quote;
 
@@ -13,14 +13,7 @@ pub(super) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
         if meta.path().is_ident("name") {
             once(&mut name, text(&meta)?, &meta)?;
         } else if meta.path().is_ident("fields") {
-            once(
-                &mut fields,
-                meta_items(&meta)?
-                    .iter()
-                    .map(Field::parse)
-                    .collect::<syn::Result<Vec<_>>>()?,
-                &meta,
-            )?;
+            once(&mut fields, Field::parse_all(&meta)?, &meta)?;
         } else {
             return Err(syn::Error::new_spanned(
                 meta,

@@ -33,6 +33,7 @@ mod faults;
 mod generation;
 #[cfg(feature = "fault-injection")]
 mod handles;
+mod inspection;
 #[cfg(feature = "aggregate-jobs")]
 mod jobs;
 #[cfg(feature = "query-measurements")]
@@ -52,7 +53,7 @@ mod queries;
 use crate::handles::Database;
 #[cfg(not(feature = "fault-injection"))]
 use ic_db as handles;
-use ic_db::{Batch, Entity, FieldType, Principal};
+use ic_db::{Batch, Entity, Principal};
 use ic_db_qualification_transport as transport;
 use ic_platform_runtime::system;
 use ic_storage::{
@@ -64,10 +65,7 @@ use schema::{
     BinaryObject, Document, Entry, IdentityRow, NarrowNumbers, OptionalLink, RecordsStore,
     WideNumbers,
 };
-use transport::{
-    EntityView, FieldView, IndexView, ReferenceView, SchemaResponse, Status, TypeMemberView,
-    TypeView,
-};
+use transport::{SchemaResponse, Status};
 
 // initialize
 // Initialize the fixture’s stable state at installation.
@@ -212,194 +210,12 @@ fn schema(selected: Option<String>) -> SchemaResponse {
     let entities = description
         .entities
         .iter()
-        .map(|entity| {
-            let fields = entity
-                .fields
-                .iter()
-                .map(|field| {
-                    let (kind, mut info) = type_view(field.value);
-                    if let Some(default) = field.default {
-                        let value = match default {
-                            ic_db::LiteralDefault::Nat(v) => v.to_string(),
-                            ic_db::LiteralDefault::Int(v) => v.to_string(),
-                            ic_db::LiteralDefault::Bool(v) => v.to_string(),
-                            ic_db::LiteralDefault::Text(v) => format!("{v:?}"),
-                            ic_db::LiteralDefault::Blob(v) => console::hex(v),
-                        };
-                        info = joined_info(info, &format!("default {value}"));
-                    }
-                    if let Some(managed) = field.managed {
-                        info = joined_info(
-                            info,
-                            match managed {
-                                ic_db::ManagedTimestamp::CreatedAt => "managed created_at",
-                                ic_db::ManagedTimestamp::UpdatedAt => "managed updated_at",
-                            },
-                        );
-                    }
-
-                    FieldView {
-                        name: field.name.into(),
-                        kind,
-                        optional: field.optional,
-                        info,
-                        reference: field.reference.map(|reference| ReferenceView {
-                            target: {
-                                let target = db
-                                    .schema()
-                                    .entities()
-                                    .iter()
-                                    .find(|target| target.id == reference.entity)
-                                    .unwrap();
-
-                                format!("{}.{}", target.name, target.primary_key)
-                            },
-                            index: entity
-                                .indexes
-                                .iter()
-                                .find(|index| index.id == reference.index)
-                                .map_or(field.name, |index| index.name)
-                                .into(),
-                        }),
-                    }
-                })
-                .collect();
-            let indexes = entity
-                .indexes
-                .iter()
-                .map(|index| IndexView {
-                    name: index.name.into(),
-                    fields: index.fields.iter().map(|name| (*name).into()).collect(),
-                    unique: index.unique,
-                    present_only: index.present_only,
-                })
-                .collect();
-
-            EntityView {
-                name: entity.name.into(),
-                primary: entity.primary_key.into(),
-                fields,
-                indexes,
-            }
-        })
+        .map(|entity| inspection::entity_view(db.schema(), entity))
         .collect();
     let types = description
         .types
         .into_iter()
-        .map(|definition| {
-            let (kind, members) = match &definition.body {
-                ic_db::TypeBody::Checked(rule) => (
-                    "Newtype",
-                    vec![TypeMemberView {
-                        name: "value".into(),
-                        kind: type_view(rule.primitive()).0,
-                        optional: false,
-                        info: format!("{rule:?}"),
-                    }],
-                ),
-                ic_db::TypeBody::Wrapped(value) => {
-                    let label = if matches!(value, FieldType::List { .. }) {
-                        "List"
-                    } else {
-                        "Newtype"
-                    };
-                    let (kind, info) = type_view(*value);
-
-                    (
-                        label,
-                        vec![TypeMemberView {
-                            name: "value".into(),
-                            kind,
-                            optional: false,
-                            info,
-                        }],
-                    )
-                }
-                ic_db::TypeBody::Map {
-                    key,
-                    value,
-                    max_items,
-                } => {
-                    let (key_type, key_info) = type_view(*key);
-                    let (value_type, value_info) = type_view(value.value);
-
-                    (
-                        "Map",
-                        vec![
-                            TypeMemberView {
-                                name: "key".into(),
-                                kind: key_type,
-                                optional: false,
-                                info: joined_info(
-                                    format!("map max {max_items} entries"),
-                                    &key_info,
-                                ),
-                            },
-                            TypeMemberView {
-                                name: "value".into(),
-                                kind: value_type,
-                                optional: value.optional,
-                                info: value_info,
-                            },
-                        ],
-                    )
-                }
-                ic_db::TypeBody::Set { item, max_items } => {
-                    let (kind, info) = type_view(*item);
-
-                    (
-                        "Set",
-                        vec![TypeMemberView {
-                            name: "element".into(),
-                            kind,
-                            optional: false,
-                            info: joined_info(format!("max {max_items} items"), &info),
-                        }],
-                    )
-                }
-                ic_db::TypeBody::Record(fields) => (
-                    "Record",
-                    fields
-                        .iter()
-                        .map(|f| {
-                            let (kind, info) = type_view(f.value);
-
-                            TypeMemberView {
-                                name: f.name.into(),
-                                kind,
-                                optional: f.optional,
-                                info,
-                            }
-                        })
-                        .collect(),
-                ),
-                ic_db::TypeBody::Enum(variants) => (
-                    "Enum",
-                    variants
-                        .iter()
-                        .map(|v| {
-                            let (kind, info) = v.payload.map_or_else(
-                                || ("-".into(), String::new()),
-                                |p| type_view(p.value),
-                            );
-
-                            TypeMemberView {
-                                name: v.name.into(),
-                                kind,
-                                optional: v.payload.is_some_and(|p| p.optional),
-                                info,
-                            }
-                        })
-                        .collect(),
-                ),
-            };
-
-            TypeView {
-                name: definition.name.into(),
-                kind: kind.into(),
-                members,
-            }
-        })
+        .map(inspection::named_type_view)
         .collect();
 
     SchemaResponse {
@@ -2839,55 +2655,6 @@ type OptionalRead = (Result<Vec<u64>, u8>, Vec<(Option<u64>, u64)>);
 
 // Optional relationships share the product batch; these are private probe controls.
 type OptionalLinks = Vec<(u64, Option<u64>)>;
-
-// Inspection projection only: names and constraints stay separate from terminal layout.
-fn type_view(value: FieldType) -> (String, String) {
-    match value {
-        FieldType::List { item, max_items } => {
-            let (kind, info) = type_view(*item);
-            let item_info = if info.is_empty() {
-                info
-            } else {
-                format!("item {info}")
-            };
-
-            (
-                format!("List<{kind}>"),
-                joined_info(format!("max {max_items} items"), &item_info),
-            )
-        }
-        FieldType::Named(link) => (link.name.into(), String::new()),
-        FieldType::Text { max_bytes } => ("Text".into(), format!("max {max_bytes} bytes")),
-        FieldType::Blob { max_bytes } => ("Blob".into(), format!("max {max_bytes} bytes")),
-        FieldType::Principal => ("Principal".into(), "max 29 bytes".into()),
-        FieldType::Subaccount => ("Subaccount".into(), "32 bytes".into()),
-        FieldType::Date => ("Date".into(), "4 bytes; days; 0000–9999".into()),
-        FieldType::Timestamp => ("Timestamp".into(), "8 bytes; Unix milliseconds".into()),
-        FieldType::Decimal { scale } => {
-            ("Decimal".into(), format!("17 bytes; scale {scale}; exact"))
-        }
-        FieldType::Duration => (
-            "Duration".into(),
-            "8 bytes; nonnegative milliseconds".into(),
-        ),
-        FieldType::Ulid => ("Ulid".into(), "16 bytes".into()),
-        FieldType::Account => (
-            "Account".into(),
-            "owner max 29 bytes; subaccount 32 bytes".into(),
-        ),
-        scalar => (format!("{scalar:?}"), String::new()),
-    }
-}
-
-fn joined_info(bound: String, nested: &str) -> String {
-    if bound.is_empty() {
-        nested.to_owned()
-    } else if nested.is_empty() {
-        bound
-    } else {
-        format!("{bound}; {nested}")
-    }
-}
 
 type WideRow = (u64, Option<[u8; 32]>, [u8; 32]);
 

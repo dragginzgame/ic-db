@@ -65,13 +65,27 @@ impl ResolvedField {
         values: &[IndexValue<'a>],
         spans: &[(u16, u16)],
     ) -> Result<IndexValue<'a>, Error> {
+        self.with_value(entity, bytes, values, spans, |value, _| value)
+    }
+
+    #[inline(always)]
+    pub fn with_value<'a, R>(
+        &self,
+        entity: &crate::EntitySchema,
+        bytes: &'a [u8],
+        values: &[IndexValue<'a>],
+        spans: &[(u16, u16)],
+        apply: impl FnOnce(IndexValue<'a>, bool) -> R,
+    ) -> Result<R, Error> {
+        let optional = entity.fields[self.position].optional;
         if let Some(member) = self.member {
-            member.read(
+            let value = member.read(
                 crate::codec::field_span(bytes, spans[self.position]),
-                entity.fields[self.position].optional,
-            )
+                optional,
+            )?;
+            Ok(apply(value, optional || member.field().optional))
         } else {
-            Ok(values[self.position])
+            Ok(apply(values[self.position], optional))
         }
     }
 }

@@ -118,7 +118,11 @@ impl Field {
         }
     }
 
-    pub fn parse(meta: &Meta) -> syn::Result<Self> {
+    pub fn parse_all(meta: &Meta) -> syn::Result<Vec<Self>> {
+        meta_items(meta)?.iter().map(Self::parse).collect()
+    }
+
+    fn parse(meta: &Meta) -> syn::Result<Self> {
         if !meta.path().is_ident("field") {
             return Err(syn::Error::new_spanned(meta, "expected field(...)"));
         }
@@ -203,32 +207,24 @@ impl Field {
     }
 
     pub fn index_operand(&self, ident: &syn::Ident, optional: bool) -> TokenStream {
-        if let Kind::Named(_, indirect) = &self.kind {
-            return match (optional, indirect) {
-                (true, true) => {
-                    quote!(row.#ident.as_deref().map(::ic_db::IndexValue::from).unwrap_or(::ic_db::IndexValue::Absent))
-                }
-                (true, false) => {
-                    quote!(row.#ident.as_ref().map(::ic_db::IndexValue::from).unwrap_or(::ic_db::IndexValue::Absent))
-                }
-                (false, true) => quote!(::ic_db::IndexValue::from(row.#ident.as_ref())),
-                (false, false) => quote!(::ic_db::IndexValue::from(&row.#ident)),
-            };
-        }
-
         if optional {
-            if matches!(self.kind, Kind::Text(_) | Kind::Blob(_)) {
-                quote!(row.#ident.as_deref().map(::ic_db::IndexValue::from).unwrap_or(::ic_db::IndexValue::Absent))
-            } else {
-                quote!(row.#ident.map(::ic_db::IndexValue::from).unwrap_or(::ic_db::IndexValue::Absent))
-            }
-        } else if matches!(self.kind, Kind::Text(_)) {
-            quote!(::ic_db::IndexValue::from(row.#ident.as_str()))
-        } else if matches!(self.kind, Kind::Blob(_)) {
-            quote!(::ic_db::IndexValue::from(row.#ident.as_slice()))
-        } else {
-            quote!(::ic_db::IndexValue::from(row.#ident))
+            let value = match self.kind {
+                Kind::Named(_, true) | Kind::Text(_) | Kind::Blob(_) => {
+                    quote!(row.#ident.as_deref())
+                }
+                Kind::Named(_, false) => quote!(row.#ident.as_ref()),
+                _ => quote!(row.#ident),
+            };
+            return quote!(#value.map(::ic_db::IndexValue::from).unwrap_or(::ic_db::IndexValue::Absent));
         }
+        let value = match self.kind {
+            Kind::Named(_, true) => quote!(row.#ident.as_ref()),
+            Kind::Named(_, false) => quote!(&row.#ident),
+            Kind::Text(_) => quote!(row.#ident.as_str()),
+            Kind::Blob(_) => quote!(row.#ident.as_slice()),
+            _ => quote!(row.#ident),
+        };
+        quote!(::ic_db::IndexValue::from(#value))
     }
 
     pub fn rust_type(&self) -> TokenStream {

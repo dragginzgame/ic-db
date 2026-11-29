@@ -48,14 +48,10 @@ impl Collection {
         // value. Its leading components suffice for both ranking and equality.
         for term in order.iter().take(self.prefix_len.unwrap_or(order.len())) {
             let start = key.len();
-            let field = &term.field;
-            let optional = entity.fields[field.position].optional;
-            if let Some(member) = field.member {
-                let value = field.read(entity, bytes, values, spans)?;
-                value.append_component(optional || member.field().optional, key);
-            } else {
-                values[field.position].append_component(optional, key);
-            }
+            term.field
+                .with_value(entity, bytes, values, spans, |value, optional| {
+                    value.append_component(optional, key)
+                })?;
             if key.len() > MAX_COMPARISON_KEY {
                 return Err(Error::Limit);
             }

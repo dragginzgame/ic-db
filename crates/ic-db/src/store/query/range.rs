@@ -86,9 +86,9 @@ impl Endpoint {
     }
 }
 
-fn literal<'a>(term: &'a Term<'_>) -> Option<(&'a [u8], bool)> {
+fn literal<'a>(term: &'a Term<'_>) -> Option<&'a [u8]> {
     match &term.operand {
-        TermOperand::Literal { bytes, value } => Some((bytes, *value == crate::IndexValue::Absent)),
+        TermOperand::Literal { bytes, .. } => Some(bytes),
         _ => None,
     }
 }
@@ -121,7 +121,7 @@ fn bound_operand<'a>(
                 .then_some((Comparison::Eq, key)));
         }
     }
-    let Some((bytes, _)) = literal(term) else {
+    let Some(bytes) = literal(term) else {
         return Ok(None);
     };
     let operand = match term.comparison {
@@ -274,15 +274,12 @@ fn complete_key_run<'a>(mut current: &'a [u8], high: &[u8], clause: &'a [Term]) 
         let Some(pivot) = current.iter().rposition(|&byte| byte != u8::MAX) else {
             return false;
         };
-        let next = clause
-            .iter()
-            .filter_map(|term| literal(term).map(|(key, _)| key))
-            .find(|key| {
-                key.len() == current.len()
-                    && key[..pivot] == current[..pivot]
-                    && key[pivot] == current[pivot] + 1
-                    && key[pivot + 1..].iter().all(|&byte| byte == 0)
-            });
+        let next = clause.iter().filter_map(literal).find(|key| {
+            key.len() == current.len()
+                && key[..pivot] == current[..pivot]
+                && key[pivot] == current[pivot] + 1
+                && key[pivot + 1..].iter().all(|&byte| byte == 0)
+        });
         let Some(next) = next else { return false };
         current = next;
     }
@@ -358,22 +355,23 @@ pub(super) fn preserves_primary_bounds(
 pub(super) fn empty_input(entity: &EntitySchema, request: &Request<'_>, plan: &Plan<'_>) -> bool {
     if plan.terms.len() >= 2 {
         let endpoints = |inclusive, strict| {
-            plan.clauses()
-                .zip(request.clauses())
-                .filter_map(move |(terms, predicates)| {
-                    let [term] = terms else { return None };
-                    if term.comparison != inclusive && term.comparison != strict {
-                        return None;
-                    }
-                    let (key, false) = literal(term)? else {
-                        return None;
-                    };
-                    Some((predicates.first()?, key))
-                })
+            plan.clauses().filter_map(move |clause| {
+                let [term] = clause else { return None };
+                if term.comparison != inclusive && term.comparison != strict {
+                    return None;
+                }
+                let TermOperand::Literal { bytes, value } = &term.operand else {
+                    return None;
+                };
+                (*value != crate::IndexValue::Absent).then_some((term, bytes, *value))
+            })
         };
-        for (lower, start) in endpoints(Comparison::Ge, Comparison::Gt) {
-            for (upper, end) in endpoints(Comparison::Le, Comparison::Lt) {
-                if lower.field != upper.field {
+        for (lower, start, low) in endpoints(Comparison::Ge, Comparison::Gt) {
+            for (upper, end, high) in endpoints(Comparison::Le, Comparison::Lt) {
+                if lower.field.position != upper.field.position
+                    || lower.field.member.map(|m| m.position())
+                        != upper.field.member.map(|m| m.position())
+                {
                     continue;
                 }
                 let strict_lower = lower.comparison == Comparison::Gt;
@@ -382,12 +380,7 @@ pub(super) fn empty_input(entity: &EntitySchema, request: &Request<'_>, plan: &P
                     return true;
                 }
                 // An open interval between consecutive discrete values is empty.
-                if strict_lower
-                    && strict_upper
-                    && let (super::QueryOperand::Literal(low), super::QueryOperand::Literal(high)) =
-                        (lower.operand, upper.operand)
-                    && super::consecutive_values(low, high)
-                {
+                if strict_lower && strict_upper && super::consecutive_values(low, high) {
                     return true;
                 }
             }

@@ -157,6 +157,42 @@ struct Index {
     present_only: bool,
 }
 
+impl Index {
+    fn parse(meta: &Meta) -> syn::Result<Self> {
+        let mut index_name = None;
+        let mut names = None;
+        let mut unique = false;
+        let mut present_only = false;
+        for part in meta_items(meta)? {
+            if part.path().is_ident("name") {
+                once(&mut index_name, text(&part)?, &part)?;
+            } else if part.path().is_ident("fields") {
+                once(&mut names, fields(&part)?, &part)?;
+            } else if part.path().is_ident("field") {
+                once(&mut names, vec![text(&part)?], &part)?;
+            } else if matches!(&part, Meta::Path(path) if path.is_ident("unique")) && !unique {
+                unique = true;
+            } else if matches!(&part, Meta::Path(path) if path.is_ident("present_only"))
+                && !present_only
+            {
+                present_only = true;
+            } else {
+                return Err(syn::Error::new_spanned(
+                    part,
+                    "unsupported or duplicate index option",
+                ));
+            }
+        }
+        let fields = names.ok_or_else(|| syn::Error::new_spanned(meta, "index requires fields"))?;
+        Ok(Self {
+            name: index_name.unwrap_or_else(|| fields.join(",")),
+            fields,
+            unique,
+            present_only,
+        })
+    }
+}
+
 // Supply Serde through ic-db even in schema crates without a direct serde dependency.
 fn schema_attrs(attrs: &[syn::Attribute]) -> syn::Result<Tokens> {
     let mut serialize = true;
@@ -346,44 +382,9 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             let key = key.ok_or_else(|| syn::Error::new_spanned(&meta, "pk requires field"))?;
             once(&mut primary, key, &meta)?;
         } else if meta.path().is_ident("fields") {
-            let values = meta_items(&meta)?
-                .iter()
-                .map(Field::parse)
-                .collect::<syn::Result<Vec<_>>>()?;
-            once(&mut authored, values, &meta)?;
+            once(&mut authored, Field::parse_all(&meta)?, &meta)?;
         } else if meta.path().is_ident("index") {
-            let mut index_name = None;
-            let mut names = None;
-            let mut unique = false;
-            let mut present_only = false;
-            for part in meta_items(&meta)? {
-                if part.path().is_ident("name") {
-                    once(&mut index_name, text(&part)?, &part)?;
-                } else if part.path().is_ident("fields") {
-                    once(&mut names, fields(&part)?, &part)?;
-                } else if part.path().is_ident("field") {
-                    once(&mut names, vec![text(&part)?], &part)?;
-                } else if matches!(&part, Meta::Path(path) if path.is_ident("unique")) && !unique {
-                    unique = true;
-                } else if matches!(&part, Meta::Path(path) if path.is_ident("present_only"))
-                    && !present_only
-                {
-                    present_only = true;
-                } else {
-                    return Err(syn::Error::new_spanned(
-                        part,
-                        "unsupported or duplicate index option",
-                    ));
-                }
-            }
-            let fields =
-                names.ok_or_else(|| syn::Error::new_spanned(&meta, "index requires fields"))?;
-            indexes.push(Index {
-                name: index_name.unwrap_or_else(|| fields.join(",")),
-                fields,
-                unique,
-                present_only,
-            });
+            indexes.push(Index::parse(&meta)?);
         } else {
             return Err(syn::Error::new_spanned(meta, "unsupported entity option"));
         }
@@ -431,6 +432,11 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
         .ok_or_else(|| {
             fail("primary key currently requires a non-optional integer, U256, Ulid, Principal, Account or Subaccount")
         })?;
+    if key_field.default.is_some() {
+        return Err(fail(
+            "supplied primary keys cannot declare an insert default",
+        ));
+    }
     let key_type = key_field.rust_type();
     indexes.sort_by(|left, right| left.name.cmp(&right.name));
     if indexes.len() > 8
@@ -588,15 +594,6 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
         .zip(&field_ids)
         .map(|(field, id)| field.validation(id))
         .collect();
-    if authored
-        .iter()
-        .any(|field| field.name == primary && field.default.is_some())
-    {
-        return Err(syn::Error::new_spanned(
-            &item.ident,
-            "supplied primary keys cannot declare an insert default",
-        ));
-    }
     let insert_input = insert::emit(&item, named_fields(), &primary);
     let mut managed_fields = [None, None];
     for (field, id) in authored.iter().zip(&field_ids) {

@@ -742,6 +742,21 @@ fn member_index_binds_both_path_parts_before_reopen() {
         .fetch()
         .unwrap();
     assert_eq!(page.rows[0].id, 1);
+    // Different leaves can satisfy bounds that would contradict on a single field.
+    let lower = ic_db::field_path!(Meter::FIRST, Readings::RIGHT);
+    for upper in [
+        ic_db::field_path!(Meter::SECOND, Readings::RIGHT),
+        ic_db::field_path!(Meter::FIRST, Readings::LEFT),
+    ] {
+        let row = db
+            .query::<Meter>()
+            .gte(lower, 90_u16)
+            .lte(upper, 22_u16)
+            .try_one()
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.id, 0);
+    }
     drop(db);
 
     // Change only the owner's indexed member behind the maintained key.
