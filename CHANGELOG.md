@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.42.3] - Unreleased
+
+### 🔄 Changed
+
+- Local and shared schema builds use one generator. Existing single-store scripts retain their free `compiled()` accessor. Use `build_schema!(module => function)` to generate store constructors from a custom build-script `main`.
+- Schema admission validates index components in one pass, and timestamp parsing reads milliseconds directly. [Fixture size and query measurements](qualification/README.md#schema-admission-and-timestamp-cleanup-after-0422)
+- Schema generation shares each field’s codec expressions and uses canonical discriminants for unit enums. Query planning shares nested field resolution. [Wasm size and membership query costs](qualification/README.md#field-codec-and-membership-cleanup-after-0422)
+
 ## [0.42.2] - 2026-11-29
 
 ### 🔄 Changed

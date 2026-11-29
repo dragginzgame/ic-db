@@ -30,6 +30,34 @@ as users and mappings in existing fixtures do not prescribe product entities or
 establish application compatibility. The private Toko GitHub repository is a
 separate tier-2 coverage target; the obsolete local checkout is not evidence.
 
+## Schema admission and timestamp cleanup after 0.42.2
+
+The control was the working tree after the field codec and membership cleanup below.
+With the same entity roster and release profile, the query fixture shrank from
+985,406 to 984,993 uncompressed Wasm bytes and the retained console from
+1,155,852 to 1,155,439 bytes. Both saved 413 bytes before external optimization.
+
+All 16 PocketIC cases in `make m2-filter-costs` matched on results, keys examined,
+rows fetched and handler instructions. These cases cover membership, empty text,
+ordinary scanning and blob lookups. The native nested-record test covers absent
+parents. The cost of resolving an absent parent was not measured separately.
+
+The local-schema fixture invokes `build_schema!()` and checks the generated
+fingerprint against three independently selected entities. Its 738-byte generated
+Rust file and the shared producer fixture’s 4,600-byte file each matched their
+respective controls byte for byte.
+
+## Field codec and membership cleanup after 0.42.2
+
+The control was the released `v0.42.2` (`30382d9`). Both builds used the same lockfile, entity roster and release profile. The sizes include the combined changes to generated codecs, field resolution and job resume. They measure the whole fixture before external Wasm optimization.
+
+| Records canister build | Wasm before | Wasm after | Change | Code section before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Query measurements | 986,503 | 985,406 | −1,097 | 928,141 → 927,074 |
+| Retained console | 1,157,006 | 1,155,852 | −1,154 | 1,098,295 → 1,097,171 |
+
+The 16 cases in `make m2-filter-costs` returned identical results, keys examined and rows fetched. Handler instructions rose by 0.010% to 0.056%. Each of the four early/late membership count and existence calls used 50 additional instructions. An intermediate build that stored a copy of each typed operand in the candidate used 0.76% to 1.10% more instructions on those four calls than the release. The final candidate borrows both the encoded key and the typed operand for one lifetime. The comparison measured instructions only.
+
 ## Write and maintenance cleanup after 0.42.1
 
 The control includes the preceding query and aggregate cleanup. Both sides used the same entity roster and release profile. The maintenance control was rebuilt before this pass. The query-measurement and retained-console controls are the candidate artifacts from the preceding comparison.

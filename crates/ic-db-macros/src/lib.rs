@@ -446,7 +446,8 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     let mut descriptions = Vec::new();
     let mut encoded_indexes = Vec::new();
     for field in &mut authored {
-        if let Some((_, selected)) = &mut field.reference {
+        if let Some(reference) = &mut field.reference {
+            let selected = &mut reference.index;
             if field.many.is_some() {
                 if selected.is_some() {
                     return Err(fail("list references maintain their own reverse index"));
@@ -550,7 +551,7 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             quote!(::ic_db::__private::IndexComponent { value: #value, optional: #optional })
         });
         if unique {
-            unique_keys.add(&item, index_name, &components, &index.fields);
+            unique_keys.add(&item, index_name, &components);
         }
         encoded_indexes
             .push(quote! { ::ic_db::__private::encode_index(&[#(#operands),*], #present_only) });
@@ -565,7 +566,6 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     let columns = quote::format_ident!("__IcDb{}Columns", name);
     let column_types = ordered.iter().map(|(field, _)| field.rust_type());
     let column_positions = (0..ordered.len()).map(|position| position as u8);
-    let column_reads = ordered.iter().map(|(field, _)| field.read_result());
     let (writes, reads) = field::codecs(ordered.iter().copied());
     let nested_writes: Vec<_> = ordered
         .iter()
@@ -629,8 +629,11 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     };
     let max_row_bytes = max_row_bytes.unwrap_or(4096);
     let membership = membership(name);
-    let reference_checks = authored.iter().filter_map(|field| field.reference.as_ref()).map(|(target,_)| quote! {
-        { fn same_store<T: ::ic_db::Entity<Store = #store>>() {} let _ = same_store::<#target>; }
+    let reference_checks = authored.iter().filter_map(|field| {
+        let target = &field.reference.as_ref()?.target;
+        Some(quote! {
+            { fn same_store<T: ::ic_db::Entity<Store = #store>>() {} let _ = same_store::<#target>; }
+        })
     });
     let list_links = named_fields().filter(|(f, _)| f.reference.is_some() && f.many.is_some()).map(|(f, ident)| {
         let logical = &f.name;
@@ -660,7 +663,7 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             impl ::ic_db::SelectColumns for #name {
                 type Columns = #columns;
                 const COLUMNS: #columns = #columns {
-                    #(#ordered_ids: ::ic_db::Column::new(#column_positions, |reader| #column_reads),)*
+                    #(#ordered_ids: ::ic_db::Column::new(#column_positions, |reader| #reads),)*
                 };
             }
         };
@@ -704,7 +707,7 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
 
             fn decode(bytes: &[u8]) -> Result<Self, ::ic_db::Error> {
                 let mut reader = ::ic_db::__private::Decoder::for_entity(bytes, <Self as ::ic_db::Entity>::SCHEMA)?;
-                let row = Self { #(#reads)* };
+                let row = Self { #(#ordered_ids: (#reads)?,)* };
                 reader.finish()?;
                 #decode_managed
 

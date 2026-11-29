@@ -78,6 +78,12 @@ impl std::error::Error for Error {
     }
 }
 
+impl From<crate::Error> for Error {
+    fn from(error: crate::Error) -> Self {
+        Self::Schema(error)
+    }
+}
+
 ///
 /// EntityDeclaration
 /// Associates a resolved host path with its owning store and executable schema.
@@ -100,13 +106,21 @@ struct StoreDeclaration {
 }
 
 #[derive(Default)]
+enum RegistryState {
+    #[default]
+    Collecting,
+    Sealed,
+    LateRegistration,
+}
+
+#[derive(Default)]
 struct Registry {
     nodes: Vec<EntityDeclaration>,
     stores: Vec<StoreDeclaration>,
     canisters: Vec<&'static str>,
-    sealed: bool,
-    late: bool,
+    state: RegistryState,
 }
+
 impl Registry {
     fn register(&mut self, path: &'static str, store: &'static str, schema: &'static EntitySchema) {
         self.collect(|registry| {
@@ -119,36 +133,16 @@ impl Registry {
     }
 
     fn collect(&mut self, add: impl FnOnce(&mut Self)) {
-        if self.sealed {
-            self.late = true;
-        } else {
-            add(self);
+        match self.state {
+            RegistryState::Collecting => add(self),
+            RegistryState::Sealed | RegistryState::LateRegistration => {
+                self.state = RegistryState::LateRegistration
+            }
         }
-    }
-
-    fn generate(&mut self, source: &str, target: &str) -> Result<String, Error> {
-        let prefix = format!("{source}::");
-        if !self
-            .nodes
-            .iter()
-            .any(|entity| entity.path.starts_with(&prefix))
-        {
-            return Err(Error::EmptyModule);
-        }
-        let (_, stores) = self.ownership(&prefix)?;
-        if stores.len() != 1 {
-            return Err(Error::Ownership(format!(
-                "{source} requires one local store; use the producer-owned build for multiple stores"
-            )));
-        }
-        self.prepare(source, target)?;
-        let code = self.select_schema(source, None)?.emit(target, "");
-        self.sealed = true;
-        Ok(code)
     }
 
     fn prepare(&mut self, source: &str, target: &str) -> Result<(), Error> {
-        if self.late {
+        if matches!(self.state, RegistryState::LateRegistration) {
             return Err(Error::LateRegistration);
         }
         if source.is_empty() || target.is_empty() {
@@ -164,59 +158,6 @@ impl Registry {
         }
         Ok(())
     }
-
-    fn select_schema(&self, source: &str, store: Option<&str>) -> Result<SelectedSchema, Error> {
-        let prefix = format!("{source}::");
-        let mut selected: Vec<_> = self
-            .nodes
-            .iter()
-            .filter(|entity| store.is_none_or(|store| store == entity.store))
-            .filter_map(|entity| {
-                entity
-                    .path
-                    .strip_prefix(&prefix)
-                    .map(|suffix| (suffix, entity.schema))
-            })
-            .collect();
-        if selected.is_empty() {
-            return Err(Error::EmptyModule);
-        }
-        selected.sort_by_key(|(_, schema)| schema.name);
-        if let Some(pair) = selected
-            .windows(2)
-            .find(|pair| pair[0].1.name == pair[1].1.name)
-        {
-            let [(left, entity), (right, _)] = pair else {
-                unreachable!()
-            };
-            return Err(Error::Ownership(format!(
-                "{left} and {right} both declare entity {}",
-                entity.name
-            )));
-        }
-        let mut reference_error = None;
-        let schema = Schema::admit_schema(
-            &selected
-                .iter()
-                .map(|(_, schema)| *schema)
-                .collect::<Vec<_>>(),
-            |entity, field, target, key| {
-                reference_error = Some(Error::InvalidReference(match key {
-                    Some((key, expected)) => format!(
-                        "{entity}.{} has type {:?} but references {target}.{key}, which requires {expected:?}", field.name, field.value
-                    ),
-                    None => format!(
-                        "{}.{} references {target}, which is missing from the selected schema module {source}", entity, field.name
-                    ),
-                }));
-            },
-        )
-        .map_err(|error| reference_error.unwrap_or(Error::Schema(error)))?;
-        Ok(SelectedSchema {
-            paths: selected.into_iter().map(|(path, _)| path).collect(),
-            fingerprint: schema.fingerprint(),
-        })
-    }
 }
 
 struct SelectedSchema {
@@ -225,8 +166,44 @@ struct SelectedSchema {
 }
 
 impl SelectedSchema {
-    fn emit(&self, target: &str, visibility: &str) -> String {
-        let mut code = String::from(
+    fn admit(
+        source: &str,
+        selected: &mut [(&'static str, &'static EntitySchema)],
+    ) -> Result<Self, Error> {
+        if selected.is_empty() {
+            return Err(Error::EmptyModule);
+        }
+        selected.sort_unstable_by_key(|(path, schema)| (schema.name, *path));
+        if let Some([(left, entity), (right, _)]) = selected
+            .array_windows()
+            .find(|[(_, left), (_, right)]| left.name == right.name)
+        {
+            return Err(Error::Ownership(format!(
+                "{left} and {right} both declare entity {}",
+                entity.name
+            )));
+        }
+        let (paths, entities): (Vec<_>, Vec<_>) = selected.iter().copied().unzip();
+        let schema = Schema::admit_schema(&entities, |entity, field, target, key| {
+            Error::InvalidReference(match key {
+                Some((key, expected)) => format!(
+                    "{entity}.{} has type {:?} but references {target}.{key}, which requires {expected:?}",
+                    field.name, field.value
+                ),
+                None => format!(
+                    "{}.{} references {target}, which is missing from the selected schema module {source}",
+                    entity, field.name
+                ),
+            })
+        })?;
+        Ok(Self {
+            paths,
+            fingerprint: schema.fingerprint(),
+        })
+    }
+
+    fn emit(&self, code: &mut String, target: &str, visibility: &str) {
+        code.push_str(
             "// Generated from the validated host schema; do not edit.\n\
             /// Obtain this root’s validated executable schema.\n",
         );
@@ -248,7 +225,6 @@ impl SelectedSchema {
         )
         .unwrap();
         code.push_str("schema\n}; }\nSCHEMA.with(::std::clone::Clone::clone)\n}\n");
-        code
     }
 }
 
@@ -256,8 +232,7 @@ static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
     nodes: Vec::new(),
     stores: Vec::new(),
     canisters: Vec::new(),
-    sealed: false,
-    late: false,
+    state: RegistryState::Collecting,
 });
 
 /// Register a compiler-produced declaration before the host build's main function.
@@ -292,7 +267,9 @@ pub fn __canister<C: crate::Canister>() {
 /// Build the complete schema declared under `src/<module>` in its owning crate.
 /// Use `build_schema!(model)` in the package-root build script and
 /// `ic_db::include_schema!()` in the library to export typed canister rosters and store constructors.
-/// The no-argument form retains the local canister schema convention.
+/// With an existing build-script main, use `build_schema!(model => build_db_schema)`
+/// and call the generated function. The no-argument form retains the single-store
+/// free `compiled()` accessor.
 /// For a colocated script, `self::schema` selects its sibling module.
 #[macro_export]
 macro_rules! build_schema {
@@ -307,8 +284,9 @@ macro_rules! build_schema {
     (src::$schema:ident => $function:ident) => {
         $crate::build_schema!(@src $schema, $function, false);
     };
-    ($schema:ident) => {
-        $crate::build_schema!(@src $schema, main, true);
+    ($schema:ident) => { $crate::build_schema!($schema => main); };
+    ($schema:ident => $function:ident) => {
+        $crate::build_schema!(@src $schema, $function, true);
     };
     (@src $schema:ident, $function:ident, $owned:literal) => {
         mod src { pub mod $schema; }
@@ -334,13 +312,10 @@ pub fn __build_schema(
     module: &str,
     owned: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let target = format!("crate::{module}");
-    let mut registry = REGISTRY.lock().map_err(|_| Error::Poisoned)?;
-    let assembly = if owned {
-        registry.owned_assembly(source, &target, module)?
-    } else {
-        registry.generate(source, &target)?
-    };
+    let assembly = REGISTRY
+        .lock()
+        .map_err(|_| Error::Poisoned)?
+        .generate(source, module, owned)?;
     write_assembly(&assembly)
 }
 

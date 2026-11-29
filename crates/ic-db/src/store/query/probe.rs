@@ -14,9 +14,9 @@ pub(super) enum MemberProbe {
     ValidateRows,
 }
 
-struct Candidate<'a, 'r, 'v> {
+struct Candidate<'a> {
     key: &'a [u8],
-    value: &'r crate::IndexValue<'v>,
+    value: &'a crate::IndexValue<'a>,
     needs_row: bool,
 }
 
@@ -116,7 +116,7 @@ fn point_members<'a>(
             })
     })?;
     let fixed = super::order::transferred_equality(entity, request, field);
-    let mut members: Vec<Candidate<'_, '_, '_>> = Vec::new();
+    let mut members: Vec<Candidate<'_>> = Vec::new();
     for term in seed {
         let TermOperand::Literal { bytes, value } = &term.operand else {
             return None;

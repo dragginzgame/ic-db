@@ -1,7 +1,7 @@
 //! Retained extrema over the synchronous comparator and shared job lifecycle.
 
 use super::super::Extremum;
-use super::{AggregateJobs, JobHandle, JobStep};
+use super::{AggregateJobs, JobHandle, JobStep, ResumePoint};
 use crate::{Entity, Error, GroupPage, GroupValue, Timestamp, Value, store::Query};
 use ic_storage::Memory;
 
@@ -67,7 +67,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         observe!(resume, {
             let admitted = self.group_extremum_plan::<K, R>(Extremum::Min)?;
 
-            self.resume_group_value(jobs, handle, sequence, now, admitted)
+            self.resume_group_value(jobs, handle, ResumePoint { sequence, now }, admitted)
         })
     }
 
@@ -87,7 +87,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         observe!(resume, {
             let admitted = self.group_extremum_plan::<K, R>(Extremum::Max)?;
 
-            self.resume_group_value(jobs, handle, sequence, now, admitted)
+            self.resume_group_value(jobs, handle, ResumePoint { sequence, now }, admitted)
         })
     }
 
@@ -150,7 +150,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         observe!(resume, {
             let admitted = self.extremum_plan::<R>(Extremum::Min)?;
 
-            self.resume_value(jobs, handle, sequence, now, admitted)
+            self.resume_value(jobs, handle, ResumePoint { sequence, now }, admitted)
         })
     }
 
@@ -169,7 +169,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         observe!(resume, {
             let admitted = self.extremum_plan::<R>(Extremum::Max)?;
 
-            self.resume_value(jobs, handle, sequence, now, admitted)
+            self.resume_value(jobs, handle, ResumePoint { sequence, now }, admitted)
         })
     }
 }

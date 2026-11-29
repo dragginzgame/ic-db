@@ -220,6 +220,60 @@ pub struct EntitySchema {
 }
 
 impl EntitySchema {
+    fn encode_indexes(&self, bytes: &mut Vec<u8>) -> Result<(), Error> {
+        bytes.extend((self.indexes.len() as u32).to_le_bytes());
+        let mut index_ids = BTreeSet::new();
+        for index in self.indexes {
+            if index.id != handle(index.name)
+                || !index_ids.insert(index.id)
+                || index.fields.is_empty()
+                || index.fields.len() > 4
+            {
+                return Err(Error::InvalidSchema);
+            }
+            let mut fields = BTreeSet::new();
+            let mut has_optional = false;
+            name(bytes, index.name)?;
+            bytes.push(u8::from(index.unique) | (u8::from(index.present_only) << 1));
+            bytes.extend((index.fields.len() as u32).to_le_bytes());
+            for field in index.fields {
+                if !fields.insert(field) {
+                    return Err(Error::InvalidSchema);
+                }
+                if let Some(declared) = self.field_by_name(field) {
+                    has_optional |= declared.optional;
+                    if !key::supports(declared.value) {
+                        return Err(Error::InvalidSchema);
+                    }
+                    name(bytes, field)?;
+                } else {
+                    let (parent, member) = self.record_member(field).ok_or(Error::InvalidSchema)?;
+                    let parent = &self.fields[parent];
+                    let leaf = member.field();
+                    if index.unique || index.fields.len() != 1 {
+                        return Err(Error::InvalidSchema);
+                    }
+                    // Outside the 1..=64 length domain of a flat field. Each path part
+                    // owns its own frame, including when the index has an explicit name.
+                    bytes.extend(u32::MAX.to_le_bytes());
+                    name(bytes, parent.name)?;
+                    name(bytes, leaf.name)?;
+                }
+            }
+            if index.present_only != (index.unique && has_optional) {
+                return Err(Error::InvalidSchema);
+            }
+        }
+        if self
+            .indexes
+            .windows(2)
+            .any(|pair| pair[0].name >= pair[1].name)
+        {
+            return Err(Error::InvalidSchema);
+        }
+        Ok(())
+    }
+
     pub(crate) fn primary_position(&self) -> Option<usize> {
         self.field_position(self.primary_key)
     }
@@ -247,11 +301,9 @@ impl EntitySchema {
 
     pub(crate) fn index_field(&self, name: &str) -> Option<crate::ValueSchema> {
         let resolved = crate::member::ResolvedField::resolve(self, name).ok()?;
-        let field = &self.fields[resolved.position];
-        let leaf = resolved.member.map_or(field, |m| m.field());
 
         Some(crate::ValueSchema {
-            value: leaf.value,
+            value: resolved.leaf(self).value,
             optional: resolved.optional(self),
         })
     }
@@ -432,16 +484,16 @@ impl Schema {
     /// # Errors
     /// Refuses duplicate/invalid identities, fields, keys, indexes or capacity.
     pub fn new(entities: &[&'static EntitySchema]) -> Result<Self, Error> {
-        Self::admit_schema(entities, |_, _, _, _| {})
+        Self::admit_schema(entities, |_, _, _, _| Error::InvalidSchema)
     }
 
     // The host formats reference failures at the same check used by ordinary admission.
-    pub(crate) fn admit_schema(
+    pub(crate) fn admit_schema<E: From<Error>>(
         entities: &[&'static EntitySchema],
-        report_reference: impl FnOnce(&str, &FieldSchema, &str, Option<(&str, FieldType)>),
-    ) -> Result<Self, Error> {
+        reference_error: impl FnOnce(&str, &FieldSchema, &str, Option<(&str, FieldType)>) -> E,
+    ) -> Result<Self, E> {
         if entities.is_empty() || entities.len() > usize::from(MAX_ENTITIES) {
-            return Err(Error::InvalidSchema);
+            return Err(Error::InvalidSchema.into());
         }
         let mut entities = entities.to_vec();
         entities.sort_by_key(|entity| entity.name);
@@ -471,7 +523,7 @@ impl Schema {
                     .windows(2)
                     .any(|pair| pair[0].name >= pair[1].name)
             {
-                return Err(Error::InvalidSchema);
+                return Err(Error::InvalidSchema.into());
             }
             name(&mut bytes, entity.name)?;
             if entity.max_row_bytes != crate::codec::DEFAULT_ROW_BYTES {
@@ -495,9 +547,12 @@ impl Schema {
                     let Some(target) = entities.iter().find(|target| {
                         target.id == reference.entity && target.name == reference.entity_name
                     }) else {
-                        report_reference(entity.name, field, reference.entity_name, None);
-
-                        return Err(Error::InvalidSchema);
+                        return Err(reference_error(
+                            entity.name,
+                            field,
+                            reference.entity_name,
+                            None,
+                        ));
                     };
                     let key_type = target.key_type().map_err(|_| Error::InvalidSchema)?;
                     let referenced_type = match field.value {
@@ -505,14 +560,12 @@ impl Schema {
                         scalar => scalar,
                     };
                     if referenced_type != key_type {
-                        report_reference(
+                        return Err(reference_error(
                             entity.name,
                             field,
                             target.name,
                             Some((target.primary_key, key_type)),
-                        );
-
-                        return Err(Error::InvalidSchema);
+                        ));
                     }
                     if let FieldType::List { max_items, .. } = field.value {
                         list_fanout += max_items;
@@ -520,14 +573,14 @@ impl Schema {
                             || reference.index != handle(field.name)
                             || !list_indexes.insert(reference.index)
                         {
-                            return Err(Error::InvalidSchema);
+                            return Err(Error::InvalidSchema.into());
                         }
                         name(&mut bytes, target.name)?;
                         name(&mut bytes, field.name)?;
                         continue;
                     }
                     if !RowKey::supports(field.value) {
-                        return Err(Error::InvalidSchema);
+                        return Err(Error::InvalidSchema.into());
                     }
                     let index = entity
                         .indexes
@@ -543,63 +596,7 @@ impl Schema {
                 }
             }
             name(&mut bytes, entity.primary_key)?;
-            bytes.extend((entity.indexes.len() as u32).to_le_bytes());
-            let mut index_ids = BTreeSet::new();
-            for index in entity.indexes {
-                if index.id != handle(index.name)
-                    || !index_ids.insert(index.id)
-                    || index.fields.is_empty()
-                    || index.fields.len() > 4
-                {
-                    return Err(Error::InvalidSchema);
-                }
-                let mut fields = BTreeSet::new();
-                let has_optional = index.fields.iter().any(|name| {
-                    entity
-                        .fields
-                        .iter()
-                        .any(|field| field.name == *name && field.optional)
-                });
-                if (index.unique && has_optional && !index.present_only)
-                    || (index.present_only && (!index.unique || !has_optional))
-                {
-                    return Err(Error::InvalidSchema);
-                }
-                name(&mut bytes, index.name)?;
-                bytes.push(u8::from(index.unique) | (u8::from(index.present_only) << 1));
-                bytes.extend((index.fields.len() as u32).to_le_bytes());
-                for field in index.fields {
-                    if !fields.insert(field) {
-                        return Err(Error::InvalidSchema);
-                    }
-                    if let Some(declared) = entity.field_by_name(field) {
-                        if !key::supports(declared.value) {
-                            return Err(Error::InvalidSchema);
-                        }
-                        name(&mut bytes, field)?;
-                    } else {
-                        let (parent, member) =
-                            entity.record_member(field).ok_or(Error::InvalidSchema)?;
-                        let parent = &entity.fields[parent];
-                        let leaf = member.field();
-                        if index.unique || index.fields.len() != 1 {
-                            return Err(Error::InvalidSchema);
-                        }
-                        // Outside the 1..=64 length domain of a flat field. Each path part
-                        // owns its own frame, including when the index has an explicit name.
-                        bytes.extend(u32::MAX.to_le_bytes());
-                        name(&mut bytes, parent.name)?;
-                        name(&mut bytes, leaf.name)?;
-                    }
-                }
-            }
-            if entity
-                .indexes
-                .windows(2)
-                .any(|pair| pair[0].name >= pair[1].name)
-            {
-                return Err(Error::InvalidSchema);
-            }
+            entity.encode_indexes(&mut bytes)?;
         }
         types.encode(&mut bytes)?;
         // Versioned policy trailer only for schemas that declare defaults. Existing
@@ -618,7 +615,7 @@ impl Schema {
             bytes.extend((defaults.len() as u32).to_le_bytes());
             for (entity, field, value) in defaults {
                 if field.name == entity.primary_key {
-                    return Err(Error::InvalidSchema);
+                    return Err(Error::InvalidSchema.into());
                 }
                 name(&mut bytes, entity.name)?;
                 name(&mut bytes, field.name)?;
@@ -639,7 +636,7 @@ impl Schema {
                         || field.name == entity.primary_key
                         || seen[managed.slot()]
                     {
-                        return Err(Error::InvalidSchema);
+                        return Err(Error::InvalidSchema.into());
                     }
                     seen[managed.slot()] = true;
                     policies.push((entity.name, field.name, managed));

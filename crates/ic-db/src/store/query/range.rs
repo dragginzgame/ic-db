@@ -86,15 +86,6 @@ impl Endpoint {
     }
 }
 
-// A physical component names the complete scalar. Siblings share the parent slot.
-fn matches_field(entity: &EntitySchema, term: &Term, path: &str) -> bool {
-    let parent = entity.fields[term.field.position].name;
-    match term.field.member {
-        Some(member) => path.split_once('.') == Some((parent, member.field().name)),
-        None => path == parent,
-    }
-}
-
 fn literal<'a>(term: &'a Term<'_>) -> Option<(&'a [u8], bool)> {
     match &term.operand {
         TermOperand::Literal { bytes, value } => Some((bytes, *value == crate::IndexValue::Absent)),
@@ -111,7 +102,7 @@ fn bound_operand<'a>(
     secondary: bool,
     prefix_len: usize,
 ) -> Result<Option<(Comparison, &'a [u8])>, Error> {
-    if !matches_field(entity, term, field) {
+    if !term.field.matches_path(entity, field) {
         return Ok(None);
     }
     // All present values share the 01 tag on an optional secondary component.
@@ -119,10 +110,7 @@ fn bound_operand<'a>(
         return Ok((prefix_len < crate::MAX_INDEX_KEY_BYTES).then_some((Comparison::Ge, &[1])));
     }
     if let TermOperand::Length(threshold) = &term.operand {
-        let field = term
-            .field
-            .member
-            .map_or(&entity.fields[term.field.position], |m| m.field());
+        let field = term.field.leaf(entity);
         if term
             .comparison
             .empty_length_value(*threshold, field.value)

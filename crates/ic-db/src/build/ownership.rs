@@ -1,12 +1,12 @@
 //! Validate typed ownership and emit the target roster for each canister.
 
-use super::{Error, Registry, StoreDeclaration};
-use std::fmt::Write;
+use super::{Error, Registry, SelectedSchema, StoreDeclaration};
+use std::{collections::BTreeMap, fmt::Write};
 
 type Owners = (Vec<&'static str>, Vec<StoreDeclaration>);
 
 impl Registry {
-    pub(super) fn ownership(&self, subtree: &str) -> Result<Owners, Error> {
+    fn ownership(&self, subtree: &str) -> Result<Owners, Error> {
         let mut canisters: Vec<_> = self
             .canisters
             .iter()
@@ -25,7 +25,7 @@ impl Registry {
             .collect();
         stores.sort_unstable_by_key(|store| (store.canister, store.key, store.path));
         for store in &stores {
-            if !canisters.contains(&store.canister) {
+            if canisters.binary_search(&store.canister).is_err() {
                 return Err(Error::Ownership(format!(
                     "{} names missing canister {}",
                     store.path, store.canister
@@ -46,103 +46,158 @@ impl Registry {
                 )));
             }
         }
-        for declaration in &self.nodes {
-            let entity = declaration.path;
-            let owner = declaration.store;
-            if entity.starts_with(subtree) && !stores.iter().any(|s| s.path == owner) {
-                return Err(Error::Ownership(format!(
-                    "{entity} names missing store {owner}"
-                )));
-            }
-        }
-
         Ok((canisters, stores))
     }
 
-    pub(super) fn owned_assembly(
+    pub(super) fn generate(
         &mut self,
         source: &str,
-        target: &str,
         module: &str,
+        owned: bool,
     ) -> Result<String, Error> {
-        let prefix = format!("::{module}::");
-        let mut members = std::collections::BTreeMap::<String, Vec<String>>::new();
-
         let subtree = format!("{source}::");
-        let mut include = |path: &str| {
-            let name = path.rsplit("::").next().unwrap_or(path);
-            members
-                .entry(name.to_owned())
-                .or_default()
-                .push(format!("{prefix}{path}"));
-        };
-        let qualified = |path: &str| {
-            format!(
-                "{target}::{}",
-                path.strip_prefix(&subtree).expect("selected declaration")
-            )
-        };
+        let target = format!("crate::{module}");
+        if !owned
+            && !self
+                .nodes
+                .iter()
+                .any(|entity| entity.path.starts_with(&subtree))
+        {
+            return Err(Error::EmptyModule);
+        }
         let (canisters, stores) = self.ownership(&subtree)?;
+        let mut entities_by_store: BTreeMap<_, Vec<_>> = stores
+            .iter()
+            .map(|store| (store.path, Vec::new()))
+            .collect();
+        for entity in &self.nodes {
+            if let Some(path) = entity.path.strip_prefix(&subtree) {
+                let members = entities_by_store.get_mut(entity.store).ok_or_else(|| {
+                    Error::Ownership(format!(
+                        "{} names missing store {}",
+                        entity.path, entity.store
+                    ))
+                })?;
+                members.push((path, entity.schema));
+            }
+        }
+        if !owned && stores.len() != 1 {
+            return Err(Error::Ownership(format!(
+                "{source} requires one local store; use the producer-owned build for multiple stores"
+            )));
+        }
+        // Store-owned builds include the allocation's declaration path in diagnostics.
+        let context = |error: Error, path: &str| {
+            if owned {
+                Error::Ownership(format!("{path}: {error}"))
+            } else {
+                error
+            }
+        };
         if let Some(first) = stores.first() {
-            self.prepare(source, target)
-                .map_err(|e| Error::Ownership(format!("{}: {e}", first.path)))?;
+            self.prepare(source, &target)
+                .map_err(|error| context(error, first.path))?;
         }
-        let mut assembly = String::new();
-        for canister in canisters {
-            include(canister.strip_prefix(&subtree).unwrap());
-            let mut entries = String::new();
-            let canister_path = qualified(canister);
-            for (slot, declaration) in stores.iter().filter(|s| s.canister == canister).enumerate()
-            {
-                let StoreDeclaration {
-                    path: store, key, ..
-                } = *declaration;
-                include(store.strip_prefix(&subtree).unwrap());
-                let store_path = qualified(store);
-                let schema = self
-                    .select_schema(source, Some(store))
-                    .map_err(|e| Error::Ownership(format!("{store}: {e}")))?;
-                for path in &schema.paths {
-                    include(path);
-                    writeln!(assembly,
-                        "const _: () = {{ fn member<E: ::ic_db::Entity<Store = {store_path}>>() {{}}
-                         let _ = member::<{target}::{path}>; }};"
-                    )
-                    .unwrap();
-                }
-                let code = schema.emit(target, "pub ");
-                writeln!(assembly, "impl {store_path} {{ {code} }}").unwrap();
-                writeln!(assembly,
-                    "const _: () = {{ fn owner<S: ::ic_db::Store<Canister = {canister_path}>>() {{}}
-                     let _ = owner::<{store_path}>;
-                     assert!(matches!(<{store_path} as ::ic_db::Store>::KEY.as_bytes(), {:?}),
-                         \"store key differs from host\"); }};", key.as_bytes()
-                )
-                .unwrap();
-                writeln!(
-                    assembly,
-                    "impl ::ic_db::MountedStore for {store_path} {{ const SLOT: usize = {slot}; }}"
-                )
-                .unwrap();
-                writeln!(entries,
-                    "::ic_db::CompiledStore {{ key: <{store_path} as ::ic_db::Store>::KEY, schema: {store_path}::compiled }},"
-                ).unwrap();
-            }
-            if entries.is_empty() {
-                return Err(Error::Ownership(format!("{canister} owns no stores")));
-            }
-            writeln!(assembly,"impl ::ic_db::CompiledCanister for {canister_path} {{ const STORES: &'static [::ic_db::CompiledStore] = &[{entries}]; }}").unwrap();
-        }
-
-        println!("cargo::rustc-env=IC_DB_SCHEMA_ROOT={prefix}");
-        for (name, paths) in members {
-            println!(
-                "cargo::rustc-env=IC_DB_SCHEMA_MEMBER_{name}={}",
-                paths.join("|")
-            );
-        }
-
-        self.sealed = true;
+        let schemas = stores
+            .into_iter()
+            .map(|store| {
+                let members = entities_by_store
+                    .get_mut(store.path)
+                    .expect("registered store");
+                let schema = SelectedSchema::admit(source, members)
+                    .map_err(|error| context(error, store.path))?;
+                Ok((store, schema))
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        let assembly = if owned {
+            emit_rosters(&subtree, &target, module, canisters, &schemas)?
+        } else {
+            let mut code = String::new();
+            schemas[0].1.emit(&mut code, &target, "");
+            code
+        };
+        self.state = super::RegistryState::Sealed;
         Ok(assembly)
     }
+}
+
+fn emit_rosters(
+    subtree: &str,
+    target: &str,
+    module: &str,
+    canisters: Vec<&'static str>,
+    schemas: &[(StoreDeclaration, SelectedSchema)],
+) -> Result<String, Error> {
+    let mut assembly = String::new();
+    let prefix = format!("::{module}::");
+    let mut members = BTreeMap::<&str, Vec<String>>::new();
+
+    let mut include = |path: &'static str| {
+        let name = path.rsplit("::").next().unwrap();
+        members
+            .entry(name)
+            .or_default()
+            .push(format!("{prefix}{path}"));
+    };
+    for canister in canisters {
+        let canister_suffix = canister.strip_prefix(subtree).unwrap();
+        include(canister_suffix);
+        let mut entries = String::new();
+        let canister_path = format!("{target}::{canister_suffix}");
+        for (slot, (declaration, schema)) in schemas
+            .iter()
+            .filter(|(store, _)| store.canister == canister)
+            .enumerate()
+        {
+            let StoreDeclaration {
+                path: store, key, ..
+            } = *declaration;
+            let store_suffix = store.strip_prefix(subtree).unwrap();
+            include(store_suffix);
+            let store_path = format!("{target}::{store_suffix}");
+            for path in &schema.paths {
+                include(path);
+                writeln!(
+                    assembly,
+                    "const _: () = {{ fn member<E: ::ic_db::Entity<Store = {store_path}>>() {{}}
+                         let _ = member::<{target}::{path}>; }};"
+                )
+                .unwrap();
+            }
+            write!(assembly, "impl {store_path} {{ ").unwrap();
+            schema.emit(&mut assembly, target, "pub ");
+            assembly.push_str(" }\n");
+            writeln!(
+                assembly,
+                "const _: () = {{ fn owner<S: ::ic_db::Store<Canister = {canister_path}>>() {{}}
+                     let _ = owner::<{store_path}>;
+                     assert!(matches!(<{store_path} as ::ic_db::Store>::KEY.as_bytes(), {:?}),
+                         \"store key differs from host\"); }};",
+                key.as_bytes()
+            )
+            .unwrap();
+            writeln!(
+                assembly,
+                "impl ::ic_db::MountedStore for {store_path} {{ const SLOT: usize = {slot}; }}"
+            )
+            .unwrap();
+            writeln!(entries,
+                    "::ic_db::CompiledStore {{ key: <{store_path} as ::ic_db::Store>::KEY, schema: {store_path}::compiled }},"
+                ).unwrap();
+        }
+        if entries.is_empty() {
+            return Err(Error::Ownership(format!("{canister} owns no stores")));
+        }
+        writeln!(assembly,"impl ::ic_db::CompiledCanister for {canister_path} {{ const STORES: &'static [::ic_db::CompiledStore] = &[{entries}]; }}").unwrap();
+    }
+
+    println!("cargo::rustc-env=IC_DB_SCHEMA_ROOT={prefix}");
+    for (name, paths) in members {
+        println!(
+            "cargo::rustc-env=IC_DB_SCHEMA_MEMBER_{name}={}",
+            paths.join("|")
+        );
+    }
+
+    Ok(assembly)
 }

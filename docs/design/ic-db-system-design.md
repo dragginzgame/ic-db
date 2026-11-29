@@ -405,9 +405,8 @@ The private generator selects a module
 subtree, validates it through the existing `Schema::new`, seals registration and
 emits typed schema assembly with an expected fingerprint. The target compiler
 resolves the emitted types. The target checks their fingerprint when the schema opens.
-For canister-local declarations, `ic_db::build_schema!()` selects `src/schema` in
-the package-root build script. A shared schema crate calls `ic_db::build_schema!(model)` in its own build
-script and `ic_db::include_schema!()` in its library. The generator discovers the declarations in that tree and follows each entity's
+Canister-local and shared schema owners call `ic_db::build_schema!(module)` in the package-root build
+script and `ic_db::include_schema!()` at the crate root. Existing single-store scripts using `build_schema!()` select `src/schema` and receive a free `compiled()` accessor from the same generator. The generator discovers the declarations in that tree and follows each entity's
 typed store link and each store's typed canister link. This restores the
 ownership invariant from IcyDB `6d421e3` (archived generated entity,
 `docs/design/archive/0.61-entity-macro-cleanup/generated.rs`, lines 826–827).
@@ -668,7 +667,7 @@ endpoint is added; production endpoints remain Canic's responsibility.
 
 All-unit enums now support secondary indexes, including optional/boxed fields,
 compound keys and sparse uniqueness. The component is the existing canonical
-one-byte ordinal; optional presence keeps absence distinct from the first variant.
+one-byte ordinal. The macro emits variants in canonical name order, so the Rust discriminant supplies the same ordinal for stored rows and index components. Decoding checks the ordinal against the declared variants. Optional presence keeps absence distinct from the first variant.
 Query operands carry the complete enum definition and refuse another type,
 changed alternatives or invalid ordinals. Declaration reorderings stay compatible.
 Adding an index changes the admitted schema as usual; existing row codecs and

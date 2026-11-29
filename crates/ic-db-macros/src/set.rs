@@ -19,8 +19,7 @@ pub(super) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
     let field = Field::nested("item", kind, false, None);
     let ty = field.rust_type();
     let description = field.type_description();
-    let write = field.encode_with(&quote!(value));
-    let read = field.read_result();
+    let (write, read) = field.codec(&quote!(value));
     let ident = item.ident;
     let visibility = item.vis;
     let attrs = crate::schema_attrs(&item.attrs)?;

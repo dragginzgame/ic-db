@@ -142,14 +142,11 @@ pub(super) fn admit(
         let mut prefix_len = 0;
         while remaining != 0 {
             let field = order.get(prefix_len).ok_or(Error::InvalidQuery)?.field;
-            let parent = entity.fields[field.position].name;
-            let covered = if let Some(member) = field.member {
-                equal_peers(entity, request, |source| {
-                    source.split_once('.') == Some((parent, member.field().name))
-                })
-            } else {
-                (1 << field.position) | equal_peers(entity, request, |source| source == parent)
-            };
+            let mut covered =
+                equal_peers(entity, request, |source| field.matches_path(entity, source));
+            if field.member.is_none() {
+                covered |= 1 << field.position;
+            }
             if varying & covered == 0 {
                 return Err(Error::InvalidQuery);
             }

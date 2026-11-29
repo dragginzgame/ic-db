@@ -221,6 +221,13 @@ impl Encoder {
         self.bytes(value.as_slice())
     }
 
+    pub fn bounded_bytes(&mut self, bytes: &[u8], max: u32) -> Result<(), Error> {
+        if bytes.len() > max as usize {
+            return Err(Error::Limit);
+        }
+        self.bytes(bytes)
+    }
+
     pub fn bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
         // Admit the complete framed payload before allocating output. Length is
         // format-defined u32, never a host-sized integer or an adaptive encoding.
@@ -328,7 +335,7 @@ impl<'a> Decoder<'a> {
         })
     }
 
-    fn skip_field(&mut self, value: FieldType, optional: bool) -> Result<(), Error> {
+    pub(crate) fn skip_field(&mut self, value: FieldType, optional: bool) -> Result<(), Error> {
         if !optional || self.boolean()? {
             self.skip(value)?;
         }

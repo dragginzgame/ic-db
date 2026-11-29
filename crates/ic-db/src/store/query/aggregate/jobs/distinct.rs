@@ -2,7 +2,7 @@
 
 use super::{
     super::{Completed, GroupCount, Query, Reducer, decode_record},
-    AggregateJobs, CountInput, GroupCursor, GroupPage, JobHandle, JobStep,
+    AggregateJobs, CountInput, GroupCursor, GroupPage, JobHandle, JobStep, ResumePoint,
 };
 use crate::{Entity, Error, Timestamp, Value};
 use ic_storage::Memory;
@@ -55,12 +55,18 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
             let query = self.group_page(page_size, after);
             let plan = query.aggregate_plan(Some(K::definition()), true)?;
             let job = query.retained_groups(plan, Reducer::Keys(0), None, None)?;
-            query.resume_groups(jobs, handle, sequence, now, job, |bytes, result| {
-                if !matches!(result, Completed::Key) {
-                    return Err(Error::Corrupt);
-                }
-                decode_record(bytes)
-            })
+            query.resume_groups(
+                jobs,
+                handle,
+                ResumePoint { sequence, now },
+                job,
+                |bytes, result| {
+                    if !matches!(result, Completed::Key) {
+                        return Err(Error::Corrupt);
+                    }
+                    decode_record(bytes)
+                },
+            )
         })
     }
 
@@ -104,8 +110,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
             self.resume_count_job(
                 jobs,
                 handle,
-                sequence,
-                now,
+                ResumePoint { sequence, now },
                 CountInput::Distinct(K::definition()),
             )
         })
@@ -157,8 +162,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
             self.resume_group_count_job::<K>(
                 jobs,
                 handle,
-                sequence,
-                now,
+                ResumePoint { sequence, now },
                 CountInput::Distinct(R::definition()),
             )
         })

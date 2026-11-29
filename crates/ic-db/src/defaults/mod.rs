@@ -37,15 +37,15 @@ impl LiteralDefault {
             (Self::Int(n), FieldType::Int64) => writer.int64((*n).try_into().map_err(invalid)?)?,
             (Self::Int(n), FieldType::Int128) => writer.int128(*n)?,
             (Self::Bool(b), FieldType::Bool) => writer.boolean(*b)?,
-            (Self::Text(s), FieldType::Text { max_bytes }) if s.len() <= max_bytes as usize => {
+            (Self::Text(s), FieldType::Text { max_bytes }) => {
                 writer
-                    .bytes(s.as_bytes())
+                    .bounded_bytes(s.as_bytes(), max_bytes)
                     .map_err(|_| Error::InvalidSchema)?;
             }
-            (Self::Blob(bytes), FieldType::Blob { max_bytes })
-                if bytes.len() <= max_bytes as usize =>
-            {
-                writer.bytes(bytes).map_err(|_| Error::InvalidSchema)?;
+            (Self::Blob(bytes), FieldType::Blob { max_bytes }) => {
+                writer
+                    .bounded_bytes(bytes, max_bytes)
+                    .map_err(|_| Error::InvalidSchema)?;
             }
             _ => return Err(Error::InvalidSchema),
         }

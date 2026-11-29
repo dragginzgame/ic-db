@@ -78,7 +78,11 @@ pub(super) struct Field {
     pub kind: Kind,
     pub optional: bool,
     pub many: Option<u32>,
-    pub reference: Option<(syn::Path, Option<String>)>,
+    pub reference: Option<Reference>,
+}
+pub(super) struct Reference {
+    pub target: syn::Path,
+    pub index: Option<String>,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Management {
@@ -289,7 +293,10 @@ impl Field {
         );
         let reference = match &self.reference {
             None => quote!(None),
-            Some((entity, index)) => {
+            Some(Reference {
+                target: entity,
+                index,
+            }) => {
                 let index = index.as_ref().expect("reverse index was resolved");
 
                 quote!(Some(::ic_db::ReferenceSchema {
@@ -355,32 +362,27 @@ impl Field {
         quote!(if #invalid { return Err(::ic_db::Error::Limit); })
     }
 
-    fn encode(&self, ident: &syn::Ident) -> TokenStream {
-        self.encode_with(&quote!(&self.#ident))
-    }
-
-    pub fn encode_with(&self, value: &TokenStream) -> TokenStream {
-        let write = self.item_codec().0;
-        let write = if let Some(max) = self.many {
-            quote!(writer.list(value, #max, |writer, value| { #write; Ok(()) })?)
+    pub fn codec(&self, value: &TokenStream) -> (TokenStream, TokenStream) {
+        let (write, read) = self.item_codec();
+        let (write, read) = if let Some(max) = self.many {
+            (
+                quote!(writer.list(value, #max, |writer, value| { #write; Ok(()) })?),
+                quote!(reader.list(#max, |reader| #read)),
+            )
         } else {
-            write
+            (write, read)
         };
-
         if self.optional {
-            quote!(match #value {
-                Some(value) => { writer.boolean(true)?; #write; }
-                None => writer.boolean(false)?,
-            })
+            (
+                quote!(match #value {
+                    Some(value) => { writer.boolean(true)?; #write; }
+                    None => writer.boolean(false)?,
+                }),
+                quote!(if reader.boolean()? { (#read).map(Some) } else { Ok(None) }),
+            )
         } else {
-            quote!({ let value = #value; #write; })
+            (quote!({ let value = #value; #write; }), read)
         }
-    }
-
-    fn decode(&self, ident: &syn::Ident) -> TokenStream {
-        let value = self.read_value();
-
-        quote!(#ident: #value,)
     }
 
     fn item_codec(&self) -> (TokenStream, TokenStream) {
@@ -408,13 +410,13 @@ impl Field {
             }
             Kind::Text(max) => {
                 return (
-                    quote!({ if value.len() > #max as usize { return Err(::ic_db::Error::Limit); } writer.bytes(value.as_bytes())? }),
+                    quote!(writer.bounded_bytes(value.as_bytes(), #max)?),
                     quote!(reader.text(#max as usize)),
                 );
             }
             Kind::Blob(max) => {
                 return (
-                    quote!({ if value.len() > #max as usize { return Err(::ic_db::Error::Limit); } writer.bytes(value)? }),
+                    quote!(writer.bounded_bytes(value, #max)?),
                     quote!(reader.blob(#max as usize)),
                 );
             }
@@ -425,29 +427,8 @@ impl Field {
         let method = quote::format_ident!("{method}");
         (quote!(writer.#method(*value)?), quote!(reader.#method()))
     }
-
-    pub fn read_result(&self) -> TokenStream {
-        let item = self.item_codec().1;
-        let read = if let Some(max) = self.many {
-            quote!(reader.list(#max, |reader| #item))
-        } else {
-            item
-        };
-
-        if self.optional {
-            quote!(if reader.boolean()? { (#read).map(Some) } else { Ok(None) })
-        } else {
-            read
-        }
-    }
-
-    pub fn read_value(&self) -> TokenStream {
-        let read = self.read_result();
-
-        quote!((#read)?)
-    }
 }
-fn parse_reference(part: &Meta) -> syn::Result<(syn::Path, Option<String>)> {
+fn parse_reference(part: &Meta) -> syn::Result<Reference> {
     let mut entity = None;
     let mut index = None;
     for option in meta_items(part)? {
@@ -463,12 +444,12 @@ fn parse_reference(part: &Meta) -> syn::Result<(syn::Path, Option<String>)> {
             ));
         }
     }
-    Ok((
-        entity.ok_or_else(|| {
+    Ok(Reference {
+        target: entity.ok_or_else(|| {
             syn::Error::new_spanned(part, "references requires an entity type path")
         })?,
         index,
-    ))
+    })
 }
 
 ///
@@ -657,6 +638,6 @@ pub(super) fn codecs<'a>(
     fields: impl Iterator<Item = (&'a Field, &'a syn::Ident)>,
 ) -> (Vec<TokenStream>, Vec<TokenStream>) {
     fields
-        .map(|(field, id)| (field.encode(id), field.decode(id)))
+        .map(|(field, id)| field.codec(&quote!(&self.#id)))
         .unzip()
 }

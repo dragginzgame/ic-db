@@ -1456,8 +1456,8 @@ impl<'a> Term<'a> {
                     value,
                 }
             }
-            (QueryOperand::Length(length), member) => {
-                let selected = member.map_or(field.value, |m| m.field().value);
+            (QueryOperand::Length(length), _) => {
+                let selected = left.leaf(entity).value;
                 if length_limit(selected).is_none() || !predicate.comparison.is_relational() {
                     return Err(Error::InvalidQuery);
                 }
@@ -1474,10 +1474,8 @@ impl<'a> Term<'a> {
                 {
                     return Err(Error::InvalidQuery);
                 }
-                let right_type =
-                    right_member.map_or(entity.fields[right.position].value, |m| m.field().value);
-                let left_type =
-                    left_member.map_or(member.unwrap_or(field.value), |m| m.field().value);
+                let right_type = right.leaf(entity).value;
+                let left_type = member.unwrap_or_else(|| left.leaf(entity).value);
                 let compatible = left_type == right_type
                     || matches!(
                         (left_type, right_type),

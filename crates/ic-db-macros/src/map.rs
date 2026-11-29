@@ -40,10 +40,8 @@ pub(super) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
     let optional = value.optional;
     let kd = key.type_description();
     let vd = value.type_description();
-    let kw = key.encode_with(&quote!(key));
-    let vw = value.encode_with(&quote!(value));
-    let kr = key.read_result();
-    let vr = value.read_result();
+    let (kw, kr) = key.codec(&quote!(key));
+    let (vw, vr) = value.codec(&quote!(value));
     let ident = item.ident;
     let visibility = item.vis;
     let attrs = crate::schema_attrs(&item.attrs)?;

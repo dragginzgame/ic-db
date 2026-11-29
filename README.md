@@ -1326,10 +1326,10 @@ ic-db = { workspace = true, features = ["build"] }
 In the package-root `build.rs`:
 
 ```rust
-ic_db::build_schema!();
+ic_db::build_schema!(schema);
 ```
 
-If the script already has a `main`, use `ic_db::build_schema!(=> build_db_schema);`
+If the script already has a `main`, use `ic_db::build_schema!(schema => build_db_schema);`
 at module scope and call `build_db_schema()?` from that function.
 
 In `src/lib.rs`, declare the same module and include its validated assembly:
@@ -1339,10 +1339,12 @@ mod schema;
 ic_db::include_schema!();
 ```
 
-Use `compiled()` to obtain the executable schema. Both compilations resolve
-nested declarations through ordinary Rust modules. The explicit local path form is
-`build_schema!(src::schema)`. A build script located beside its declarations
-can select them with `build_schema!(self::schema)`.
+Call `YourStore::compiled()` on the declared store type, or use the canister’s
+`CompiledCanister::STORES` roster to mount its stores.
+
+Existing single-store build scripts can keep `build_schema!()` and their free
+`compiled()` accessor. The same applies to `build_schema!(=> build_db_schema)`,
+the explicit `src::schema` spelling and the colocated `self::schema` spelling.
 
 ## Inspect a compiled store schema
 

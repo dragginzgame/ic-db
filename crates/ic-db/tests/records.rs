@@ -361,6 +361,15 @@ fn schema() -> Schema {
     Schema::new(&[TokenRow::SCHEMA, Entry::SCHEMA]).unwrap()
 }
 
+fn set_manifest_fingerprint(raw: &mut RawMap<impl ic_storage::Memory>, old: &str) {
+    assert_eq!(old.len(), 64);
+    let mut manifest = raw.get(&[0]).unwrap();
+    for i in 0..32 {
+        manifest[8 + i] = u8::from_str_radix(&old[i * 2..i * 2 + 2], 16).unwrap();
+    }
+    raw.insert(vec![0], manifest);
+}
+
 #[test]
 fn by_id_selects_the_declared_primary_key() {
     let runtime = host(VectorMemory::default());
@@ -468,11 +477,7 @@ fn previous_codec_identities_are_refused_without_changing_storage() {
         "0b7e8c6d325ad8572c3bc388975ceebf7d26a03c266ea2e724ecf7b078aac3db",
     ] {
         let mut raw = RawMap::load(runtime.open_memory(&key).unwrap());
-        let mut manifest = raw.get(&[0]).unwrap();
-        for i in 0..32 {
-            manifest[8 + i] = u8::from_str_radix(&old[i * 2..i * 2 + 2], 16).unwrap();
-        }
-        raw.insert(vec![0], manifest);
+        set_manifest_fingerprint(&mut raw, old);
         raw.insert(vec![2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 7], vec![42, 2, 7]);
         drop(raw);
         let before = backing.borrow().clone();
@@ -3629,11 +3634,7 @@ fn earlier_unit_enum_contract_is_refused_without_touching_its_bytes() {
         "20e6f1d4b2c5b8a34fa2b3032c7686c1872302d22934dd9b70a428f373ea0e3e",
     ] {
         let mut raw = RawMap::load(runtime.open_memory(&key).unwrap());
-        let mut manifest = raw.get(&[0]).unwrap();
-        for i in 0..32 {
-            manifest[8 + i] = u8::from_str_radix(&old[i * 2..i * 2 + 2], 16).unwrap();
-        }
-        raw.insert(vec![0], manifest);
+        set_manifest_fingerprint(&mut raw, old);
         drop(raw);
         let before = backing.borrow().clone();
         assert!(matches!(

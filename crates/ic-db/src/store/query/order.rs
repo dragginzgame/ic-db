@@ -775,12 +775,13 @@ fn direct_equality<'a>(
         return Some(value);
     }
     // Member reads return absence before decoding children of an absent record.
+    let parent = std::cell::LazyCell::new(|| {
+        entity
+            .record_member(field)
+            .map(|(slot, _)| entity.fields[slot].name)
+    });
     request.fixed_equalities(entity).find_map(|(name, value)| {
-        let fixes_field = name == field
-            || (value == IndexValue::Absent
-                && entity
-                    .record_member(field)
-                    .is_some_and(|(slot, _)| entity.fields[slot].name == name));
+        let fixes_field = name == field || (value == IndexValue::Absent && *parent == Some(name));
         fixes_field.then_some(value)
     })
 }

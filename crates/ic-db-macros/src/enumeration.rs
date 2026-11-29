@@ -53,7 +53,6 @@ pub(super) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
     let mut reads = Vec::new();
     let ident = item.ident;
     let unit_only = variants.iter().all(|(_, payload)| payload.is_none());
-    let mut arms = Vec::new();
     for (ordinal, (name, payload)) in variants.iter().enumerate() {
         let id: syn::Ident = syn::parse_str(name)?;
         let ordinal = ordinal as u8;
@@ -62,22 +61,25 @@ pub(super) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
             let ty = field.rust_type();
             let value = field.type_description();
             let optional = field.optional;
-            let write = field.encode_with(&quote!(value));
-            let read = field.read_value();
+            let (write, read) = field.codec(&quote!(value));
             declarations.push(quote!(#[doc="Authored payload variant."] #id(#ty)));
             descriptions.push(quote!(::ic_db::VariantSchema {name:#name,payload:Some(::ic_db::ValueSchema {value:#value,optional:#optional})}));
             writes.push(quote!(Self::#id(value) => { writer.nat8(#ordinal)?; #write; }));
-            reads.push(quote!(#ordinal => Ok(Self::#id(#read))));
+            reads.push(quote!(#ordinal => Ok(Self::#id((#read)?))));
         } else {
-            if unit_only {
-                arms.push(quote!(#ident::#id => #ordinal));
-            }
             declarations.push(quote!(#[doc="Authored unit variant."] #id));
             descriptions.push(quote!(::ic_db::VariantSchema {name:#name,payload:None}));
-            writes.push(quote!(Self::#id => writer.nat8(#ordinal)?));
+            if !unit_only {
+                writes.push(quote!(Self::#id => writer.nat8(#ordinal)?));
+            }
             reads.push(quote!(#ordinal => Ok(Self::#id)));
         }
     }
+    let encode = if unit_only {
+        quote!(writer.nat8(*self as u8))
+    } else {
+        quote!({ match self {#(#writes,)*} Ok(()) })
+    };
     let copy = if unit_only {
         quote!(#[derive(Copy, PartialOrd, Ord)])
     } else {
@@ -89,7 +91,7 @@ pub(super) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
                 fn from(value: &#ident) -> Self {
                     Self::UnitEnum {
                         definition: <#ident as ::ic_db::Value>::definition(),
-                        ordinal: match value { #(#arms,)* },
+                        ordinal: *value as u8,
                     }
                 }
             }
@@ -111,7 +113,7 @@ pub(super) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
                 &DEFINITION
             }
 
-            fn encode_into(&self,writer:&mut ::ic_db::__private::Encoder) -> Result<(),::ic_db::Error> { match self {#(#writes,)*} Ok(()) }
+            fn encode_into(&self,writer:&mut ::ic_db::__private::Encoder) -> Result<(),::ic_db::Error> { #encode }
 
             fn decode_from(reader:&mut ::ic_db::__private::Decoder<'_>) -> Result<Self,::ic_db::Error> { match reader.nat8()? {#(#reads,)* _=>Err(::ic_db::Error::Corrupt)} }
         }

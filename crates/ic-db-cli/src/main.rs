@@ -267,7 +267,7 @@ struct QueryArgs {
     filters: FilterArgs,
     /// Opaque hexadecimal continuation from a previous page (not a row ID).
     #[arg(long, value_name="CURSOR", value_parser=parse_cursor)]
-    after: Option<ic_db::QueryCursor>,
+    after: Option<CursorArg>,
     #[arg(long, default_value_t=3, value_parser=clap::value_parser!(u32).range(1..=32))]
     limit: u32,
     #[command(flatten)]
@@ -454,10 +454,13 @@ fn parse_blob(text: &str) -> Result<BlobArg, String> {
         .ok_or_else(|| "expected 0x followed by 0–1024 complete hexadecimal byte pairs".into())
 }
 
-fn parse_cursor(text: &str) -> Result<ic_db::QueryCursor, String> {
+#[derive(Clone, Debug)]
+struct CursorArg(Vec<u8>);
+fn parse_cursor(text: &str) -> Result<CursorArg, String> {
     let bytes = hex_bytes(text, ic_db::QueryCursor::MAX_ENCODED_BYTES)
         .ok_or("expected a hexadecimal query cursor")?;
-    ic_db::QueryCursor::from_bytes(&bytes).map_err(|error| error.to_string())
+    ic_db::QueryCursor::from_bytes(&bytes).map_err(|error| error.to_string())?;
+    Ok(CursorArg(bytes))
 }
 
 fn hex_bytes(digits: &str, max_bytes: usize) -> Option<Vec<u8>> {

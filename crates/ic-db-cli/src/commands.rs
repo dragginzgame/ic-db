@@ -164,7 +164,7 @@ pub(super) async fn execute(
 async fn query(calls: &mut FixtureCalls<'_>, args: QueryArgs) -> Result<(), String> {
     let request = QueryRequest {
         entity: args.entity,
-        cursor: args.after.map(|cursor| cursor.to_bytes()),
+        cursor: args.after.map(|cursor| cursor.0),
         limit: args.limit,
         entity_filters: args.entity_filters,
         order: args.order.order_by,

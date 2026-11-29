@@ -141,7 +141,7 @@ impl Record {
 
 ///
 /// ResumePoint
-/// Caller-supplied retry sequence and message time for a scalar job advance.
+/// Caller-supplied retry sequence and message time for a retained job advance.
 ///
 #[derive(Clone, Copy)]
 struct ResumePoint {
@@ -253,7 +253,12 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         now: Timestamp,
     ) -> Result<JobStep<u64>, Error> {
         observe!(resume, {
-            self.resume_count_job(jobs, handle, sequence, now, CountInput::Rows)
+            self.resume_count_job(
+                jobs,
+                handle,
+                ResumePoint { sequence, now },
+                CountInput::Rows,
+            )
         })
     }
 
@@ -272,7 +277,12 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         now: Timestamp,
     ) -> Result<JobStep<u64>, Error> {
         observe!(resume, {
-            self.resume_count_job(jobs, handle, sequence, now, CountInput::Field(field))
+            self.resume_count_job(
+                jobs,
+                handle,
+                ResumePoint { sequence, now },
+                CountInput::Field(field),
+            )
         })
     }
 
@@ -280,15 +290,14 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         self,
         jobs: &mut AggregateJobs<M>,
         handle: &JobHandle,
-        sequence: u64,
-        now: Timestamp,
+        point: ResumePoint,
         input: CountInput<'_>,
     ) -> Result<JobStep<u64>, Error> {
         let plan = self.aggregate_plan(input.projection(), false)?;
         self.advance_scalar(
             jobs,
             handle,
-            ResumePoint { sequence, now },
+            point,
             &plan,
             |query, plan| query.retained_count_state(plan, input),
             |reducer, _| Ok((reducer.finish(false)?.into_count()?, 8)),
@@ -331,7 +340,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         observe!(resume, {
             let admitted = self.numeric_plan::<R>(None, Operation::Sum)?;
 
-            self.resume_value(jobs, handle, sequence, now, admitted)
+            self.resume_value(jobs, handle, ResumePoint { sequence, now }, admitted)
         })
     }
 
@@ -374,7 +383,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         observe!(resume, {
             let admitted = self.numeric_plan::<R>(None, Operation::Average)?;
 
-            self.resume_value(jobs, handle, sequence, now, admitted)
+            self.resume_value(jobs, handle, ResumePoint { sequence, now }, admitted)
         })
     }
 
@@ -401,15 +410,14 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         self,
         jobs: &mut AggregateJobs<M>,
         handle: &JobHandle,
-        sequence: u64,
-        now: Timestamp,
+        point: ResumePoint,
         admitted: (Plan<'_>, Reducer),
     ) -> Result<JobStep<Option<R>>, Error> {
         let (plan, reducer) = admitted;
         self.advance_scalar(
             jobs,
             handle,
-            ResumePoint { sequence, now },
+            point,
             &plan,
             |_, plan| {
                 let expected = binding(plan, &reducer)?;
@@ -439,8 +447,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
             Accumulator::Scalar(&mut reducer),
             &mut record,
             expected,
-            point.sequence,
-            point.now,
+            point,
         )?;
 
         record.finish_and_save(jobs, handle, changed, limit, || finish(reducer, limit))
@@ -548,8 +555,7 @@ fn prepare<M: Memory>(
     mut accumulator: Accumulator<'_>,
     record: &mut Record,
     expected: [u8; 32],
-    sequence: u64,
-    now: Timestamp,
+    ResumePoint { sequence, now }: ResumePoint,
 ) -> Result<bool, Error> {
     if record.meta.binding != expected || sequence > record.meta.sequence {
         return Err(Error::InvalidJob);

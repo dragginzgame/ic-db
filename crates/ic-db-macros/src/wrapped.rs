@@ -64,12 +64,13 @@ pub(super) fn list(args: TokenStream, item: TokenStream) -> syn::Result<TokenStr
     let vis = item.vis;
     let ty = field.rust_type();
     let desc = field.type_description();
+    let (write, read) = field.codec(&quote!(&self.0));
     let codec = value_impl(
         &ident,
         &name,
         &quote!(::ic_db::TypeBody::Wrapped(#desc)),
-        &field.encode_with(&quote!(&self.0)),
-        &field.read_result(),
+        &write,
+        &read,
     );
 
     Ok(quote! {
@@ -180,11 +181,12 @@ pub(super) fn newtype(args: TokenStream, item: TokenStream) -> syn::Result<Token
         )
     } else {
         let desc = field.type_description();
+        let (write, read) = field.codec(&quote!(&self.0));
         (
             field.rust_type(),
             quote!(::ic_db::TypeBody::Wrapped(#desc)),
-            field.encode_with(&quote!(&self.0)),
-            field.read_result(),
+            write,
+            read,
             quote!(pub),
             quote!(),
         )

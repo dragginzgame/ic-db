@@ -1,6 +1,6 @@
 # Producer-owned schema tree
 
-The [producer build script](producer/build.rs) calls `ic_db::build_schema!(model)`.
+The [producer build script](producer/build.rs) uses `ic_db::build_schema!(model => build_db_schema)` and calls the generated function from `main`.
 Rust compiles [the declarations](producer/src/model/mod.rs) for host collection.
 The generator validates each store and writes a roster per declared canister. Only
 the [producer library](producer/src/lib.rs) includes that output with `ic_db::include_schema!()`. The

@@ -248,7 +248,7 @@ impl Timestamp {
             crate::date::two_digits(&bytes[17..19]).ok_or(TimeParseError::InvalidTimestamp)?;
 
         let mut cursor = 19;
-        let nanoseconds = if bytes.get(cursor) == Some(&b'.') {
+        let milliseconds = if bytes.get(cursor) == Some(&b'.') {
             cursor += 1;
             let start = cursor;
             while bytes.get(cursor).is_some_and(u8::is_ascii_digit) {
@@ -258,12 +258,16 @@ impl Timestamp {
                 return Err(TimeParseError::InvalidTimestamp);
             }
 
-            parse_fractional_nanoseconds(&bytes[start..cursor])?
+            bytes[start..cursor]
+                .iter()
+                .zip([100, 10, 1])
+                .map(|(digit, place)| i64::from(digit - b'0') * place)
+                .sum()
         } else {
             0
         };
-        let (sign, offset_hour, offset_minute) = parse_offset(&bytes[cursor..])?;
-        if hour > 23 || minute > 59 || second > 59 || offset_hour > 23 || offset_minute > 59 {
+        let offset_seconds = parse_offset(&bytes[cursor..])?;
+        if hour > 23 || minute > 59 || second > 59 {
             return Err(TimeParseError::InvalidTimestamp);
         }
         // Four-digit calendar years and a sub-day offset fit comfortably in i64
@@ -273,12 +277,8 @@ impl Timestamp {
             + i64::from(hour) * 3_600
             + i64::from(minute) * 60
             + i64::from(second);
-        let offset_seconds =
-            i64::from(sign) * (i64::from(offset_hour) * 3_600 + i64::from(offset_minute) * 60);
-
         Ok(Self(
-            (local_seconds - offset_seconds) * Self::MILLIS_PER_SEC
-                + i64::from(nanoseconds / 1_000_000),
+            (local_seconds - offset_seconds) * Self::MILLIS_PER_SEC + milliseconds,
         ))
     }
 
@@ -375,36 +375,19 @@ impl SubAssign<Duration> for Timestamp {
     }
 }
 
-fn parse_fractional_nanoseconds(bytes: &[u8]) -> Result<u32, TimeParseError> {
-    let mut value = 0_u32;
-    for byte in bytes.iter().take(9) {
-        let digit = byte
-            .checked_sub(b'0')
-            .filter(|digit| *digit <= 9)
-            .ok_or(TimeParseError::InvalidTimestamp)?;
-        value = value
-            .checked_mul(10)
-            .and_then(|current| current.checked_add(u32::from(digit)))
-            .ok_or(TimeParseError::InvalidTimestamp)?;
-    }
-    for _ in bytes.len().min(9)..9 {
-        value = value
-            .checked_mul(10)
-            .ok_or(TimeParseError::InvalidTimestamp)?;
-    }
-
-    Ok(value)
-}
-
-fn parse_offset(bytes: &[u8]) -> Result<(i8, u8, u8), TimeParseError> {
+fn parse_offset(bytes: &[u8]) -> Result<i64, TimeParseError> {
     match bytes {
-        [b'Z'] => Ok((1, 0, 0)),
-        [sign @ (b'+' | b'-'), hour0, hour1, b':', minute0, minute1] => Ok((
-            if *sign == b'+' { 1 } else { -1 },
-            crate::date::two_digits(&[*hour0, *hour1]).ok_or(TimeParseError::InvalidTimestamp)?,
-            crate::date::two_digits(&[*minute0, *minute1])
-                .ok_or(TimeParseError::InvalidTimestamp)?,
-        )),
+        [b'Z'] => Ok(0),
+        [sign @ (b'+' | b'-'), h0, h1, b':', m0, m1] => {
+            let hours = crate::date::two_digits(&[*h0, *h1])
+                .filter(|h| *h < 24)
+                .ok_or(TimeParseError::InvalidTimestamp)?;
+            let minutes = crate::date::two_digits(&[*m0, *m1])
+                .filter(|m| *m < 60)
+                .ok_or(TimeParseError::InvalidTimestamp)?;
+            let seconds = i64::from(hours) * 3600 + i64::from(minutes) * 60;
+            Ok(if *sign == b'-' { -seconds } else { seconds })
+        }
         _ => Err(TimeParseError::InvalidTimestamp),
     }
 }

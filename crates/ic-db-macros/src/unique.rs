@@ -14,20 +14,14 @@ pub(super) struct Keys {
 }
 
 impl Keys {
-    pub fn add(
-        &mut self,
-        item: &ItemStruct,
-        index: &str,
-        components: &[(&Field, &Ident)],
-        fields: &[String],
-    ) {
+    pub fn add(&mut self, item: &ItemStruct, index: &str, components: &[(&Field, &Ident)]) {
         // Equivalent named indexes share a lookup shape. Indexes arrive in logical name order.
-        if !self.components.insert(fields.to_vec()) {
+        let fields = components.iter().map(|(field, _)| &field.name);
+        if !self.components.insert(fields.clone().cloned().collect()) {
             return;
         }
         let entity = &item.ident;
         let suffix = fields
-            .iter()
             .map(|field| {
                 field
                     .trim_start_matches("r#")

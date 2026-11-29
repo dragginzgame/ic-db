@@ -7,7 +7,8 @@ use super::{
         Query, Reducer, decode_group_count, decode_group_value,
         numeric::{Operation, decode_summary},
     },
-    AggregateJobs, CountInput, GroupPage, JobHandle, JobStep, field_binding, pages, prepare, start,
+    AggregateJobs, CountInput, GroupPage, JobHandle, JobStep, ResumePoint, field_binding, pages,
+    prepare, start,
 };
 use crate::store::read_revision;
 use crate::{Entity, Error, Timestamp, Value};
@@ -90,7 +91,12 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         now: Timestamp,
     ) -> Result<JobStep<GroupPage<GroupCount<K>>>, Error> {
         observe!(resume, {
-            self.resume_group_count_job::<K>(jobs, handle, sequence, now, CountInput::Rows)
+            self.resume_group_count_job::<K>(
+                jobs,
+                handle,
+                ResumePoint { sequence, now },
+                CountInput::Rows,
+            )
         })
     }
 
@@ -110,7 +116,12 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         now: Timestamp,
     ) -> Result<JobStep<GroupPage<GroupCount<K>>>, Error> {
         observe!(resume, {
-            self.resume_group_count_job::<K>(jobs, handle, sequence, now, CountInput::Field(field))
+            self.resume_group_count_job::<K>(
+                jobs,
+                handle,
+                ResumePoint { sequence, now },
+                CountInput::Field(field),
+            )
         })
     }
 
@@ -118,13 +129,12 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         self,
         jobs: &mut AggregateJobs<M>,
         handle: &JobHandle,
-        sequence: u64,
-        now: Timestamp,
+        point: ResumePoint,
         input: CountInput<'_>,
     ) -> Result<JobStep<GroupPage<GroupCount<K>>>, Error> {
         let job = self.group_count_job::<K>(input)?;
 
-        self.resume_groups(jobs, handle, sequence, now, job, decode_group_count)
+        self.resume_groups(jobs, handle, point, job, decode_group_count)
     }
 
     fn group_count_job<K: Value>(&self, input: CountInput<'_>) -> Result<GroupJob<'a>, Error> {
@@ -170,7 +180,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         observe!(resume, {
             let admitted = self.numeric_plan::<R>(Some(K::definition()), Operation::Sum)?;
 
-            self.resume_group_value(jobs, handle, sequence, now, admitted)
+            self.resume_group_value(jobs, handle, ResumePoint { sequence, now }, admitted)
         })
     }
 
@@ -211,7 +221,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         observe!(resume, {
             let admitted = self.numeric_plan::<R>(Some(K::definition()), Operation::Average)?;
 
-            self.resume_group_value(jobs, handle, sequence, now, admitted)
+            self.resume_group_value(jobs, handle, ResumePoint { sequence, now }, admitted)
         })
     }
 
@@ -248,7 +258,13 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     ) -> Result<JobStep<GroupSummaryPage<K, S, A>>, Error> {
         observe!(resume, {
             let job = self.summary_job::<K, S, A>()?;
-            self.resume_groups(jobs, handle, sequence, now, job, decode_summary)
+            self.resume_groups(
+                jobs,
+                handle,
+                ResumePoint { sequence, now },
+                job,
+                decode_summary,
+            )
         })
     }
 
@@ -292,22 +308,20 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         self,
         jobs: &mut AggregateJobs<M>,
         handle: &JobHandle,
-        sequence: u64,
-        now: Timestamp,
+        point: ResumePoint,
         admitted: (Plan<'_>, Reducer),
     ) -> Result<JobStep<GroupPage<GroupValue<K, R>>>, Error> {
         let (plan, reducer) = admitted;
         let job = self.retained_groups(plan, reducer, None, None)?;
 
-        self.resume_groups(jobs, handle, sequence, now, job, decode_group_value)
+        self.resume_groups(jobs, handle, point, job, decode_group_value)
     }
 
     pub(super) fn resume_groups<T>(
         self,
         jobs: &mut AggregateJobs<M>,
         handle: &JobHandle,
-        sequence: u64,
-        now: Timestamp,
+        point: ResumePoint,
         job: GroupJob<'_>,
         decode: fn(&[u8], Completed) -> Result<T, Error>,
     ) -> Result<JobStep<GroupPage<T>>, Error> {
@@ -328,8 +342,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
             Accumulator::Groups(&mut groups),
             &mut record,
             binding,
-            sequence,
-            now,
+            point,
         )?;
 
         record.finish_and_save(jobs, handle, changed, bytes, || {

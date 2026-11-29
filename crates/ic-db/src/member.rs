@@ -40,6 +40,19 @@ impl ResolvedField {
         }
     }
 
+    pub fn leaf(self, entity: &crate::EntitySchema) -> &'static FieldSchema {
+        self.member
+            .map_or(&entity.fields[self.position], |member| member.field())
+    }
+
+    pub fn matches_path(self, entity: &crate::EntitySchema, path: &str) -> bool {
+        let parent = entity.fields[self.position].name;
+        match self.member {
+            Some(member) => path.split_once('.') == Some((parent, member.field().name)),
+            None => path == parent,
+        }
+    }
+
     pub fn optional(self, entity: &crate::EntitySchema) -> bool {
         entity.fields[self.position].optional || self.member.is_some_and(|m| m.field().optional)
     }
@@ -95,9 +108,7 @@ impl RecordMember {
             return Ok(IndexValue::Absent);
         }
         for sibling in &self.fields[..self.position] {
-            if !sibling.optional || reader.boolean()? {
-                reader.skip(sibling.value)?;
-            }
+            reader.skip_field(sibling.value, sibling.optional)?;
         }
         let leaf = self.field();
         if leaf.optional && !reader.boolean()? {
