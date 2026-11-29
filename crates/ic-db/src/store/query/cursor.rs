@@ -173,11 +173,7 @@ impl Plan<'_> {
             }
         }
         // The clause mask records which adjacent terms are joined by OR.
-        let clauses = self
-            .terms
-            .iter()
-            .enumerate()
-            .fold(0_u8, |mask, (i, term)| mask | (u8::from(term.or_next) << i));
+        let clauses = super::or_clause_mask(self.terms.iter().map(|term| term.or_next));
         if clauses != 0 {
             hash.update(b"or-clauses\0");
             hash.update([clauses]);

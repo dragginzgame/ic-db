@@ -129,9 +129,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
 
     fn group_count_job<K: Value>(&self, input: CountInput<'_>) -> Result<GroupJob<'a>, Error> {
         let (plan, reducer) = self.group_count_plan::<K>(input)?;
-        let mut job = self.retained_groups(plan, reducer, None)?;
-        job.binding = field_binding(job.binding, input.field());
-        Ok(job)
+        self.retained_groups(plan, reducer, None, input.field())
     }
 
     /// Retain grouped integer, Decimal or finite float sums with `group_sum`'s exact result types.
@@ -256,15 +254,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
 
     fn summary_job<K: Value, S: Value, A: Value>(&self) -> Result<GroupJob<'a>, Error> {
         let (plan, reducer, sum) = self.summary_plan::<K, S, A>()?;
-        let mut job = self.retained_groups(plan, reducer, Some(sum))?;
-        let mut encoded = Vec::new();
-        crate::schema::encode_type(&mut encoded, sum.value, sum.optional, false)?;
-        let mut hash = Sha256::new();
-        hash.update(b"ic-db:group-summary:v1\0");
-        hash.update(job.binding);
-        hash.update(encoded);
-        job.binding = hash.finalize().into();
-        Ok(job)
+        self.retained_groups(plan, reducer, Some(sum), None)
     }
 
     pub(super) fn start_group_value(
@@ -277,7 +267,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         self.request.groups.admit_start_page()?;
         let (plan, reducer) = admitted;
 
-        let job = self.retained_groups(plan, reducer, None)?;
+        let job = self.retained_groups(plan, reducer, None, None)?;
         self.start_group_job(jobs, now, expires, job)
     }
 
@@ -307,7 +297,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         admitted: (Plan<'_>, Reducer),
     ) -> Result<JobStep<GroupPage<GroupValue<K, R>>>, Error> {
         let (plan, reducer) = admitted;
-        let job = self.retained_groups(plan, reducer, None)?;
+        let job = self.retained_groups(plan, reducer, None, None)?;
 
         self.resume_groups(jobs, handle, sequence, now, job, decode_group_value)
     }
@@ -352,11 +342,12 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         plan: Plan<'p>,
         reducer: Reducer,
         summary_sum: Option<crate::ValueSchema>,
+        count_field: Option<&str>,
     ) -> Result<GroupJob<'p>, Error> {
         let groups = self
             .request
             .admit_groups(E::SCHEMA, &plan, reducer, summary_sum)?;
-        let binding = group_binding(&plan, &groups, self.request.rows)?;
+        let binding = group_binding(&plan, &groups, self.request.rows, count_field)?;
 
         Ok(GroupJob {
             plan,
@@ -366,7 +357,12 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     }
 }
 
-fn group_binding(plan: &Plan<'_>, groups: &Groups, rows: usize) -> Result<[u8; 32], Error> {
+fn group_binding(
+    plan: &Plan<'_>,
+    groups: &Groups,
+    rows: usize,
+    count_field: Option<&str>,
+) -> Result<[u8; 32], Error> {
     let mut hash = Sha256::new();
     match &groups.initial {
         Reducer::Keys(_) => {
@@ -420,16 +416,24 @@ fn group_binding(plan: &Plan<'_>, groups: &Groups, rows: usize) -> Result<[u8; 3
         hash.update(bytes);
     }
     // Preserve conjunction-only bindings; add identity only for actual OR clauses.
-    let clauses = groups
-        .selection
-        .predicates
-        .iter()
-        .enumerate()
-        .fold(0_u8, |mask, (i, term)| mask | (u8::from(term.or_next) << i));
+    let clauses = super::super::super::or_clause_mask(
+        groups.selection.predicates.iter().map(|term| term.or_next),
+    );
     if clauses != 0 {
         hash.update(b"group-or-clauses\0");
         hash.update([clauses]);
     }
 
-    Ok(hash.finalize().into())
+    let binding = hash.finalize().into();
+    Ok(if let Some(sum) = groups.summary_sum {
+        let mut encoded = Vec::new();
+        crate::schema::encode_type(&mut encoded, sum.value, sum.optional, false)?;
+        let mut hash = Sha256::new();
+        hash.update(b"ic-db:group-summary:v1\0");
+        hash.update(binding);
+        hash.update(encoded);
+        hash.finalize().into()
+    } else {
+        field_binding(binding, count_field)
+    })
 }

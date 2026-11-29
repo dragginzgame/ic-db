@@ -44,7 +44,7 @@ shlex = "2.0.1"
 tokio = "1.54.1"
 
 # Tests and tooling
-toko-tooling = "=0.46.9"
+toko-tooling = "=0.46.10"
 
 [workspace.lints.cargo]
 unused_dependencies = "deny"

@@ -1863,6 +1863,9 @@ operand count, sum and average per group. S and A must name the same numeric
 field. Their normal widening and rounding rules apply independently. Frozen
 IcyDB `6d421e3`'s `grouped_fold/bundle/mod.rs` shares grouping across aggregate
 slots. Here a single exact total and denominator suffice for all three results.
+Finalization visits groups in canonical key order and checks each completed
+result against the retained-state limit. Result ordering consumes that stream
+to select output rows, including when the requested limit is already full.
 Summary ordering accepts either key direction or an explicit count, sum or
 rounded average. Equal measures retain ascending canonical key order. Sorting
 precedes output limits and paging. A summary filter names count, sum or rounded average. Chained comparisons

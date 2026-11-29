@@ -114,12 +114,8 @@ impl Literal {
 
     fn value(&self) -> TokenStream {
         match self {
-            Self::Nat(v) => syn::parse_str::<Expr>(&v.to_string())
-                .expect("admitted integer literal")
-                .into_token_stream(),
-            Self::Int(v) => syn::parse_str::<Expr>(&v.to_string())
-                .expect("admitted integer literal")
-                .into_token_stream(),
+            Self::Nat(v) => proc_macro2::Literal::u128_unsuffixed(*v).into_token_stream(),
+            Self::Int(v) => proc_macro2::Literal::i128_unsuffixed(*v).into_token_stream(),
             Self::Bool(v) => quote!(#v),
             Self::Text(v) => quote!(::std::string::String::from(#v)),
             Self::Blob(v) => {
@@ -131,24 +127,20 @@ impl Literal {
     }
 }
 
-pub(super) fn emit(item: &ItemStruct, fields: &[Field], primary: &str) -> syn::Result<TokenStream> {
+pub(super) fn emit<'a>(
+    item: &ItemStruct,
+    fields: impl Clone + Iterator<Item = (&'a Field, &'a syn::Ident)>,
+    primary: &str,
+) -> TokenStream {
     let entity = &item.ident;
     let visibility = &item.vis;
     let input = format_ident!("{}Insert", entity);
-    let authored: Vec<_> = fields
-        .iter()
-        .filter(|field| field.managed.is_none())
-        .collect();
-    let ids = authored
-        .iter()
-        .map(|f| syn::parse_str::<syn::Ident>(&f.name))
-        .collect::<syn::Result<Vec<_>>>()?;
-    let types: Vec<_> = authored.iter().map(|field| field.rust_type()).collect();
-    let all_ids = fields
-        .iter()
-        .map(|f| syn::parse_str::<syn::Ident>(&f.name))
-        .collect::<syn::Result<Vec<_>>>()?;
-    let resolved = fields.iter().zip(&all_ids).map(|(field, id)| {
+    let (ids, types): (Vec<_>, Vec<_>) = fields
+        .clone()
+        .filter(|(field, _)| field.managed.is_none())
+        .map(|(field, id)| (id, field.rust_type()))
+        .unzip();
+    let resolved = fields.map(|(field, id)| {
         if field.managed.is_some() {
             let time = quote!(_time.ok_or(::ic_db::Error::MissingOperationTime)?);
             let value = match &field.kind {
@@ -186,7 +178,7 @@ pub(super) fn emit(item: &ItemStruct, fields: &[Field], primary: &str) -> syn::R
         "\n{input}\nDistinguishes omitted fields from explicit values when inserting `{entity}`.\n"
     );
 
-    Ok(quote! {
+    quote! {
         #[doc = #input_doc]
         #visibility struct #input { #(#ids: Option<#types>,)* }
         impl #entity {
@@ -207,5 +199,5 @@ pub(super) fn emit(item: &ItemStruct, fields: &[Field], primary: &str) -> syn::R
                 Ok(#entity { #(#resolved,)* })
             }
         }
-    })
+    }
 }

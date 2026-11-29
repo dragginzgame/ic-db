@@ -54,7 +54,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
             let page_size = self.request.rows;
             let query = self.group_page(page_size, after);
             let plan = query.aggregate_plan(Some(K::definition()), true)?;
-            let job = query.retained_groups(plan, Reducer::Keys(0), None)?;
+            let job = query.retained_groups(plan, Reducer::Keys(0), None, None)?;
             query.resume_groups(jobs, handle, sequence, now, job, |bytes, result| {
                 if !matches!(result, Completed::Key) {
                     return Err(Error::Corrupt);

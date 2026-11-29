@@ -213,23 +213,29 @@ struct PreparedBatch {
     removes: BTreeSet<StoreKey>,
     writes: BTreeMap<StoreKey, Vec<u8>>,
 }
+enum CommitMode<'a> {
+    Ordinary,
+    Returning(ReturningRow<'a>),
+    IfAbsent {
+        entity: &'a EntitySchema,
+        prefix: &'a [u8],
+    },
+}
 struct ReturningRow<'a> {
     entity: u32,
     key: RowKey,
     decode: &'a mut dyn FnMut(&[u8]) -> Result<(), Error>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum WriteMode {
     Insert,
     Replace,
     Upsert,
+    CopyInsert([Option<crate::Timestamp>; 2]),
 }
 
 enum Kind {
     Put(WriteMode, Vec<u8>, RowInfo),
-    // Only maintenance can construct this; ordinary insert policies stay intact.
-    CopyInsert(Vec<u8>, RowInfo, [Option<crate::Timestamp>; 2]),
     Delete,
 }
 
@@ -301,7 +307,7 @@ impl Batch {
             self.operation_time
                 .get_or_insert_with(crate::Timestamp::now);
         }
-        self.put(row, |bytes, info| Kind::Put(mode, bytes, info))
+        self.put(row, mode)
     }
 
     /// Delete the matching row if present. An absent key has no effect.
@@ -323,11 +329,7 @@ impl Batch {
         )
     }
 
-    fn put<E: Entity>(
-        &mut self,
-        row: &E,
-        kind: impl FnOnce(Vec<u8>, RowInfo) -> Kind,
-    ) -> Result<(), Error> {
+    fn put<E: Entity>(&mut self, row: &E, mode: WriteMode) -> Result<(), Error> {
         let bytes = row.encode()?;
         if bytes.len() > E::SCHEMA.max_row_bytes {
             return Err(Error::Limit);
@@ -337,12 +339,11 @@ impl Batch {
         let info = row.__row_info();
         let key = info.key;
         let len = bytes.len();
-        let kind = kind(bytes, info);
         self.push(
             Mutation {
                 entity: E::SCHEMA,
                 key,
-                kind,
+                kind: Kind::Put(mode, bytes, info),
             },
             len,
         )
@@ -716,7 +717,9 @@ impl<M: Memory> Database<M> {
     /// # Panics
     /// Supplier failures after the first mutation trap; never catch and continue an IC commit.
     pub fn commit(&mut self, batch: Batch) -> Result<(), Error> {
-        observe!(commit, { self.commit_batch(batch, None, None).map(|_| ()) })
+        observe!(commit, {
+            self.commit_batch(batch, CommitMode::Ordinary).map(|_| ())
+        })
     }
 
     /// Insert or replace one row by primary key and return its stored value.
@@ -753,7 +756,7 @@ impl<M: Memory> Database<M> {
                     Ok(())
                 },
             };
-            self.commit_batch(batch, Some(selected), None)?;
+            self.commit_batch(batch, CommitMode::Returning(selected))?;
             Ok(row.expect("commit validated the selected row before publication"))
         })
     }
@@ -771,7 +774,13 @@ impl<M: Memory> Database<M> {
         let row = batch.insert_input(input)?;
         let prefix = index_prefix(entity.id, index.id);
         let applied = observe!(commit, {
-            self.commit_batch(batch, None, Some((entity, &prefix)))
+            self.commit_batch(
+                batch,
+                CommitMode::IfAbsent {
+                    entity,
+                    prefix: &prefix,
+                },
+            )
         })?;
         Ok(if applied {
             crate::InsertOutcome::Inserted(row)
@@ -781,13 +790,8 @@ impl<M: Memory> Database<M> {
     }
 
     // False means the single conditional insert was validated and skipped.
-    fn commit_batch(
-        &mut self,
-        batch: Batch,
-        returning: Option<ReturningRow<'_>>,
-        conflict_target: Option<(&EntitySchema, &[u8])>,
-    ) -> Result<bool, Error> {
-        let Some(prepared) = self.prepare_batch(batch, returning, conflict_target)? else {
+    fn commit_batch(&mut self, batch: Batch, mode: CommitMode<'_>) -> Result<bool, Error> {
+        let Some(prepared) = self.prepare_batch(batch, mode)? else {
             return Ok(false);
         };
         self.apply_batch(prepared);
@@ -797,12 +801,7 @@ impl<M: Memory> Database<M> {
     // Supplier failures during stable writes trap and roll back the IC message.
     fn apply_batch(&mut self, prepared: PreparedBatch) {
         let PreparedBatch { removes, writes } = prepared;
-        let expected = removes.len() as u64;
-        assert_eq!(
-            self.map.remove_many(removes),
-            expected,
-            "prepared removal set changed"
-        );
+        remove_prepared(&mut self.map, removes);
         for (key, value) in writes {
             self.map.insert(key, value);
         }
@@ -811,8 +810,7 @@ impl<M: Memory> Database<M> {
     fn prepare_batch(
         &self,
         batch: Batch,
-        mut returning: Option<ReturningRow<'_>>,
-        conflict_target: Option<(&EntitySchema, &[u8])>,
+        mut mode: CommitMode<'_>,
     ) -> Result<Option<PreparedBatch>, Error> {
         let mut targets = BTreeSet::new();
         let mut removes = BTreeSet::new();
@@ -839,7 +837,7 @@ impl<M: Memory> Database<M> {
             }
             let old = self.map.get(&key);
             match (&mutation.kind, &old) {
-                (Kind::Put(WriteMode::Insert, ..) | Kind::CopyInsert(..), Some(_)) => {
+                (Kind::Put(WriteMode::Insert | WriteMode::CopyInsert(_), ..), Some(_)) => {
                     return Err(Error::Exists);
                 }
                 (Kind::Put(WriteMode::Replace, ..), None) => return Err(Error::Missing),
@@ -848,46 +846,48 @@ impl<M: Memory> Database<M> {
             }
             if mutation.entity.has_managed() {
                 match &mut mutation.kind {
+                    Kind::Put(WriteMode::CopyInsert(expected), bytes, _) => {
+                        if crate::managed::values(mutation.entity, bytes)? != *expected {
+                            return Err(Error::ManagedField);
+                        }
+                    }
                     Kind::Put(mode, bytes, info) => {
                         if crate::managed::save(
                             mutation.entity,
                             bytes,
                             old.as_deref(),
-                            *mode == WriteMode::Upsert,
+                            matches!(mode, WriteMode::Upsert),
                             batch.operation_time.ok_or(Error::MissingOperationTime)?,
                         )? {
                             *info = mutation.entity.inspect_row(bytes)?;
-                        }
-                    }
-                    Kind::CopyInsert(bytes, _, expected) => {
-                        if crate::managed::values(mutation.entity, bytes)? != *expected {
-                            return Err(Error::ManagedField);
                         }
                     }
                     Kind::Delete => {}
                 }
             }
             if let Kind::Put(_, bytes, _) = &mutation.kind
-                && let Some(selected) = returning
-                    .take_if(|row| row.entity == mutation.entity.id && row.key == mutation.key)
+                && let CommitMode::Returning(selected) = &mut mode
+                && selected.entity == mutation.entity.id
+                && selected.key == mutation.key
             {
                 (selected.decode)(bytes)?;
+                mode = CommitMode::Ordinary;
             }
             // Admit complete after-image keys even when the row is a no-op.
             // Retain these buffers for publication instead of encoding twice.
             let mut after_indexes = match &mutation.kind {
-                Kind::Put(_, _, info) | Kind::CopyInsert(_, info, _) => {
-                    index_entries(mutation.entity, info)?
-                }
+                Kind::Put(_, _, info) => index_entries(mutation.entity, info)?,
                 Kind::Delete => Vec::new(),
             };
-            let (_, changed, delta) = match entities.entry(mutation.entity.id) {
+            let pending = match entities.entry(mutation.entity.id) {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::btree_map::Entry::Vacant(entry) => entry.insert((
-                    read_entity_state(&self.map, mutation.entity.id)?,
-                    false,
-                    0_i64,
-                )),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(PendingEntityState {
+                        original: read_entity_state(&self.map, mutation.entity.id)?,
+                        changed: false,
+                        delta: 0,
+                    })
+                }
             };
             if let (Kind::Put(_, bytes, _), Some(old)) = (&mutation.kind, &old)
                 && bytes == old
@@ -895,52 +895,27 @@ impl<M: Memory> Database<M> {
                 continue;
             }
             if let Some(old) = &old {
-                let info = mutation.entity.inspect_row(old)?;
-                if info.key != mutation.key {
-                    return Err(Error::Corrupt);
-                }
-                let owner = info.key.encode();
-                for (slot, (key, _)) in index_entries(mutation.entity, &info)?
-                    .into_iter()
-                    .enumerate()
-                {
-                    let value = if let Some(descending) = direction
-                        && key.first() == Some(&3)
-                    {
-                        read_adjacent_index(&self.map, &mut index_runs, slot, &key, descending)
-                    } else {
-                        self.map.get(&key)
-                    };
-                    if value.as_deref() != Some(owner.as_slice()) {
-                        return Err(Error::Corrupt);
-                    }
-
-                    // Same physical key and owner: leave the verified entry in place.
-                    // Its unique value remains occupied during final-state admission.
-                    if let Some(position) =
-                        after_indexes.iter().position(|(after, _)| *after == key)
-                    {
-                        after_indexes.remove(position);
-                    } else {
-                        removes.insert(key);
-                    }
-                }
+                reconcile_indexes(
+                    &self.map,
+                    &mutation,
+                    old,
+                    &mut after_indexes,
+                    &mut removes,
+                    direction,
+                    &mut index_runs,
+                )?;
             }
-            *changed = true;
-            *delta += match &mutation.kind {
-                Kind::Put(..) | Kind::CopyInsert(..) => i64::from(old.is_none()),
+            pending.changed = true;
+            pending.delta += match &mutation.kind {
+                Kind::Put(..) => i64::from(old.is_none()),
                 Kind::Delete => -1,
             };
-            // Private migration inserts may precede their targets. The frozen
-            // complete target validates references before it can be published.
-            let copy_insert = matches!(&mutation.kind, Kind::CopyInsert(..));
-
             match mutation.kind {
                 Kind::Delete => {
                     deleted.push((mutation.entity.id, mutation.key));
                     removes.insert(key);
                 }
-                Kind::Put(_, bytes, info) | Kind::CopyInsert(bytes, info, _) => {
+                Kind::Put(mode, bytes, info) => {
                     writes.insert(key, bytes);
                     for (key, is_unique) in after_indexes {
                         if is_unique && !unique.insert(key.clone()) {
@@ -948,20 +923,23 @@ impl<M: Memory> Database<M> {
                         }
                         writes.insert(key, info.key.encode());
                     }
-                    if !copy_insert {
+                    // Private migration inserts may precede their targets. The frozen
+                    // complete target validates references before it can be published.
+                    if !matches!(mode, WriteMode::CopyInsert(_)) {
                         collect_references(mutation.entity, &info, &mut required)?;
                     }
                 }
             }
         }
         drop(index_runs);
-        if returning.is_some() {
+        if matches!(mode, CommitMode::Returning(_)) {
             return Err(Error::Missing);
         }
         // Check existing owners only after all releases in this batch are known.
         let mut skip_insert = false;
         for key in unique {
-            if let Some((entity, _)) = conflict_target.filter(|(_, prefix)| key.starts_with(prefix))
+            if let CommitMode::IfAbsent { entity, prefix } = &mode
+                && key.starts_with(prefix)
             {
                 if let Some(encoded) = self.map.get(&key) {
                     validate_index_owner(&self.map, entity, &key, &encoded)?;
@@ -979,17 +957,8 @@ impl<M: Memory> Database<M> {
             return Ok(None);
         }
         self.validate_references(&required, &deleted, &removes, &writes)?;
-        for (entity, (mut state, changed, delta)) in entities {
-            if changed {
-                state.revision = state.revision.checked_add(1).ok_or(Error::Limit)?;
-                state.count = if delta >= 0 {
-                    state.count.checked_add(delta as u64).ok_or(Error::Limit)?
-                } else {
-                    state
-                        .count
-                        .checked_sub((-delta) as u64)
-                        .ok_or(Error::Corrupt)?
-                };
+        for (entity, pending) in entities {
+            if let Some(state) = pending.finish()? {
                 writes.insert(entity_state_key(entity), state.encode());
             }
         }
@@ -1073,6 +1042,55 @@ impl<M: Memory> Database<M> {
     }
 }
 
+fn remove_prepared<M: Memory>(map: &mut Map<M>, removes: BTreeSet<StoreKey>) {
+    let expected = removes.len() as u64;
+    assert_eq!(
+        map.remove_many(removes),
+        expected,
+        "prepared removal set changed"
+    );
+}
+
+fn reconcile_indexes<'a, M: Memory>(
+    map: &'a Map<M>,
+    mutation: &Mutation,
+    old: &[u8],
+    after_indexes: &mut Vec<(StoreKey, bool)>,
+    removes: &mut BTreeSet<StoreKey>,
+    direction: Option<bool>,
+    index_runs: &mut Vec<Option<MapIter<'a, StoreKey, Vec<u8>, M>>>,
+) -> Result<(), Error> {
+    let info = mutation.entity.inspect_row(old)?;
+    if info.key != mutation.key {
+        return Err(Error::Corrupt);
+    }
+    let owner = info.key.encode();
+    for (slot, (key, _)) in index_entries(mutation.entity, &info)?
+        .into_iter()
+        .enumerate()
+    {
+        let value = if let Some(descending) = direction
+            && key.first() == Some(&3)
+        {
+            read_adjacent_index(map, index_runs, slot, &key, descending)
+        } else {
+            map.get(&key)
+        };
+        if value.as_deref() != Some(owner.as_slice()) {
+            return Err(Error::Corrupt);
+        }
+
+        // Same physical key and owner: leave the verified entry in place.
+        // Its unique value remains occupied during final-state admission.
+        if let Some(position) = after_indexes.iter().position(|(after, _)| *after == key) {
+            after_indexes.remove(position);
+        } else {
+            removes.insert(key);
+        }
+    }
+    Ok(())
+}
+
 // Probe at most one neighboring entry per expected secondary key. A gap or different order
 // switches that slot to point reads for the rest of the same-entity delete run.
 // Every successful probe checks the full key; the caller checks its stored owner.
@@ -1125,6 +1143,34 @@ fn entity_state_key(entity: u32) -> StoreKey {
 
 fn read_revision<M: Memory>(map: &Map<M>, entity: u32) -> Result<u64, Error> {
     Ok(read_entity_state(map, entity)?.revision)
+}
+
+struct PendingEntityState {
+    original: EntityState,
+    changed: bool,
+    delta: i64,
+}
+
+impl PendingEntityState {
+    fn finish(self) -> Result<Option<EntityState>, Error> {
+        if !self.changed {
+            return Ok(None);
+        }
+        let mut state = self.original;
+        state.revision = state.revision.checked_add(1).ok_or(Error::Limit)?;
+        state.count = if self.delta >= 0 {
+            state
+                .count
+                .checked_add(self.delta as u64)
+                .ok_or(Error::Limit)?
+        } else {
+            state
+                .count
+                .checked_sub(self.delta.unsigned_abs())
+                .ok_or(Error::Corrupt)?
+        };
+        Ok(Some(state))
+    }
 }
 
 /// One atomic metadata record; neither value is reconstructed during ordinary open.

@@ -2957,9 +2957,9 @@ dependencies = [
 
 [[package]]
 name = "toko-tooling"
-version = "0.46.9"
+version = "0.46.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42cc531ac13934abd2fff578d828bc36166edda0612dc9c6e5fdcbf8af1e6257"
+checksum = "695c663167c3cc8fcf8bb3dacb431899ccb9bfe685c67474b1a5f3dd827eb606"
 
 [[package]]
 name = "toml"

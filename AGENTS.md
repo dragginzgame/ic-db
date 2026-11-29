@@ -10,18 +10,12 @@ This overlay owns local authority, product boundaries and qualification choices.
   preserve committed and uncommitted work, releases and data. Research is read-only;
   edits, commits, pushes, merges, releases or deployments require an explicit exception or lift.
   Canic is also a read-only research input unless separately authorized.
-- **Deploy, ship, or release** means deliver the verified source and tag to
-  `dragginzgame/ic-db` on `main`, then publish every crate selected for that
-  release to crates.io. The product crates use `publish = ["crates-io"]`.
-  The maintainer retired the old blanket `publish = false` rule, including
-  copies in chat-provided AGENTS snapshots. A deploy request authorizes both
-  destinations without a separate publication confirmation. Use the
-  Makefile’s `CARGO_PUBLISH_PACKAGES` as the package list so future changes to
-  the release group apply automatically. Run `make publish` from the verified
-  tag and confirm each selected crate is visible at the release version.
-  A source-only delivery requires an explicit source-only request. The release includes the CLI.
-  Qualification packages stay private. Live-canister deployment, IcyDB feature
-  retirement and runtime migration require separate authorization.
+- **Deploy, ship, or release** authorizes the verified source and tag on
+  `dragginzgame/ic-db` main and crates.io publication. Use the Makefile’s
+  `CARGO_PUBLISH_PACKAGES` selection, including the CLI. Run `make publish` from
+  the verified tag and confirm each selected version in the registry. Qualification
+  packages stay private. Honor explicit source-only requests. Live-canister deployment,
+  IcyDB retirement and runtime migration each require separate authorization.
 - Read the opening status and affected sections of the
   [system design](docs/design/ic-db-system-design.md), not its entire historical
   evidence inventory on every task. Its delivery section owns implemented scope,
@@ -60,21 +54,13 @@ This overlay owns local authority, product boundaries and qualification choices.
   authorization. Standalone qualification uses Platform hooks and the CLI fixture codec. Wire belongs at Canic mounts and their clients.
 - Canic owns remote application inspection, caller identity, transport and endpoint
   qualification. IC DB owns the local fixture console and database semantics.
-- The crate declaring a shared schema owns its package-root `build.rs`, the
-  `ic-db/build` build dependency and the generated assembly. Use
-  `ic_db::build_schema!(model);` to compile the declarations and `ic_db::include_schema!();` at the
-  declaring crate’s root to include the assembly. Each entity names
-  one store; each store names its canister and stable key. Generate one schema
-  per store and one typed store roster per canister. Consumers import the
-  canister type and use its `CompiledCanister::STORES`. When extracting declarations from a
-  canister, remove its schema build dependencies, generated include and any
-  build script whose only job was schema generation in the same patch.
-- A canister that actually declares its own local schema may use
-  `build_schema!()`. The frozen IcyDB baseline canister retains its legacy
-  actor generator for comparison. When adding an import-only qualification
-  fixture, record its consumer/owner pair in [the ownership check](scripts/check-schema-builds.pl).
-  Run `make schema-build-check` after changing build scripts or their dependencies. The [shared schema example](README.md#build-a-shared-schema-in-its-owning-crate)
-  shows the producer and consumer files.
+- The declaring crate owns the schema build script, build dependency and generated assembly.
+  Follow the [shared schema example](README.md#build-a-shared-schema-in-its-owning-crate).
+  Consumers import the canister type and its `CompiledCanister::STORES`. When extracting a
+  schema, remove all generation machinery from the consumer in the same patch. Register new
+  import-only fixture pairs in the [ownership check](scripts/check-schema-builds.pl) and run
+  `make schema-build-check` after build-script or build-dependency changes. Local schema
+  owners may generate locally. Keep the frozen IcyDB comparison’s legacy actor generator.
 - The runtime and `ic-db-macros` publish in lockstep because generated code calls
   the runtime's hidden codec and schema helpers. Review the version-specific
   dependency-pinning exception when preparing a new product version.
@@ -153,12 +139,11 @@ owns gate selection. Run `make release-adapter-test` after orchestration changes
 use the shared runner's retained evidence and saved phases. Partial failed-gate
 logs are not reusable proof; do not add local skip flags or another receipt framework.
 
-`make clippy`, `make check`, `make test` and `make doc` select the native library;
-they are aggregate library checks, not automatically focused. `make docs-check`
-checks local links; `make toko-tooling-check` checks both workspaces' selection.
-Prepare tools explicitly with `make install-tools` and `make tools-check`; hooks
-use `make install-hooks`. Run `make fmt` after code/manifest edits and
-`make fmt-check` for verification. Use `toko-cloc` for source counts.
+`make clippy`, `check`, `test` and `doc` select the whole native library. Use
+`make docs-check` for links and `make toko-tooling-check` for both workspaces.
+Prepare tools with `make install-tools`, verify with `make tools-check`, and install hooks
+with `make install-hooks`. Use `make fmt` and `make fmt-check` after code or manifest edits.
+Use `toko-cloc` for source counts.
 
 Present local HTML through a verified, reachable local HTTP URL, not a filesystem
 or editor link. Keep examples executable and claims bounded to actual evidence.

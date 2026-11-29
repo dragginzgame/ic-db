@@ -128,7 +128,7 @@ def build(root, out):
                     features = ['--features', ','.join(selected)]
                 (workspace / package / 'src/lib.rs').write_text(source + endpoint(frozen, count, shapes))
                 subprocess.run(
-                    ["cargo", "build", "--offline", "--locked", "--release", "--target",
+                    ["cargo", "build", "--locked", "--release", "--target",
                      "wasm32-unknown-unknown", "-p", package, *features],
                     cwd=workspace, check=True,
                     env=dict(os.environ, CARGO_TARGET_DIR=str(root / "target")),

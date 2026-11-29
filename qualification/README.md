@@ -30,6 +30,38 @@ as users and mappings in existing fixtures do not prescribe product entities or
 establish application compatibility. The private Toko GitHub repository is a
 separate tier-2 coverage target; the obsolete local checkout is not evidence.
 
+## Write and maintenance cleanup after 0.42.1
+
+The control includes the preceding query and aggregate cleanup. Both sides used the same entity roster and release profile. The maintenance control was rebuilt before this pass. The query-measurement and retained-console controls are the candidate artifacts from the preceding comparison.
+
+| Records canister build | Uncompressed Wasm before → after | Change | Code section before → after |
+| --- | ---: | ---: | ---: |
+| Maintenance | 1,046,493 → 1,044,932 | −1,561 | 986,854 → 985,296 |
+| Query measurements | 985,708 → 986,503 | +795 | 927,353 → 928,141 |
+| Retained console | 1,157,047 → 1,157,022 | −25 | 1,098,294 → 1,098,295 |
+
+The paired PocketIC run used the two-row `managed_times_survive_copy_rollback_resume_and_cutover` fixture. Cycle balances sampled immediately around the three successful copy calls totaled 24,468,404 before and 24,458,566 after (−0.04%). The incompatible-upgrade refusal cost 7,858,559 cycles on each build. These totals cover copy calls, including resume and completion overhead. Setup, upgrade, validation and publication are outside this measurement.
+
+## Query and aggregate cleanup after 0.42.1
+
+The baseline was `v0.42.1` (`0083be2`). Both builds used the same qualification lockfile, release profile, artifact paths and entity roster. Sizes are linked, uncompressed Wasm bytes before external optimization. `toko-cloc -d 1` counted 14,478 → 14,524 application/library Rust lines in the engine (+46) and 93,831 → 93,877 Rust lines across the two workspaces. The extra lines name query proofs and aggregate data and separate finalization from ranking.
+
+| Records canister build | Wasm before | Wasm after | Change | Code section before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Query measurements | 984,868 | 985,708 | +840 | 926,411 → 927,353 |
+| Retained console | 1,158,707 | 1,157,047 | −1,660 | 1,099,865 → 1,098,294 |
+
+| Matched PocketIC workload | Calls | Handler instruction change | Charged cycle change |
+| --- | ---: | --- | --- |
+| Sorting | 54 | Median 0.00%, range 0.00% to +0.05% | Median 0.00%, maximum +0.003% |
+| Membership and filtering | 16 | Median +0.02%, range −0.02% to +0.40% | Unmeasured |
+| Count and distinct-count checkpoint steps with repeated keys | 8 | Unmeasured | Range −0.01% to +0.01% |
+| Ranked summaries over 256 entries in 32 groups | 3 | Unmeasured | +0.19% in each case, rounded |
+
+Sorting and filter results, refusals and reported work counters matched. The largest filter increase was the early-hit empty-text count, from 288,618 to 289,759 instructions with two examined keys and zero fetched rows. Descending sum order over all 32 groups cost 12,513,118 → 12,536,546 cycles. The top three by sum cost 12,231,950 → 12,255,442 and the top three by descending key cost 12,130,938 → 12,154,367. The complete results and progress counters agreed in each pair.
+
+For the first three workloads, build `make m2-sort-costs-artifact m2-cli-artifact` and run the paired sorting and filter cases described below and the retained-console driver's `repeated_group_keys_preserve_counts_across_checkpoints`. The separate ranking probe seeded entry IDs 1 through 256, used category `(id - 1) % 32` and amount `id`, and measured the completing resume call. A separate upgrade probe started and checkpointed a field count, summary, minimum, maximum and distinct enumeration on 0.42.1. All five resumed on the candidate with the same results and progress as a 0.42.1-to-0.42.1 control.
+
 ## Predicate admission after 0.42.0
 
 The records canister with `query-measurements` linked at **984,868 bytes**, down 6,751 bytes from 991,619. Its Wasm code section fell from 933,063 to 926,411 bytes. Both builds used `make m2-sort-costs-artifact`, the same entity roster and the same working qualification lockfile. The baseline used the engine at `v0.42.0` (`8542d0f`).

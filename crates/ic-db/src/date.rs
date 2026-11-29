@@ -152,7 +152,7 @@ impl Date {
         }
 
         // Decode one strict fixed-width payload before calendar admission.
-        let year = parse_ascii_i32(&bytes[0..4])?;
+        let year = i32::from(two_digits(&bytes[..2])?) * 100 + i32::from(two_digits(&bytes[2..4])?);
         let month = two_digits(&bytes[5..7])?;
         let day = two_digits(&bytes[8..10])?;
 
@@ -189,14 +189,6 @@ impl Display for Date {
 
         write!(f, "{year:04}-{month:02}-{day:02}")
     }
-}
-
-fn parse_ascii_i32(bytes: &[u8]) -> Option<i32> {
-    bytes.iter().try_fold(0_i32, |value, byte| {
-        byte.checked_sub(b'0')
-            .filter(|digit| *digit <= 9)
-            .and_then(|digit| value.checked_mul(10)?.checked_add(i32::from(digit)))
-    })
 }
 
 pub(crate) fn two_digits(bytes: &[u8]) -> Option<u8> {

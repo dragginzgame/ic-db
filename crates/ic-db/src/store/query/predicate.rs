@@ -20,10 +20,7 @@ impl<'a> PredicateRow<'a> {
         let left = term.field;
         let position = left.position;
         let field = &self.entity.fields[position];
-        let span = || {
-            let (start, end) = self.spans[position];
-            &self.bytes[usize::from(start)..usize::from(end)]
-        };
+        let span = || crate::codec::field_span(self.bytes, self.spans[position]);
         let read = |field: super::ResolvedField| {
             field.read(self.entity, self.bytes, self.values, self.spans)
         };

@@ -53,9 +53,8 @@ impl ResolvedField {
         spans: &[(u16, u16)],
     ) -> Result<IndexValue<'a>, Error> {
         if let Some(member) = self.member {
-            let (start, end) = spans[self.position];
             member.read(
-                &bytes[usize::from(start)..usize::from(end)],
+                crate::codec::field_span(bytes, spans[self.position]),
                 entity.fields[self.position].optional,
             )
         } else {

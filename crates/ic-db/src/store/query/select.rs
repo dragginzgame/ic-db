@@ -27,8 +27,8 @@ impl<E, T> Column<E, T> {
         }
     }
     fn read_span(&self, bytes: &[u8], spans: &[(u16, u16)]) -> Result<T, Error> {
-        let (start, end) = spans[usize::from(self.position)];
-        super::decode_exact(&bytes[usize::from(start)..usize::from(end)], self.decode)
+        let span = spans[usize::from(self.position)];
+        super::decode_exact(crate::codec::field_span(bytes, span), self.decode)
     }
 }
 

@@ -2,8 +2,8 @@
 
 use super::{
     super::{
-        Accumulator, DistinctKeys, GroupOrder, Groups, MAX_COMPARISON_KEY, MAX_DISTINCT_VALUES,
-        MAX_STATE_BYTES, Reducer,
+        Accumulator, DistinctKeys, EncodedValue, GroupOrder, Groups, MAX_COMPARISON_KEY,
+        MAX_DISTINCT_VALUES, MAX_STATE_BYTES, Reducer,
     },
     storage::{MAX_JOB_BYTES, Record},
 };
@@ -56,7 +56,7 @@ impl Accumulator<'_> {
             Self::Groups(groups) => groups.checkpoint()?,
             Self::Scalar(Reducer::Extremum { selected, .. }) => selected
                 .as_ref()
-                .map_or_else(|| (0, Vec::new()), |(_, bytes)| (1, bytes.clone())),
+                .map_or_else(|| (0, Vec::new()), |value| (1, value.record_bytes.clone())),
             Self::Scalar(Reducer::Distinct { seen, .. }) => {
                 let mut writer = Encoder::with_byte_limit(MAX_JOB_BYTES);
                 write_distinct(&mut writer, seen)?;
@@ -75,7 +75,7 @@ fn restore_winner(
     field: &crate::FieldSchema,
     count: u64,
     bytes: &[u8],
-) -> Result<Option<super::super::Winner>, Error> {
+) -> Result<Option<EncodedValue>, Error> {
     Ok(match count {
         0 if bytes.is_empty() => None,
         1 => {
@@ -90,7 +90,10 @@ fn restore_winner(
                 return Err(Error::Corrupt);
             }
 
-            Some((key, bytes.to_vec()))
+            Some(EncodedValue {
+                comparison_key: key,
+                record_bytes: bytes.to_vec(),
+            })
         }
         _ => return Err(Error::Corrupt),
     })
@@ -176,8 +179,8 @@ impl Groups {
                 }
                 Reducer::Extremum { selected, .. } => {
                     writer.boolean(selected.is_some())?;
-                    if let Some((_, bytes)) = selected {
-                        writer.bytes(bytes)?;
+                    if let Some(value) = selected {
+                        writer.bytes(&value.record_bytes)?;
                     }
                     u64::from(selected.is_some())
                 }

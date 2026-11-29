@@ -4,7 +4,7 @@ mod copy;
 
 use super::{Database, Map, live_manifest, manifest_key, query, read_revision};
 use crate::{
-    Entity, Error, QueryCursor, QueryPage, Schema,
+    Entity, EntitySchema, Error, QueryCursor, QueryPage, Schema,
     codec::{Decoder, Encoder},
 };
 pub use copy::{CopyStatus, CopyStep, RetiredSource, SchemaCopy};
@@ -208,7 +208,8 @@ impl<M: Memory> Maintenance<M> {
         }
         source.admits(E::SCHEMA)?;
         self.transition
-            .read_page(&self.map, self.incarnation, after, limit, bytes)
+            .read_page(&self.map, E::SCHEMA, self.incarnation, after, limit, bytes)?
+            .decode_rows(E::decode)
     }
 
     /// Cancel before target allocation/copy and restore the original live manifest.
@@ -223,15 +224,16 @@ impl<M: Memory> Maintenance<M> {
 }
 
 impl SchemaTransition {
-    fn read_page<E: Entity, M: Memory>(
+    fn read_page<M: Memory>(
         &self,
         map: &Map<M>,
+        entity: &EntitySchema,
         incarnation: [u8; 16],
         after: Option<&QueryCursor>,
         limit: usize,
         bytes: usize,
-    ) -> Result<QueryPage<E>, Error> {
-        let revision = read_revision(map, E::SCHEMA.id)?;
+    ) -> Result<QueryPage<Vec<u8>>, Error> {
+        let revision = read_revision(map, entity.id)?;
         let mut hash = Sha256::new();
         hash.update(b"ic-db:maintenance-source:v1\0");
         hash.update(self.freeze(incarnation)?);
@@ -239,14 +241,13 @@ impl SchemaTransition {
 
         query::source_page(
             map,
-            E::SCHEMA,
+            entity,
             hash.finalize().into(),
             incarnation,
             after,
             limit,
             bytes,
-        )?
-        .decode_rows(E::decode)
+        )
     }
 }
 

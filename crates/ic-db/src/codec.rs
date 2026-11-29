@@ -328,6 +328,13 @@ impl<'a> Decoder<'a> {
         })
     }
 
+    fn skip_field(&mut self, value: FieldType, optional: bool) -> Result<(), Error> {
+        if !optional || self.boolean()? {
+            self.skip(value)?;
+        }
+        Ok(())
+    }
+
     fn skip_named(&mut self, link: TypeLink) -> Result<(), Error> {
         let definition = (link.definition)();
 
@@ -350,19 +357,15 @@ impl<'a> Decoder<'a> {
                 } => reader.skip_ordered(*key, *max_items, Some(*value))?,
                 TypeBody::Record(fields) => {
                     for field in *fields {
-                        if !field.optional || reader.boolean()? {
-                            reader.skip(field.value)?;
-                        }
+                        reader.skip_field(field.value, field.optional)?;
                     }
                 }
                 TypeBody::Enum(variants) => {
                     let variant = variants
                         .get(usize::from(reader.nat8()?))
                         .ok_or(Error::Corrupt)?;
-                    if let Some(payload) = variant.payload
-                        && (!payload.optional || reader.boolean()?)
-                    {
-                        reader.skip(payload.value)?;
+                    if let Some(payload) = variant.payload {
+                        reader.skip_field(payload.value, payload.optional)?;
                     }
                 }
             }
@@ -448,10 +451,8 @@ impl<'a> Decoder<'a> {
     ) -> Result<(), Error> {
         let count = self.collection_count(max)?;
         let read_value = |reader: &mut Self| {
-            if let Some(value) = payload
-                && (!value.optional || reader.boolean()?)
-            {
-                reader.skip(value.value)?;
+            if let Some(value) = payload {
+                reader.skip_field(value.value, value.optional)?;
             }
 
             Ok(())
@@ -702,4 +703,9 @@ impl Budget {
 
         Ok(())
     }
+}
+
+#[inline(always)]
+pub(crate) fn field_span(bytes: &[u8], (start, end): (u16, u16)) -> &[u8] {
+    &bytes[usize::from(start)..usize::from(end)]
 }

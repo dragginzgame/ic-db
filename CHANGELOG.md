@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.42.2] - Unreleased
+
+### 🔄 Changed
+
+- Schema copy reads managed timestamps from the stored source row and uses bounded bulk removal during cancellation and retired-source cleanup. [Size and migration measurements](qualification/README.md#write-and-maintenance-cleanup-after-0421)
+- Updated both workspaces and the reviewed snapshot to Toko Tooling 0.46.10.
+- Separated group finalization from result ranking and simplified query planning. [Size and query measurements](qualification/README.md#query-and-aggregate-cleanup-after-0421)
+
 ## [0.42.1] - 2026-11-29
 
 ### 🔄 Changed

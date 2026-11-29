@@ -144,9 +144,9 @@ impl Comparison {
     }
 
     fn accepts(self, actual: Option<&[u8]>, operand: Option<&[u8]>, optional: bool) -> bool {
-        if actual.is_none() {
-            return self.accepts_absent(operand.is_none());
-        }
+        let (Some(actual), Some(operand)) = (actual, operand) else {
+            return self.accepts_absent(actual.is_none() == operand.is_none());
+        };
 
         match self {
             Self::Eq => actual == operand,
@@ -158,9 +158,8 @@ impl Comparison {
                     crate::key::bytes_prefix(key.get(usize::from(optional)..)?)
                 }
 
-                actual
-                    .and_then(|key| content(key, optional))
-                    .zip(operand.and_then(|key| content(key, optional)))
+                content(actual, optional)
+                    .zip(content(operand, optional))
                     .is_some_and(|(actual, operand)| match self {
                         // Prefixes start at a component boundary: escaping each
                         // byte preserves prefix identity for Text and Blob alike.
@@ -174,7 +173,6 @@ impl Comparison {
                         _ => contains_component(actual, operand),
                     })
             }
-            _ if actual.is_none() || operand.is_none() => false,
             Self::Lt => actual < operand,
             Self::Le => actual <= operand,
             Self::Gt => actual > operand,
@@ -585,62 +583,72 @@ impl<'a> Request<'a> {
     ) -> impl Iterator<Item = (&'a str, IndexValue<'a>)> + 'r {
         self.clauses().filter_map(move |clause| {
             let (predicate, rest) = clause.split_first()?;
-            if !rest.is_empty() {
-                let mut candidate = predicate.fixed_equality(entity)?;
-                for alternative in rest {
-                    let other = alternative.fixed_equality(entity)?;
-                    if candidate.0 != other.0 {
-                        return None;
-                    }
-                    if equal_values(candidate.1, other.1) {
-                        continue;
-                    }
-                    if self.predicates.len() == clause.len() {
-                        return None;
-                    }
-                    if self.excludes_literal(other.0, other.1) {
-                        continue;
-                    }
-                    if !self.excludes_literal(candidate.0, candidate.1) {
-                        return None;
-                    }
-                    candidate = other;
-                }
-                // If every alternative was excluded, the retained candidate
-                // contradicts a mandatory clause during admission.
-                return Some(candidate);
+            if rest.is_empty() {
+                predicate
+                    .fixed_equality(entity)
+                    .or_else(|| self.equality_from_bounds(predicate))
+            } else {
+                self.equality_from_alternatives(entity, predicate, rest)
             }
-            if let Some(equality) = predicate.fixed_equality(entity) {
-                return Some(equality);
-            }
-            // A mandatory lower and upper bound can isolate one value. Keep the original terms
-            // for row evaluation and continuation identity.
-            let QueryOperand::Literal(value) = predicate.operand else {
-                return None;
-            };
-            let lower = match predicate.comparison {
-                Comparison::Ge => value,
-                Comparison::Gt if self.predicates.len() > 1 => value.discrete_successor()?,
-                _ => return None,
-            };
-            self.clauses()
-                .any(|clause| {
-                    let [upper] = clause else { return false };
-                    if upper.field != predicate.field {
-                        return false;
-                    }
-                    match (upper.comparison, upper.operand) {
-                        (Comparison::Le, QueryOperand::Literal(value)) => {
-                            equal_values(lower, value)
-                        }
-                        (Comparison::Lt, QueryOperand::Literal(value)) => {
-                            consecutive_values(lower, value)
-                        }
-                        _ => false,
-                    }
-                })
-                .then_some((predicate.field, lower))
         })
+    }
+
+    fn equality_from_alternatives(
+        &self,
+        entity: &EntitySchema,
+        predicate: &Predicate<'a>,
+        rest: &[Predicate<'a>],
+    ) -> Option<(&'a str, IndexValue<'a>)> {
+        let mut candidate = predicate.fixed_equality(entity)?;
+        for alternative in rest {
+            let other = alternative.fixed_equality(entity)?;
+            if candidate.0 != other.0 {
+                return None;
+            }
+            if equal_values(candidate.1, other.1) {
+                continue;
+            }
+            if self.predicates.len() == rest.len() + 1 {
+                return None;
+            }
+            if self.excludes_literal(other.0, other.1) {
+                continue;
+            }
+            if !self.excludes_literal(candidate.0, candidate.1) {
+                return None;
+            }
+            candidate = other;
+        }
+        // If every alternative was excluded, the retained candidate
+        // contradicts a mandatory clause during admission.
+        Some(candidate)
+    }
+
+    fn equality_from_bounds(&self, predicate: &Predicate<'a>) -> Option<(&'a str, IndexValue<'a>)> {
+        // A mandatory lower and upper bound can isolate one value. Keep the original terms
+        // for row evaluation and continuation identity.
+        let QueryOperand::Literal(value) = predicate.operand else {
+            return None;
+        };
+        let lower = match predicate.comparison {
+            Comparison::Ge => value,
+            Comparison::Gt if self.predicates.len() > 1 => value.discrete_successor()?,
+            _ => return None,
+        };
+        self.mandatory_predicates()
+            .any(|upper| {
+                if upper.field != predicate.field {
+                    return false;
+                }
+                match (upper.comparison, upper.operand) {
+                    (Comparison::Le, QueryOperand::Literal(value)) => equal_values(lower, value),
+                    (Comparison::Lt, QueryOperand::Literal(value)) => {
+                        consecutive_values(lower, value)
+                    }
+                    _ => false,
+                }
+            })
+            .then_some((predicate.field, lower))
     }
 
     fn excludes_literal(&self, field: &str, value: IndexValue<'_>) -> bool {
@@ -657,6 +665,13 @@ impl<'a> Request<'a> {
                 predicate.comparison.is_relational()
                     && predicate.comparison.accepts_fixed_values(value, literal) == Some(false)
             })
+        })
+    }
+
+    fn mandatory_predicates(&self) -> impl Iterator<Item = &Predicate<'a>> {
+        self.clauses().filter_map(|clause| match clause {
+            [term] => Some(term),
+            _ => None,
         })
     }
 
@@ -749,6 +764,12 @@ impl<'a> Request<'a> {
                 term.field == entity.primary_key && term.direction == SortDirection::Descending
             })
     }
+}
+
+fn or_clause_mask(links: impl Iterator<Item = bool>) -> u8 {
+    links
+        .enumerate()
+        .fold(0, |mask, (i, linked)| mask | (u8::from(linked) << i))
 }
 
 fn append_clause<I, T>(
@@ -1699,8 +1720,7 @@ fn projection_size(spans: &[(u16, u16)], mask: u32) -> usize {
 fn copy_projection(bytes: &[u8], spans: &[(u16, u16)], mask: u32, size: usize) -> Vec<u8> {
     let mut output = Vec::with_capacity(size);
     for i in set_bit_positions(mask) {
-        let (start, end) = spans[i];
-        output.extend_from_slice(&bytes[usize::from(start)..usize::from(end)]);
+        output.extend_from_slice(crate::codec::field_span(bytes, spans[i]));
     }
 
     output

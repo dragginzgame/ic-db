@@ -1095,7 +1095,17 @@ pub(super) enum Extremum {
     Max,
 }
 
-type Winner = (Vec<u8>, Vec<u8>);
+#[derive(Clone)]
+pub(super) struct EncodedValue {
+    comparison_key: Vec<u8>,
+    record_bytes: Vec<u8>,
+}
+
+impl EncodedValue {
+    fn retained_bytes(&self) -> usize {
+        self.comparison_key.capacity() + self.record_bytes.capacity()
+    }
+}
 
 #[derive(Clone)]
 pub(super) enum Reducer {
@@ -1113,7 +1123,7 @@ pub(super) enum Reducer {
     Extremum {
         position: usize,
         kind: Extremum,
-        selected: Option<Winner>,
+        selected: Option<EncodedValue>,
     },
 }
 impl Reducer {
@@ -1147,9 +1157,9 @@ impl Reducer {
             Self::Numeric(state) => state.retained_bytes(),
             Self::Count { .. } => 8,
             Self::Distinct { key_bytes, .. } => 8 + key_bytes,
-            Self::Extremum { selected, .. } => selected
-                .as_ref()
-                .map_or(0, |(key, bytes)| key.capacity() + bytes.capacity()),
+            Self::Extremum { selected, .. } => {
+                selected.as_ref().map_or(0, EncodedValue::retained_bytes)
+            }
         }
     }
 
@@ -1209,34 +1219,35 @@ impl Reducer {
                 if scratch.len() > MAX_COMPARISON_KEY {
                     return Err(Error::Limit);
                 }
-                if selected.as_ref().is_none_or(|(old, _)| {
+                if selected.as_ref().is_none_or(|old| {
                     if matches!(kind, Extremum::Max) {
-                        scratch.as_slice() > old.as_slice()
+                        scratch.as_slice() > old.comparison_key.as_slice()
                     } else {
-                        scratch.as_slice() < old.as_slice()
+                        scratch.as_slice() < old.comparison_key.as_slice()
                     }
                 }) {
-                    let (start, end) = spans[*position];
-                    let output = &bytes[usize::from(start)..usize::from(end)];
-                    if let Some((old_key, old_output)) = selected
-                        && old_key.len() == scratch.len()
-                        && old_output.len() == output.len()
+                    let output = crate::codec::field_span(bytes, spans[*position]);
+                    if let Some(old) = selected
+                        && old.comparison_key.len() == scratch.len()
+                        && old.record_bytes.len() == output.len()
                     {
                         // Equal-sized replacement uses the already charged buffers.
-                        old_key.copy_from_slice(scratch);
-                        old_output.copy_from_slice(output);
+                        old.comparison_key.copy_from_slice(scratch);
+                        old.record_bytes.copy_from_slice(output);
                         return Ok(());
                     }
                     if scratch.len() + output.len() > allowance {
                         return Err(Error::Limit);
                     }
                     // Copy only a winner, after admitting its replacement charge.
-                    let key = scratch.as_slice().to_vec();
-                    let output = output.to_vec();
-                    if key.capacity() + output.capacity() > allowance {
+                    let winner = EncodedValue {
+                        comparison_key: scratch.as_slice().to_vec(),
+                        record_bytes: output.to_vec(),
+                    };
+                    if winner.retained_bytes() > allowance {
                         return Err(Error::Limit);
                     }
-                    *selected = Some((key, output));
+                    *selected = Some(winner);
                 }
             }
         }
@@ -1255,7 +1266,7 @@ enum Completed {
     },
     Key,
     Count(u64),
-    Value(Option<(Vec<u8>, Vec<u8>)>),
+    Value(Option<EncodedValue>),
 }
 impl Completed {
     fn encoded_len(&self) -> usize {
@@ -1266,7 +1277,7 @@ impl Completed {
             }
             Self::Key => 0,
             Self::Count(_) => 8,
-            Self::Value(value) => value.as_ref().map_or(0, |(_, bytes)| bytes.len()),
+            Self::Value(value) => value.as_ref().map_or(0, |value| value.record_bytes.len()),
         }
     }
     // Counts need only eight stack bytes; extrema borrow their retained ordered key.
@@ -1279,7 +1290,9 @@ impl Completed {
 
                 Some(scratch)
             }
-            Self::Value(selected) => selected.as_ref().map(|(key, _)| key.as_slice()),
+            Self::Value(selected) => selected
+                .as_ref()
+                .map(|value| value.comparison_key.as_slice()),
         }
     }
 
@@ -1290,9 +1303,7 @@ impl Completed {
             }
             Self::Key => 0,
             Self::Count(_) => 8,
-            Self::Value(value) => value
-                .as_ref()
-                .map_or(0, |(key, bytes)| key.capacity() + bytes.capacity()),
+            Self::Value(value) => value.as_ref().map_or(0, EncodedValue::retained_bytes),
         }
     }
 
@@ -1305,7 +1316,7 @@ impl Completed {
 
     fn into_value(self) -> Result<Option<Vec<u8>>, Error> {
         match self {
-            Self::Value(value) => Ok(value.map(|(_, bytes)| bytes)),
+            Self::Value(value) => Ok(value.map(|value| value.record_bytes)),
             _ => Err(Error::Corrupt),
         }
     }
@@ -1344,40 +1355,12 @@ impl Groups {
     fn into_output(self, limit: usize) -> Result<Vec<(Vec<u8>, Completed)>, Error> {
         // Accumulation has completed. Output filtering cannot relax input/state bounds.
         let mut state_bytes = self.state_bytes;
-        let key_order = matches!(
-            self.selection.order,
-            GroupOrder::Key | GroupOrder::KeyDescending
-        );
-        let bounded_rank = !key_order && limit < self.rows.len();
-        let compare = |a: &Completed, b: &Completed| {
-            let (mut sa, mut sb) = ([0; 8], [0; 8]);
-            let order = match (self.selection.order, a, b) {
-                (
-                    GroupOrder::Summary(SummaryMeasure::Count, _),
-                    Completed::Summary { count: left, .. },
-                    Completed::Summary { count: right, .. },
-                ) => left.cmp(right),
-                _ => a.result_key(&mut sa).cmp(&b.result_key(&mut sb)),
-            };
-            if matches!(
-                self.selection.order,
-                GroupOrder::AggregateDescending
-                    | GroupOrder::Summary(_, super::SortDirection::Descending)
-            ) {
-                order.reverse()
-            } else {
-                order
-            }
-        };
-        let retain = limit.min(self.rows.len());
-        let mut rows = Vec::with_capacity(retain);
-        let mut oldest = 0;
         let needs_value_key = !self.selection.predicates.is_empty()
             || matches!(
                 self.selection.order,
                 GroupOrder::AggregateAscending | GroupOrder::AggregateDescending
             );
-        for (record, reducer) in self.rows.into_values() {
+        let finalized = self.rows.into_values().map(|(record, reducer)| {
             let previous = reducer.retained_bytes();
             let (result, accepted) = if let Some(sum) = self.summary_sum {
                 let Reducer::Numeric(state) = reducer else {
@@ -1395,35 +1378,9 @@ impl Groups {
             if state_bytes > MAX_STATE_BYTES {
                 return Err(Error::Limit);
             }
-            if accepted {
-                if bounded_rank {
-                    // Insert after equal values to keep canonical key order across ties.
-                    let position =
-                        rows.partition_point(|(_, value)| !compare(value, &result).is_gt());
-                    if position < retain {
-                        if rows.len() == retain {
-                            rows.pop();
-                        }
-                        rows.insert(position, (record, result));
-                    }
-                } else if rows.len() < retain {
-                    rows.push((record, result));
-                } else if self.selection.order == GroupOrder::KeyDescending {
-                    // The newest qualifying key displaces the smallest retained key.
-                    rows[oldest] = (record, result);
-                    oldest = (oldest + 1) % retain;
-                }
-            }
-        }
-        if self.selection.order == GroupOrder::KeyDescending {
-            rows.rotate_left(oldest);
-            rows.reverse();
-        } else if !key_order && !bounded_rank {
-            // Stable sorting preserves the map's ascending key order on equal results.
-            rows.sort_by(|(_, a), (_, b)| compare(a, b));
-        }
-
-        Ok(rows)
+            Ok(accepted.then_some((record, result)))
+        });
+        self.selection.order.retain_rows(finalized, limit)
     }
 
     fn push(
@@ -1467,5 +1424,70 @@ impl Groups {
         self.rows.insert(key, (output, reducer));
 
         Ok(())
+    }
+}
+
+impl GroupOrder {
+    fn retain_rows(
+        self,
+        finalized: impl ExactSizeIterator<Item = Result<Option<(Vec<u8>, Completed)>, Error>>,
+        limit: usize,
+    ) -> Result<Vec<(Vec<u8>, Completed)>, Error> {
+        let total = finalized.len();
+        let key_order = matches!(self, GroupOrder::Key | GroupOrder::KeyDescending);
+        let bounded_rank = !key_order && limit < total;
+        let compare = |a: &Completed, b: &Completed| {
+            let (mut sa, mut sb) = ([0; 8], [0; 8]);
+            let order = match (self, a, b) {
+                (
+                    GroupOrder::Summary(SummaryMeasure::Count, _),
+                    Completed::Summary { count: left, .. },
+                    Completed::Summary { count: right, .. },
+                ) => left.cmp(right),
+                _ => a.result_key(&mut sa).cmp(&b.result_key(&mut sb)),
+            };
+            if matches!(
+                self,
+                GroupOrder::AggregateDescending
+                    | GroupOrder::Summary(_, super::SortDirection::Descending)
+            ) {
+                order.reverse()
+            } else {
+                order
+            }
+        };
+        let retain = limit.min(total);
+        let mut rows = Vec::with_capacity(retain);
+        let mut oldest = 0;
+        for row in finalized {
+            let Some((record, result)) = row? else {
+                continue;
+            };
+            if bounded_rank {
+                // Insert after equal values to keep canonical key order across ties.
+                let position = rows.partition_point(|(_, value)| !compare(value, &result).is_gt());
+                if position < retain {
+                    if rows.len() == retain {
+                        rows.pop();
+                    }
+                    rows.insert(position, (record, result));
+                }
+            } else if rows.len() < retain {
+                rows.push((record, result));
+            } else if self == GroupOrder::KeyDescending {
+                // The newest qualifying key displaces the smallest retained key.
+                rows[oldest] = (record, result);
+                oldest = (oldest + 1) % retain;
+            }
+        }
+        if self == GroupOrder::KeyDescending {
+            rows.rotate_left(oldest);
+            rows.reverse();
+        } else if !key_order && !bounded_rank {
+            // Stable sorting preserves the map's ascending key order on equal results.
+            rows.sort_by(|(_, a), (_, b)| compare(a, b));
+        }
+
+        Ok(rows)
     }
 }

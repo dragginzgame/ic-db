@@ -276,26 +276,19 @@ pub(super) fn select_filtered_path<'a>(
     probe: Option<super::probe::MemberProbe>,
 ) -> Result<bool, Error> {
     if request.index.is_some() {
-        return Ok(plan.index.is_some_and(|index| {
-            covers_keys(
-                entity,
-                request,
-                plan,
-                Some(index),
-                plan.fixed_components,
-                plan.prefix.len(),
-                &|field| fixed_prefix_value(entity, request, plan, field),
-            )
-        }));
+        return Ok(plan.index.is_some()
+            && covers_keys(entity, request, plan, CoveragePath::Selected, &|field| {
+                fixed_prefix_value(entity, request, plan, field)
+            }));
     }
     let primary = equality(entity, request, entity.primary_key);
     if covers_keys(
         entity,
         request,
         plan,
-        None,
-        usize::from(primary.is_some()),
-        plan.prefix.len(),
+        CoveragePath::Primary {
+            fixed: primary.is_some(),
+        },
         &|field| primary.filter(|_| field == entity.primary_key),
     ) {
         return Ok(true);
@@ -316,9 +309,7 @@ pub(super) fn select_filtered_path<'a>(
                 entity,
                 request,
                 plan,
-                Some(index),
-                values.len(),
-                path.prefix.len(),
+                CoveragePath::Candidate(&path),
                 &|field| prefix_value(index.fields, &values, field),
             );
         let single_owner = index.is_unique_lookup(path.fixed);
@@ -363,16 +354,26 @@ pub(super) fn select_filtered_path<'a>(
     Ok(false)
 }
 
+#[derive(Clone, Copy)]
+enum CoveragePath<'a> {
+    Selected,
+    Primary { fixed: bool },
+    Candidate(&'a IndexPath<'a>),
+}
+
 // Plan admission emits one encoded term per predicate, in request order.
 fn covers_keys<'a>(
     entity: &EntitySchema,
     request: &Request<'_>,
     plan: &super::Plan<'_>,
-    index: Option<&IndexSchema>,
-    fixed: usize,
-    prefix_len: usize,
+    path: CoveragePath<'_>,
     lookup: &dyn Fn(&str) -> Option<IndexValue<'a>>,
 ) -> bool {
+    let (index, fixed, prefix_len) = match path {
+        CoveragePath::Selected => (plan.index, plan.fixed_components, plan.prefix.len()),
+        CoveragePath::Primary { fixed } => (None, usize::from(fixed), plan.prefix.len()),
+        CoveragePath::Candidate(path) => (Some(path.index), path.fixed, path.prefix.len()),
+    };
     request
         .clauses()
         .zip(plan.clauses())
@@ -636,8 +637,7 @@ fn excluded_by_bounds(
     if let op @ (Comparison::StartsWith | Comparison::EndsWith) = predicate.comparison
         && let Some(bytes) = operand_bytes(predicate.operand)
     {
-        return request.clauses().any(|clause| {
-            let [other] = clause else { return false };
+        return request.mandatory_predicates().any(|other| {
             if other.field != predicate.field
                 || other.comparison != op
                 || std::ptr::eq(other, predicate)
@@ -664,8 +664,7 @@ fn excluded_by_bounds(
         return false;
     };
     let mut min = 0;
-    for clause in request.clauses() {
-        let [bound] = clause else { continue };
+    for bound in request.mandatory_predicates() {
         if bound.field != predicate.field {
             continue;
         }
@@ -811,9 +810,8 @@ pub(super) fn equality_transfers<'a>(
     request: &Request<'a>,
 ) -> impl Iterator<Item = (&'a str, &'a str)> {
     request
-        .clauses()
-        .filter_map(|clause| {
-            let [predicate] = clause else { return None };
+        .mandatory_predicates()
+        .filter_map(|predicate| {
             let QueryOperand::Field(right) = predicate.operand else {
                 return None;
             };

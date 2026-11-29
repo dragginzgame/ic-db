@@ -358,11 +358,10 @@ impl EntitySchema {
                     }
                 } else {
                     let (parent, member) = self.record_member(name).ok_or(Error::Corrupt)?;
-                    let (start, end) = spans[parent];
                     let optional = self.fields[parent].optional;
                     key::IndexComponent {
                         value: member
-                            .read(&bytes[usize::from(start)..usize::from(end)], optional)?,
+                            .read(crate::codec::field_span(bytes, spans[parent]), optional)?,
                         optional: optional || member.field().optional,
                     }
                 };
@@ -378,11 +377,11 @@ impl EntitySchema {
             );
         }
         info.list_links.clear();
-        for (field, &(start, end)) in self.fields.iter().zip(spans) {
+        for (field, &span) in self.fields.iter().zip(spans) {
             if let (Some(reference), FieldType::List { item, max_items }) =
                 (field.reference, field.value)
             {
-                let mut reader = Decoder::new(&bytes[usize::from(start)..usize::from(end)])?;
+                let mut reader = Decoder::new(crate::codec::field_span(bytes, span))?;
                 if !field.optional || reader.boolean()? {
                     let count = reader.nat32()?;
                     if count > max_items {

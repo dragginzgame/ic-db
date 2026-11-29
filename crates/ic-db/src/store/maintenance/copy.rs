@@ -393,13 +393,21 @@ impl<M: Memory> SchemaCopy<M> {
         {
             return Err(Error::InvalidTransition);
         }
-        let page = self.identity.transition.read_page::<S, _>(
+        let managed = S::SCHEMA.has_managed();
+        let page = self.identity.transition.read_page(
             &self.source,
+            S::SCHEMA,
             self.identity.source,
             cursor,
             limit,
             bytes,
         )?;
+        // Admit the whole page before invoking the first transformation.
+        let decoded = page
+            .rows
+            .iter()
+            .map(|bytes| S::decode(bytes))
+            .collect::<Result<Vec<_>, _>>()?;
         let rows = page.rows.len();
         let phase = if page.next.is_none() {
             if usize::from(entity) + 1 == self.source_schema.entities().len() {
@@ -413,20 +421,18 @@ impl<M: Memory> SchemaCopy<M> {
         let complete = matches!(phase, TargetProgress::Copied);
         let checkpoint = self.identity.encode(AllocationRole::Target(&phase))?;
         let mut batch = Batch::new();
-        for row in page.rows {
-            let key = row.key().into_row_key();
-            let times = if S::SCHEMA.has_managed() {
-                crate::managed::values(S::SCHEMA, &row.encode()?)?
+        for (row, source_bytes) in decoded.into_iter().zip(page.rows) {
+            let times = if managed {
+                crate::managed::values(S::SCHEMA, &source_bytes)?
             } else {
                 [None; 2]
             };
+            let key = row.key().into_row_key();
             let result = transform(row, self.identity.transition.inputs())?;
             if result.key().into_row_key() != key {
                 return Err(Error::InvalidTransition);
             }
-            batch.put(&result, |bytes, info| {
-                crate::store::Kind::CopyInsert(bytes, info, times)
-            })?;
+            batch.put(&result, crate::store::WriteMode::CopyInsert(times))?;
         }
         self.target.commit(batch)?;
         // No recoverable refusal after commit begins. The IC message owns rollback.
@@ -458,9 +464,7 @@ impl<M: Memory> SchemaCopy<M> {
         let checkpoint = self.identity.encode(AllocationRole::Target(&phase))?;
         let live =
             complete.then(|| live_manifest(self.identity.transition.source, self.identity.source));
-        for key in &keys {
-            self.target.map.remove(key);
-        }
+        crate::store::remove_prepared(&mut self.target.map, keys);
         self.target.map.insert(manifest_key(), checkpoint);
         if let Some(live) = live {
             self.source.insert(manifest_key(), live);
@@ -576,9 +580,7 @@ impl<M: Memory> RetiredSource<M> {
     pub fn cleanup_step(&mut self, limit: usize) -> Result<bool, Error> {
         validate_limit(limit)?;
         let (keys, complete) = cleanup_keys(&self.map, limit);
-        for key in &keys {
-            self.map.remove(key);
-        }
+        crate::store::remove_prepared(&mut self.map, keys);
 
         Ok(complete)
     }
@@ -593,19 +595,15 @@ fn validate_limit(limit: usize) -> Result<(), Error> {
 
 // Cancellation and retired cleanup share bounded selection, keeping their
 // different authority changes at the caller. Values are not decoded for deletion.
-fn cleanup_keys<M: Memory>(map: &Map<M>, limit: usize) -> (Vec<StoreKey>, bool) {
+fn cleanup_keys<M: Memory>(map: &Map<M>, limit: usize) -> (BTreeSet<StoreKey>, bool) {
     let manifest = manifest_key();
-    let mut keys: Vec<_> = map
-        .keys()
-        .filter(|key| *key != manifest)
-        .take(limit + 1)
-        .collect();
-    let complete = keys.len() <= limit;
-    if !complete {
-        keys.pop();
-    }
+    let mut keys = map.keys().filter(|key| *key != manifest);
+    // Keys arrive in order. Building the set directly avoids collecting and sorting them again.
+    let mut selected = BTreeSet::new();
+    selected.extend(keys.by_ref().take(limit));
+    let complete = keys.next().is_none();
 
-    (keys, complete)
+    (selected, complete)
 }
 
 // Validate the physical collection in both directions. Forward row checks find

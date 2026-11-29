@@ -2,8 +2,8 @@
 
 use super::float_sum::{Binary32Sum, Binary64Sum};
 use super::{
-    super::Plan, Aggregate, Completed, GroupOrder, GroupSummaries, GroupSummary, GroupValue, Query,
-    Reducer, SummaryMeasure,
+    super::Plan, Aggregate, Completed, EncodedValue, GroupOrder, GroupSummaries, GroupSummary,
+    GroupValue, Query, Reducer, SummaryMeasure,
 };
 use crate::{
     Decimal, Entity, EntitySchema, Error, FieldType, IndexValue, TypeBody, TypeSchema, Value,
@@ -131,15 +131,13 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         ) {
             return Err(Error::InvalidQuery);
         }
-        let (plan, initial) = self.numeric_plan::<A>(Some(K::definition()), Operation::Average)?;
+        let (plan, average) =
+            self.numeric_state_plan(A::definition(), Some(K::definition()), Operation::Average)?;
         let sum = NumericAggregate::admit(E::SCHEMA, S::definition(), Operation::Sum)?;
-        let Reducer::Numeric(average) = &initial else {
-            return Err(Error::Corrupt);
-        };
         if sum.position != average.position {
             return Err(Error::InvalidQuery);
         }
-        Ok((plan, initial, sum.output))
+        Ok((plan, Reducer::Numeric(average), sum.output))
     }
 
     // One admission path for synchronous, grouped and retained numeric terminals.
@@ -148,11 +146,21 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         group: Option<&TypeSchema>,
         operation: Operation,
     ) -> Result<(Plan<'a>, Reducer), Error> {
+        let (plan, state) = self.numeric_state_plan(R::definition(), group, operation)?;
+        Ok((plan, Reducer::Numeric(state)))
+    }
+
+    fn numeric_state_plan(
+        &self,
+        result: &TypeSchema,
+        group: Option<&TypeSchema>,
+        operation: Operation,
+    ) -> Result<(Plan<'a>, NumericAggregate), Error> {
         let mut plan = self.aggregate_plan(group, group.is_some())?;
-        let state = NumericAggregate::admit(E::SCHEMA, R::definition(), operation)?;
+        let state = NumericAggregate::admit(E::SCHEMA, result, operation)?;
         plan.selected |= 1 << state.position;
 
-        Ok((plan, Reducer::Numeric(state)))
+        Ok((plan, state))
     }
 }
 
@@ -210,8 +218,6 @@ impl Total {
         }
     }
 }
-
-type EncodedValue = (Vec<u8>, Vec<u8>);
 
 impl NumericAggregate {
     fn admit(
@@ -395,6 +401,7 @@ impl NumericAggregate {
                 Operation::Sum,
                 selection.needs_summary_key(SummaryMeasure::Sum),
             )?
+            .map(|value| (value.comparison_key, value.record_bytes))
             .unzip();
         let (avg_key, average) = self
             .encode_result(
@@ -402,6 +409,7 @@ impl NumericAggregate {
                 Operation::Average,
                 selection.needs_summary_key(SummaryMeasure::Average),
             )?
+            .map(|value| (value.comparison_key, value.record_bytes))
             .unzip();
         let count_key = self.count.to_be_bytes();
         let accepted = selection.accepts(|measure| match measure {
@@ -529,7 +537,10 @@ impl NumericAggregate {
             value.append_component(schema.optional, &mut key);
         }
 
-        Ok(Some((key, output.finish())))
+        Ok(Some(EncodedValue {
+            comparison_key: key,
+            record_bytes: output.finish(),
+        }))
     }
 }
 
