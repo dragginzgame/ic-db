@@ -154,6 +154,13 @@ pub enum TypeBody {
     /// Named alternatives, each with at most one typed payload.
     Enum(&'static [VariantSchema]),
 }
+
+impl TypeBody {
+    pub(crate) fn is_transparent_wrapper(&self) -> bool {
+        matches!(self, Self::Wrapped(_) | Self::Checked(_))
+    }
+}
+
 // A reader can inspect the storage primitive without knowing how to enforce the rule.
 fn serialize_checked<S: serde::Serializer>(
     rule: &NewtypeRule,

@@ -48,27 +48,18 @@ pub(super) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
     let visibility = item.vis;
     let attrs = crate::schema_attrs(&item.attrs)?;
 
+    let codec = super::wrapped::value_impl(
+        &ident,
+        &name,
+        &quote!(::ic_db::TypeBody::Map { key: #kd, value: ::ic_db::ValueSchema { value: #vd, optional: #optional }, max_items: #max }),
+        &quote!(writer.map(&self.0, #max, |writer, key, value| { #kw; #vw; Ok(()) })?),
+        &quote!(reader.map(#max, |reader| #kr, |reader| #vr)),
+    );
+
     Ok(quote! {
         #attrs
         #[derive(Clone, Debug, Default, PartialEq, Eq)]
         #visibility struct #ident(#[doc="Authored bounded map."] pub ::std::collections::BTreeMap<#kt,#vt>);
-        impl ::ic_db::Value for #ident {
-            const NAME: &'static str = #name;
-            fn definition() -> &'static ::ic_db::TypeSchema {
-                static DEFINITION: ::ic_db::TypeSchema = ::ic_db::TypeSchema {
-                    name: #name, body: ::ic_db::TypeBody::Map {
-                        key: #kd, value: ::ic_db::ValueSchema { value: #vd, optional: #optional }, max_items: #max
-                    }
-                }; &DEFINITION
-            }
-
-            fn encode_into(&self, writer: &mut ::ic_db::__private::Encoder) -> Result<(), ::ic_db::Error> {
-                writer.map(&self.0, #max, |writer, key, value| { #kw; #vw; Ok(()) })
-            }
-
-            fn decode_from(reader: &mut ::ic_db::__private::Decoder<'_>) -> Result<Self, ::ic_db::Error> {
-                reader.map(#max, |reader| #kr, |reader| #vr).map(Self)
-            }
-        }
+        #codec
     })
 }

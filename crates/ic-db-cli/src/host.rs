@@ -1,6 +1,5 @@
 //! Local probes borrow an explicitly selected server; the launcher owns its process.
 
-use canic::wire::Limits;
 use ic_testkit::pocket_ic::{self, PocketIcBuilder, nonblocking::PocketIc};
 use std::time::Duration;
 
@@ -23,14 +22,6 @@ pub async fn upgrade_stopped(
 
     result
 }
-
-/// Transport bounds for the fixed probe controls.
-pub const LIMITS: Limits = Limits {
-    bytes: 65_536,
-    allocation: 8 * 1024 * 1024,
-    nodes: 65_536,
-    depth: 32,
-};
 
 /// Create an instance on the explicitly supplied external server.
 /// Never discovers/downloads a binary, starts a server or creates a Tokio runtime.

@@ -12,13 +12,11 @@ In a native cross-version check, Storage 0.80.0 refused all 262,144 bytes of a p
 
 Storage 0.80 records codec bounds in the map header. Raw DB probes use the physical 512-byte variable key bound and an unbounded byte value. Opening with different bounds refuses before writing. The installed count witness preserved stable backing across an ordinary upgrade.
 
-Package directories match their Cargo package names. The CLI and standalone qualification endpoints use
-Canic’s bounded sparse frames around positional fixture bodies with explicit
-directions, method IDs and resource limits. The mixed-lifecycle fixture uses
-Canic 0.278.0 and IC Platform Runtime 0.23.28. Standalone fixtures also use
-the Canic codec, retaining admission of unknown optional extensions. The
-archived-console upgrade test adapts the empty root extension block when
-exchanging frames with the v0.33.1 console before the upgrade.
+The CLI and standalone qualification endpoints exchange positional Postcard in private
+fixture frames. Admission checks the method and direction before copying the body. The
+frame is capped at 64 KiB and each method decodes exactly one value of its declared fixture type. Rebuild the CLI and its fixture together. The
+mixed-lifecycle application's Canic mounts and their clients use Canic's Wire protocol.
+The archived-console test speaks the old format only to its v0.33.1 artifact.
 The frozen IcyDB comparison
 retains its separate transitive Wire 0.22.4 selection.
 
@@ -114,7 +112,7 @@ node -e 'const m = new WebAssembly.Module(require("node:fs").readFileSync(proces
 | Native database fixture | `testing::Fixture` supplies vector-backed memory to the product's native `Database`. On Wasm that handle requires IC stable memory. |
 | ULID issuance | IC time, canister identity/version and the management entropy call come from Platform on Wasm. Native issuance needs the system clock and OS entropy. Both call the same generator. |
 | Fixture ingress, traps, time and measurements | Platform type-checks fixture dispatch on native and Wasm. A measured request requires the installed IC instruction meter; the native decoder reports that the meter is unavailable. Installed dispatch supplies the instruction meter to measured handlers and captures message time for retained console jobs. Native tests call database operations directly, supply fixed job timestamps and panic on traps. Its private handlers have no generated IC entrypoints on native, which accounts for the target-specific dead-code lint expectation. |
-| Mixed-lifecycle endpoints | Canic 0.278.0 type-checks the mounted inspection, query and write handlers and their caller guard on native builds. PocketIC supplies the caller and instruction meter during installed execution. |
+| Mixed-lifecycle endpoints | Canic 0.281.0 type-checks the mounted inspection, query and write handlers and their caller guard on native builds. PocketIC supplies the caller and instruction meter during installed execution. |
 | Frozen comparison fixture | The legacy actor macro supplies its own native test watchdog stub. The qualification shim supplies the watchdog in the other configurations. |
 
 ## External simulator ownership (0.19)
@@ -897,11 +895,10 @@ All seven canister hosts use Platform's explicit `guard`, `decode`, `encode`,
 through one private qualification crate with ordinary Cargo dependencies. No Canic or
 Wire Endpoint dependency is needed. The [standalone example](ic-db-m0-rollback-canister/src/entrypoints.rs)
 is executable qualification, not a new product API or endpoint framework.
-Platform owns execution/reply; Wire owns native frames. Existing method names,
-IDs, payloads and directional limits remain unchanged: each direction allows
-65,536 encoded bytes, 8 MiB allocation, 65,536 nodes and depth 32. Admission checks
-size and the fixed header before Platform copies the complete request. Typed
-decoding still validates the full payload, including framed unit requests.
+Platform owns execution and reply. The standalone codec checks the nine-byte
+method and direction header before Platform copies the request. Each complete
+frame has a 65,536-byte limit. Postcard decodes the fixed, nonrecursive request or reply type. Trailing bytes are refused, including on unit requests.
+The previous Wire allocation and node meters were specific to its positional codec.
 
 ```sh
 make m0-endpoints

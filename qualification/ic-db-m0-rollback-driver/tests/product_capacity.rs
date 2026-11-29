@@ -1,6 +1,6 @@
 //! Real migration growth refusal with unchanged backing and independent bytes.
 
-use ic_db_qualification_transport::fixture_wire::ByteBuf;
+use ic_db_qualification_transport::ByteBuf;
 mod envelope_support;
 mod wire_call;
 

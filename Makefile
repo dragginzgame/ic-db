@@ -232,12 +232,19 @@ m0-reads: m0-core-artifact
 m0-maintenance: m0-maintenance-artifacts
 	IC_DB_M0_MAINTENANCE_DIR="$(CURDIR)/qualification/target/evidence/m0" bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test maintenance -- --nocapture
 
+# Arguments: evidence path stem, Cargo features, optional alternate build log name.
+define build_records_wasm
+@set -eu; out="qualification/target/evidence/$(1)"; \
+  mkdir -p "$$(dirname "$$out")"; \
+  log="$(if $(3),qualification/target/evidence/$(dir $(1))$(3),$$out-build.jsonl)"; \
+  cargo build --manifest-path qualification/Cargo.toml --locked -p ic-db-m1-records-canister $(if $(2),--features "$(2)") --target wasm32-unknown-unknown --release --message-format=json-render-diagnostics > "$$log"; \
+  artifact="$$(jq -ers --arg target ic_db_m1_records_canister -f scripts/wasm-artifact.jq "$$log")"; \
+  cp "$$artifact" "$$out.wasm"
+endef
+
 .PHONY: m1-records m1-records-artifact m1-records-wasm
 m1-records-artifact:
-	@mkdir -p qualification/target/evidence/m1
-	cargo build --manifest-path qualification/Cargo.toml --locked -p ic-db-m1-records-canister --target wasm32-unknown-unknown --release --message-format=json-render-diagnostics > qualification/target/evidence/m1/records-build.jsonl
-	@artifact="$$(jq -ers --arg target ic_db_m1_records_canister -f scripts/wasm-artifact.jq qualification/target/evidence/m1/records-build.jsonl)" && \
-	  cp "$$artifact" qualification/target/evidence/m1/records.wasm
+	$(call build_records_wasm,m1/records)
 
 m1-records: schema-build-check
 	cargo test --locked --manifest-path qualification/Cargo.toml -p ic-db-m1-records-canister --lib
@@ -256,10 +263,7 @@ m2-queries: m1-records-artifact m2-sqlite-reference
 	IC_DB_M1_RECORDS_WASM="$(CURDIR)/qualification/target/evidence/m1/records.wasm" bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test queries --test sorting --test live_pages -- --nocapture
 
 m2-sort-costs-artifact:
-	@mkdir -p qualification/target/evidence/m2
-	cargo build --manifest-path qualification/Cargo.toml --locked -p ic-db-m1-records-canister --features query-measurements --target wasm32-unknown-unknown --release --message-format=json-render-diagnostics > qualification/target/evidence/m2/sort-costs-build.jsonl
-	@artifact="$$(jq -ers --arg target ic_db_m1_records_canister -f scripts/wasm-artifact.jq qualification/target/evidence/m2/sort-costs-build.jsonl)" && \
-	  cp "$$artifact" qualification/target/evidence/m2/sort-costs.wasm
+	$(call build_records_wasm,m2/sort-costs,query-measurements)
 
 m2-sort-costs: m2-sort-costs-artifact
 	IC_DB_QUERY_COSTS=1 IC_DB_M1_RECORDS_WASM="$(CURDIR)/qualification/target/evidence/m2/sort-costs.wasm" bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test sorting sorting_reads_complete_input -- --nocapture
@@ -298,10 +302,7 @@ m2-contention: m2-jobs-artifact
 	IC_DB_M2_JOBS_WASM="$(CURDIR)/qualification/target/evidence/m2/jobs.wasm" bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test jobs_contention -- --nocapture
 
 m2-jobs-artifact:
-	@mkdir -p qualification/target/evidence/m2
-	cargo build --manifest-path qualification/Cargo.toml --locked -p ic-db-m1-records-canister --features aggregate-jobs --target wasm32-unknown-unknown --release --message-format=json-render-diagnostics > qualification/target/evidence/m2/jobs-build.jsonl
-	@artifact="$$(jq -ers --arg target ic_db_m1_records_canister -f scripts/wasm-artifact.jq qualification/target/evidence/m2/jobs-build.jsonl)" && \
-	  cp "$$artifact" qualification/target/evidence/m2/jobs.wasm
+	$(call build_records_wasm,m2/jobs,aggregate-jobs)
 
 .PHONY: m3-maintenance m3-maintenance-wasm
 m3-maintenance:
@@ -311,10 +312,7 @@ m3-maintenance:
 M3_ARTIFACTS := m3-artifact-maintenance m3-artifact-maintenance-v2 m3-artifact-maintenance-faults
 .PHONY: $(M3_ARTIFACTS)
 $(M3_ARTIFACTS): m3-artifact-%:
-	@mkdir -p qualification/target/evidence/m3
-	cargo build --manifest-path qualification/Cargo.toml --locked -p ic-db-m1-records-canister --features $* --target wasm32-unknown-unknown --release --message-format=json-render-diagnostics > qualification/target/evidence/m3/$*-build.jsonl
-	@artifact="$$(jq -ers --arg target ic_db_m1_records_canister -f scripts/wasm-artifact.jq qualification/target/evidence/m3/$*-build.jsonl)" && \
-	  cp "$$artifact" qualification/target/evidence/m3/$*.wasm
+	$(call build_records_wasm,m3/$*,$*)
 
 m3-maintenance-wasm: $(M3_ARTIFACTS)
 	IC_DB_M3_DIR="$(CURDIR)/qualification/target/evidence/m3" bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test product_maintenance --test product_copy --test product_capacity --test product_references -- --nocapture
@@ -326,20 +324,13 @@ m3-references: m3-artifact-maintenance-faults
 
 .PHONY: m3-jobs
 m3-jobs:
-	@mkdir -p qualification/target/evidence/m3
-	@set -eu; for feature in maintenance maintenance-v2; do \
-	  cargo build --manifest-path qualification/Cargo.toml --locked -p ic-db-m1-records-canister --features "aggregate-jobs,$$feature" --target wasm32-unknown-unknown --release --message-format=json-render-diagnostics > "qualification/target/evidence/m3/jobs-$$feature-build.jsonl"; \
-	  artifact="$$(jq -ers --arg target ic_db_m1_records_canister -f scripts/wasm-artifact.jq "qualification/target/evidence/m3/jobs-$$feature-build.jsonl")"; \
-	  cp "$$artifact" "qualification/target/evidence/m3/jobs-$$feature.wasm"; \
-	done
+	$(call build_records_wasm,m3/jobs-maintenance,aggregate-jobs maintenance)
+	$(call build_records_wasm,m3/jobs-maintenance-v2,aggregate-jobs maintenance-v2)
 	IC_DB_M3_DIR="$(CURDIR)/qualification/target/evidence/m3" bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test jobs_maintenance -- --nocapture
 
 .PHONY: m2-cli m2-cli-artifact
 m2-cli-artifact:
-	@mkdir -p qualification/target/evidence/m2
-	cargo build --manifest-path qualification/Cargo.toml --locked -p ic-db-m1-records-canister --features retained-console --target wasm32-unknown-unknown --release --message-format=json-render-diagnostics > qualification/target/evidence/m2/console-build.jsonl
-	@artifact="$$(jq -ers --arg target ic_db_m1_records_canister -f scripts/wasm-artifact.jq qualification/target/evidence/m2/console-build.jsonl)" && \
-	  cp "$$artifact" qualification/target/evidence/m2/console.wasm
+	$(call build_records_wasm,m2/console,retained-console)
 
 m2-cli: m2-cli-artifact
 	cargo test --locked -p ic-db-cli --bin db
@@ -358,10 +349,8 @@ m1-write-envelope: m1-records-artifact
 	IC_DB_M1_RECORDS_WASM="$(CURDIR)/qualification/target/evidence/m1/records.wasm" bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test write_envelope -- --nocapture
 
 m1-commit-failures:
-	@mkdir -p qualification/target/evidence/m1
-	cargo build --manifest-path qualification/Cargo.toml --locked -p ic-db-m1-records-canister --features fault-injection --target wasm32-unknown-unknown --release --message-format=json-render-diagnostics > qualification/target/evidence/m1/fault-build.jsonl
-	@artifact="$$(jq -ers --arg target ic_db_m1_records_canister -f scripts/wasm-artifact.jq qualification/target/evidence/m1/fault-build.jsonl)" && \
-	  IC_DB_M1_FAULT_WASM="$$artifact" bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test commit_failures -- --nocapture
+	$(call build_records_wasm,m1/fault,fault-injection)
+	IC_DB_M1_FAULT_WASM="$(CURDIR)/qualification/target/evidence/m1/fault.wasm" bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test commit_failures -- --nocapture
 
 .PHONY: m4-lifecycle
 m4-lifecycle:
@@ -373,9 +362,7 @@ m4-lifecycle:
 	@cp qualification/ic-db-qualification-transport/src/mixed.rs qualification/target/evidence/mixed-lifecycle/protocol.rs
 	@cp qualification/ic-db-m1-records-canister/src/mixed_lifecycle.rs qualification/target/evidence/mixed-lifecycle/host.rs
 	@cp qualification/ic-db-m0-rollback-driver/tests/mixed_lifecycle.rs qualification/target/evidence/mixed-lifecycle/driver.rs
-	cargo build --manifest-path qualification/Cargo.toml --locked -p ic-db-m1-records-canister --features mixed-lifecycle --target wasm32-unknown-unknown --release --message-format=json-render-diagnostics > qualification/target/evidence/mixed-lifecycle/build.jsonl
-	@artifact="$$(jq -ers --arg target ic_db_m1_records_canister -f scripts/wasm-artifact.jq qualification/target/evidence/mixed-lifecycle/build.jsonl)" && \
-	  cp "$$artifact" qualification/target/evidence/mixed-lifecycle/host.wasm
+	$(call build_records_wasm,mixed-lifecycle/host,mixed-lifecycle,build.jsonl)
 	@if IC_DB_M4_WASM="$$PWD/qualification/target/evidence/mixed-lifecycle/host.wasm" bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test mixed_lifecycle -- --nocapture > qualification/target/evidence/mixed-lifecycle/run.log 2>&1; then \
 	  cat qualification/target/evidence/mixed-lifecycle/run.log; \
 	else cat qualification/target/evidence/mixed-lifecycle/run.log; exit 1; fi

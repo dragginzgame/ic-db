@@ -131,7 +131,7 @@ async fn bounded_reads() {
             .collect::<Vec<_>>()
     );
 
-    // Size the budget from a real one-row Wire reply, then check actual returned bytes.
+    // Size the budget from a real one-row fixture reply, then check actual returned bytes.
     let (first, first_bytes) = page((0, 0, 20000, None, 8, 1, 1024)).await;
     let first = first.unwrap();
     assert_eq!(first.0, source[..1]);
@@ -279,7 +279,7 @@ async fn bounded_reads() {
         vec![8, 1, 6]
     );
     println!(
-        "read contracts: order refusal, sparse progress, Wire-byte retry/refusal, null DISTINCT, cursor binding and live update/insert/delete cases passed"
+        "read contracts: order refusal, sparse progress, fixture-byte retry/refusal, null DISTINCT, cursor binding and live update/insert/delete cases passed"
     );
     owned.drop().await;
 }

@@ -31,6 +31,27 @@ pub(crate) fn validated_length(span: &[u8], optional: bool) -> Option<u32> {
     ))
 }
 
+macro_rules! integer_codecs {
+    ($($name:ident: $ty:ty),+ $(,)?) => {
+        impl Encoder {
+            $(pub fn $name(&mut self, value: $ty) -> Result<(), Error> {
+                self.append(&value.to_le_bytes())
+            })+
+        }
+
+        impl Decoder<'_> {
+            $(pub fn $name(&mut self) -> Result<$ty, Error> {
+                Ok(<$ty>::from_le_bytes(self.fixed()?))
+            })+
+        }
+    };
+}
+
+integer_codecs! {
+    nat8: u8, nat16: u16, nat32: u32, nat64: u64, nat128: u128,
+    int8: i8, int16: i16, int32: i32, int64: i64, int128: i128,
+}
+
 pub struct Encoder {
     bytes: Vec<u8>,
     budget: Budget,
@@ -74,10 +95,7 @@ impl Encoder {
     }
 
     pub fn named<T: Value>(&mut self, value: &T) -> Result<(), Error> {
-        if matches!(
-            T::definition().body,
-            TypeBody::Wrapped(_) | TypeBody::Checked(_)
-        ) {
+        if T::definition().body.is_transparent_wrapper() {
             return value.encode_into(self);
         }
         self.nested(|writer| value.encode_into(writer))
@@ -105,10 +123,6 @@ impl Encoder {
 
             Ok(())
         })
-    }
-
-    pub fn nat64(&mut self, value: u64) -> Result<(), Error> {
-        self.append(&value.to_le_bytes())
     }
 
     // Called inside a named set; named() already accounts for its depth/node.
@@ -144,18 +158,6 @@ impl Encoder {
         self.budget.items(count, max).map_err(|_| Error::Limit)?;
 
         self.nat32(count as u32)
-    }
-
-    pub fn nat8(&mut self, value: u8) -> Result<(), Error> {
-        self.append(&value.to_le_bytes())
-    }
-
-    pub fn nat16(&mut self, value: u16) -> Result<(), Error> {
-        self.append(&value.to_le_bytes())
-    }
-
-    pub fn nat32(&mut self, value: u32) -> Result<(), Error> {
-        self.append(&value.to_le_bytes())
     }
 
     pub fn float32(&mut self, value: Float32) -> Result<(), Error> {
@@ -201,34 +203,10 @@ impl Encoder {
         self.subaccount(*value.effective_subaccount())
     }
 
-    pub fn int8(&mut self, value: i8) -> Result<(), Error> {
-        self.append(&value.to_le_bytes())
-    }
-
-    pub fn int16(&mut self, value: i16) -> Result<(), Error> {
-        self.append(&value.to_le_bytes())
-    }
-
-    pub fn int32(&mut self, value: i32) -> Result<(), Error> {
-        self.append(&value.to_le_bytes())
-    }
-
-    pub fn nat128(&mut self, value: u128) -> Result<(), Error> {
-        self.append(&value.to_le_bytes())
-    }
-
     // IcyDB's owned U256 payload is exactly 32 big-endian bytes. Preserve that
     // choice independently of its slot envelope or transport serialization.
     pub fn u256(&mut self, value: U256) -> Result<(), Error> {
         self.append(&value.to_be_bytes())
-    }
-
-    pub fn int64(&mut self, value: i64) -> Result<(), Error> {
-        self.append(&value.to_le_bytes())
-    }
-
-    pub fn int128(&mut self, value: i128) -> Result<(), Error> {
-        self.append(&value.to_le_bytes())
     }
 
     pub fn boolean(&mut self, value: bool) -> Result<(), Error> {
@@ -303,7 +281,7 @@ impl<'a> Decoder<'a> {
         definition: &crate::TypeSchema,
         read: impl FnOnce(&mut Self) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        if matches!(definition.body, TypeBody::Wrapped(_) | TypeBody::Checked(_)) {
+        if definition.body.is_transparent_wrapper() {
             return read(self);
         }
         self.nested(read)
@@ -549,22 +527,6 @@ impl<'a> Decoder<'a> {
         self.take(N)?.try_into().map_err(|_| Error::Corrupt)
     }
 
-    pub fn nat64(&mut self) -> Result<u64, Error> {
-        Ok(u64::from_le_bytes(self.fixed()?))
-    }
-
-    pub fn nat8(&mut self) -> Result<u8, Error> {
-        Ok(u8::from_le_bytes(self.fixed()?))
-    }
-
-    pub fn nat16(&mut self) -> Result<u16, Error> {
-        Ok(u16::from_le_bytes(self.fixed()?))
-    }
-
-    pub fn nat32(&mut self) -> Result<u32, Error> {
-        Ok(u32::from_le_bytes(self.fixed()?))
-    }
-
     pub fn float32(&mut self) -> Result<Float32, Error> {
         Float32::from_canonical_bits(u32::from_le_bytes(self.fixed()?)).ok_or(Error::Corrupt)
     }
@@ -613,32 +575,8 @@ impl<'a> Decoder<'a> {
         })
     }
 
-    pub fn int8(&mut self) -> Result<i8, Error> {
-        Ok(i8::from_le_bytes(self.fixed()?))
-    }
-
-    pub fn int16(&mut self) -> Result<i16, Error> {
-        Ok(i16::from_le_bytes(self.fixed()?))
-    }
-
-    pub fn int32(&mut self) -> Result<i32, Error> {
-        Ok(i32::from_le_bytes(self.fixed()?))
-    }
-
-    pub fn nat128(&mut self) -> Result<u128, Error> {
-        Ok(u128::from_le_bytes(self.fixed()?))
-    }
-
     pub fn u256(&mut self) -> Result<U256, Error> {
         Ok(U256::from_be_bytes(self.fixed()?))
-    }
-
-    pub fn int64(&mut self) -> Result<i64, Error> {
-        Ok(i64::from_le_bytes(self.fixed()?))
-    }
-
-    pub fn int128(&mut self) -> Result<i128, Error> {
-        Ok(i128::from_le_bytes(self.fixed()?))
     }
 
     pub fn boolean(&mut self) -> Result<bool, Error> {

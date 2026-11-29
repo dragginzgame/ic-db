@@ -1647,7 +1647,7 @@ impl<'a> Plan<'a> {
             admit_literal_size(value)?;
         }
         let primary = entity
-            .field_position(entity.primary_key)
+            .primary_position()
             .filter(|&i| !entity.fields[i].optional)
             .ok_or(Error::InvalidQuery)?;
         let mut plan = Self {

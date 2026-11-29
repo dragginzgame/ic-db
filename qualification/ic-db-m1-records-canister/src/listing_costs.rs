@@ -6,7 +6,7 @@ use crate::{
     runtime,
     schema::Document,
 };
-use ic_db_qualification_transport::fixture_wire::ByteBuf;
+use ic_db_qualification_transport::ByteBuf;
 
 // measured_listing
 // Measure hinted, automatic and complete-sort document listings.

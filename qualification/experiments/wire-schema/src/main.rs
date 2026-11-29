@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 #[cfg(test)]
-use canic::wire::{self, Encoding, Limits};
+use canic::method::{self, Frame, Limits};
 use ic_db::design::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -96,26 +96,34 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use canic::wire::typescript::{Method, PayloadLimits, SchemaLimits, SchemaRegistry, Wire};
+    use canic::method::typescript::{Method, PayloadLimits, SchemaLimits, ValidatedRegistry};
 
-    type CursorBytes = wire::Bytes<{ ic_db::QueryCursor::MAX_ENCODED_BYTES }>;
+    type CursorBytes = method::Bytes<{ ic_db::QueryCursor::MAX_ENCODED_BYTES }>;
 
-    #[derive(Serialize, Deserialize, Wire)]
-    #[wire(crate = "canic::wire")]
+    #[derive(Serialize, Deserialize, method::WireSchema)]
+    #[wire(crate = "canic::method")]
     struct PageRequest {
         after: Option<CursorBytes>,
     }
 
-    #[derive(Serialize, Deserialize, Wire)]
-    #[wire(crate = "canic::wire")]
+    #[derive(Serialize, Deserialize, method::WireSchema)]
+    #[wire(crate = "canic::method")]
     struct PageReply {
         id: [u8; 16],
         next: Option<CursorBytes>,
     }
 
+    #[canic::query]
+    fn page(input: PageRequest) -> PageReply {
+        PageReply {
+            id: [0; 16],
+            next: input.after,
+        }
+    }
+
     // Canic supplies the sparse root around a mounted method's Serde body.
-    #[derive(Serialize, Deserialize, wire::WireSchema)]
-    #[wire(crate = "canic::wire")]
+    #[derive(Serialize, Deserialize, method::WireSchema)]
+    #[wire(crate = "canic::method")]
     struct MountedPage {
         id: [u8; 16],
         after: Option<CursorBytes>,
@@ -218,6 +226,15 @@ mod tests {
         let json = serde_json::to_value(cursor.to_bytes()).unwrap();
         assert_eq!(serde_json::to_value(&cursor).unwrap(), json);
         assert_eq!(serde_json::from_value::<QueryCursor>(json).unwrap(), cursor);
+        let mounts =
+            canic::inspection::methods(env!("CARGO_CRATE_NAME"), &Default::default()).unwrap();
+        let mount = &mounts["page"];
+        let frame = |direction| Frame {
+            method: mount.id,
+            direction,
+        };
+        let response = frame(method::Direction::Response);
+        let request = frame(method::Direction::Request);
         let mut bad_version = cursor.to_bytes();
         bad_version[0] = 0;
         let mut bad_flag = cursor.to_bytes();
@@ -230,8 +247,8 @@ mod tests {
             };
             let oversized = bad.len() > QueryCursor::MAX_ENCODED_BYTES;
             let encoded =
-                wire::encode(&Some(wire::ByteBuf::from(bad)), Encoding::Payload, limits).unwrap();
-            let decoded = wire::decode::<PageRequest>(&encoded, Encoding::Payload, limits);
+                method::encode_frame(&Some(method::ByteBuf::from(bad)), request, limits).unwrap();
+            let decoded = method::decode_frame::<PageRequest>(&encoded, request, limits);
             if oversized {
                 assert!(decoded.is_err());
             } else {
@@ -244,10 +261,17 @@ mod tests {
             nodes: 256,
             depth: 16,
         };
-        let mut registry = SchemaRegistry::new(SchemaLimits::default()).unwrap();
-        registry.register::<PageRequest>("PageRequest").unwrap();
-        registry.register::<PageReply>("PageReply").unwrap();
-        let registry = registry.finish().unwrap();
+        let mut definitions = std::collections::BTreeMap::new();
+        for (alias, root) in [("PageRequest", &mount.request), ("PageReply", &mount.reply)] {
+            for (name, schema) in root.schema.as_object().unwrap() {
+                let name = if name == "Root" { alias } else { name };
+                if let Some(existing) = definitions.insert(name.to_owned(), schema.clone()) {
+                    assert_eq!(existing, *schema);
+                }
+            }
+        }
+        let registry =
+            ValidatedRegistry::from_metadata(&definitions, SchemaLimits::default()).unwrap();
         assert!(
             registry
                 .declarations()
@@ -256,7 +280,7 @@ mod tests {
         );
         let method = Method {
             export: "page",
-            id: 1,
+            id: mount.id,
             request: "PageRequest",
             response: "PageReply",
             request_limits: limits,
@@ -267,23 +291,20 @@ mod tests {
                 assert!(report.is_clean(), "{report}");
             })
             .unwrap();
-        let frame = |direction| Encoding::Frame {
-            method: 1,
-            direction,
-        };
-        let response = frame(wire::Direction::Response);
-        let request = frame(wire::Direction::Request);
         assert_eq!(
-            wire::encode(&PageRequest { after: None }, request, LIMITS).unwrap(),
-            wire::encode(&None::<Vec<u8>>, request, LIMITS).unwrap()
+            method::encode_frame(&PageRequest { after: None }, request, LIMITS).unwrap(),
+            method::encode_frame(&None::<Vec<u8>>, request, LIMITS).unwrap()
         );
-        let byte_vector_reply = wire::encode(
-            &(id.to_bytes(), Some(wire::ByteBuf::from(cursor.to_bytes()))),
+        let byte_vector_reply = method::encode_frame(
+            &(
+                id.to_bytes(),
+                Some(method::ByteBuf::from(cursor.to_bytes())),
+            ),
             response,
             LIMITS,
         )
         .unwrap();
-        let first_reply = wire::encode(
+        let first_reply = method::encode_frame(
             &PageReply {
                 id: id.to_bytes(),
                 next: Some(CursorBytes::new(cursor.to_bytes()).unwrap()),
@@ -293,32 +314,38 @@ mod tests {
         )
         .unwrap();
         assert_eq!(first_reply, byte_vector_reply);
-        let received: PageReply = wire::decode(&first_reply, response, LIMITS).unwrap();
+        let received: PageReply = method::decode_frame(&first_reply, response, LIMITS).unwrap();
         let key = ic_db::Id::<User>::from_key(Ulid::from_bytes(received.id));
         assert_eq!(db.get::<User>(key).unwrap(), Some(first.rows[0].clone()));
         assert_eq!(first_reply.last(), Some(&0));
         assert!(
-            wire::decode::<PageReply>(&first_reply[..first_reply.len() - 1], response, LIMITS)
-                .is_err()
+            method::decode_frame::<PageReply>(
+                &first_reply[..first_reply.len() - 1],
+                response,
+                LIMITS
+            )
+            .is_err()
         );
         let next_request = typescript_continue(&module, &first_reply);
         assert_eq!(
             next_request,
-            wire::encode(
-                &Some(wire::ByteBuf::from(cursor.to_bytes())),
+            method::encode_frame(
+                &Some(method::ByteBuf::from(cursor.to_bytes())),
                 request,
                 LIMITS
             )
             .unwrap()
         );
-        let decoded: PageRequest = wire::decode(&next_request, request, LIMITS).unwrap();
+        let decoded: PageRequest = method::decode_frame(&next_request, request, LIMITS).unwrap();
         let second = query()
             .after(&QueryCursor::from_bytes(decoded.after.unwrap().as_slice()).unwrap())
             .fetch()
             .unwrap();
         assert_eq!(second.rows[0].id, Ulid::from_u128(2));
         assert_eq!(second.rows.len(), 1);
-        assert!(wire::decode::<PageRequest>(&[1, 50, 1], Encoding::Payload, LIMITS).is_err());
+        let mut truncated = next_request;
+        truncated.truncate(truncated.len() - 2);
+        assert!(method::decode_frame::<PageRequest>(&truncated, request, LIMITS).is_err());
     }
 
     fn typescript_continue(module: &str, reply: &[u8]) -> Vec<u8> {
@@ -334,7 +361,7 @@ mod tests {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let input = serde_json::json!({"module":module, "runtime":wire::typescript::RUNTIME, "reply":reply});
+        let input = serde_json::json!({"module":module, "runtime":method::typescript::RUNTIME, "reply":reply});
         child
             .stdin
             .take()

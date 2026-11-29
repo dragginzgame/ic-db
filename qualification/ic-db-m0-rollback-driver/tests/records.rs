@@ -202,7 +202,7 @@ async fn product_records_and_message_boundary() {
     // Decode positionally so this independent wire check catches changes to fixture field order.
     type FieldView = (String, String, bool, String, Option<(String, String)>);
     type IndexView = (String, Vec<String>, bool, bool);
-    type EntityView = (String, u32, String, Vec<FieldView>, Vec<IndexView>);
+    type EntityView = (String, String, Vec<FieldView>, Vec<IndexView>);
     type TypeView = (String, String, Vec<(String, String, bool, String)>);
     let (admitted, entities, types): (Status, Vec<EntityView>, Vec<TypeView>) =
         wire_frame::response(2, &reply);
@@ -210,56 +210,56 @@ async fn product_records_and_message_boundary() {
     let entity = |name: &str| entities.iter().find(|entity| entity.0 == name).unwrap();
     assert_eq!(entities.len(), 31);
     assert_eq!(types.len(), 12);
-    assert!(entity("ManagedRow").3.contains(&(
+    assert!(entity("ManagedRow").2.contains(&(
         "updated".into(),
         "Timestamp".into(),
         false,
         "8 bytes; Unix milliseconds; managed updated_at".into(),
         None,
     )));
-    assert!(entity("DefaultRow").3.contains(&(
+    assert!(entity("DefaultRow").2.contains(&(
         "label".into(),
         "Text".into(),
         true,
         "max 8 bytes; default \"draft\"".into(),
         None,
     )));
-    assert!(entity("UlidRow").3.contains(&(
+    assert!(entity("UlidRow").2.contains(&(
         "value".into(),
         "Ulid".into(),
         false,
         "16 bytes".into(),
         None
     )));
-    assert!(entity("AccountRow").3.contains(&(
+    assert!(entity("AccountRow").2.contains(&(
         "sub".into(),
         "Subaccount".into(),
         false,
         "32 bytes".into(),
         None
     )));
-    assert!(entity("AccountRow").3.contains(&(
+    assert!(entity("AccountRow").2.contains(&(
         "value".into(),
         "Account".into(),
         false,
         "owner max 29 bytes; subaccount 32 bytes".into(),
         None
     )));
-    assert!(entity("FloatRow").3.contains(&(
+    assert!(entity("FloatRow").2.contains(&(
         "small".into(),
         "Float32".into(),
         false,
         String::new(),
         None
     )));
-    assert!(entity("FloatRow").3.contains(&(
+    assert!(entity("FloatRow").2.contains(&(
         "value".into(),
         "Float64".into(),
         false,
         String::new(),
         None
     )));
-    assert!(entity("BigNumbers").3.contains(&(
+    assert!(entity("BigNumbers").2.contains(&(
         "value".into(),
         "U256".into(),
         false,
@@ -270,7 +270,7 @@ async fn product_records_and_message_boundary() {
         && record == "Record"
         && fields.contains(&("x".into(), "Nat16".into(), false, String::new()))));
     assert_eq!(entity("OptionalLink").0, "OptionalLink");
-    assert!(entity("OptionalLink").3.contains(&(
+    assert!(entity("OptionalLink").2.contains(&(
         "next".into(),
         "Nat64".into(),
         true,
@@ -280,12 +280,12 @@ async fn product_records_and_message_boundary() {
     assert_eq!(entity("IdentityRow").0, "IdentityRow");
     assert!(
         entity("IdentityRow")
-            .3
+            .2
             .iter()
             .any(|field| field.0 == "owner" && field.1 == "Principal" && field.3 == "max 29 bytes")
     );
     assert_eq!(entity("NarrowNumbers").0, "NarrowNumbers");
-    assert!(entity("NarrowNumbers").4.is_empty());
+    assert!(entity("NarrowNumbers").3.is_empty());
     for (name, kind) in [
         ("signed8", "Int8"),
         ("signed16", "Int16"),
@@ -294,14 +294,14 @@ async fn product_records_and_message_boundary() {
         ("unsigned16", "Nat16"),
         ("unsigned32", "Nat32"),
     ] {
-        assert!(entity("NarrowNumbers").3.contains(&(
+        assert!(entity("NarrowNumbers").2.contains(&(
             name.into(),
             kind.into(),
             false,
             String::new(),
             None
         )));
-        assert!(entity("NarrowNumbers").3.contains(&(
+        assert!(entity("NarrowNumbers").2.contains(&(
             format!("optional_{name}"),
             kind.into(),
             true,
@@ -311,7 +311,7 @@ async fn product_records_and_message_boundary() {
     }
     assert_eq!(entity("BinaryObject").0, "BinaryObject");
     assert_eq!(
-        entity("BinaryObject").3,
+        entity("BinaryObject").2,
         vec![
             ("id".into(), "Nat64".into(), false, String::new(), None),
             (
@@ -330,10 +330,10 @@ async fn product_records_and_message_boundary() {
             ),
         ]
     );
-    assert!(entity("BinaryObject").4.is_empty());
+    assert!(entity("BinaryObject").3.is_empty());
     assert_eq!(entity("WideNumbers").0, "WideNumbers");
     assert_eq!(
-        entity("WideNumbers").3,
+        entity("WideNumbers").2,
         vec![
             ("id".into(), "Nat64".into(), false, String::new(), None),
             (
@@ -360,11 +360,11 @@ async fn product_records_and_message_boundary() {
             ),
         ]
     );
-    assert!(entity("WideNumbers").4.is_empty());
+    assert!(entity("WideNumbers").3.is_empty());
     assert_eq!(entity("Entry").0, "Entry");
-    assert_eq!(entity("Entry").2, "id");
+    assert_eq!(entity("Entry").1, "id");
     assert_eq!(
-        entity("Entry").4,
+        entity("Entry").3,
         vec![(
             "category,id".into(),
             vec!["category".into(), "id".into()],
@@ -374,7 +374,7 @@ async fn product_records_and_message_boundary() {
     );
     assert_eq!(entity("Document").0, "Document");
     assert_eq!(
-        entity("Document").3,
+        entity("Document").2,
         vec![
             (
                 "entry_id".into(),
@@ -417,7 +417,7 @@ async fn product_records_and_message_boundary() {
         ]
     );
     assert_eq!(
-        entity("Document").4,
+        entity("Document").3,
         vec![
             (
                 "entry_id,priority".into(),
@@ -643,7 +643,7 @@ async fn wide_numbers_are_exact_in_wasm_and_rollback_with_the_message() {
 
 #[tokio::test]
 async fn binary_values_preserve_bounds_and_bytes_in_wasm() {
-    use ic_db_qualification_transport::fixture_wire::ByteBuf;
+    use ic_db_qualification_transport::ByteBuf;
     type Value = (ByteBuf, Option<ByteBuf>);
     let wasm = ic_db_m0_rollback_driver::records_wasm();
     let owned = instance().await.unwrap();
@@ -825,7 +825,7 @@ async fn narrow_numbers_preserve_widths_absence_and_message_rollback() {
 
 #[tokio::test]
 async fn principal_identity_bytes_survive_wasm_reopen_and_rollback() {
-    use ic_db_qualification_transport::fixture_wire::ByteBuf;
+    use ic_db_qualification_transport::ByteBuf;
     type Value = (ByteBuf, Option<ByteBuf>);
     let wasm = ic_db_m0_rollback_driver::records_wasm();
     let owned = instance().await.unwrap();
@@ -927,7 +927,7 @@ async fn principal_identity_bytes_survive_wasm_reopen_and_rollback() {
 
 #[tokio::test]
 async fn typed_index_order_uniqueness_and_rollback_survive_wasm_reopen() {
-    use ic_db_qualification_transport::fixture_wire::ByteBuf;
+    use ic_db_qualification_transport::ByteBuf;
     type Read = (Vec<u64>, Vec<(i64, u64)>);
     type Write = Vec<(u64, ByteBuf, i64)>;
     let wasm = ic_db_m0_rollback_driver::records_wasm();
@@ -1094,7 +1094,7 @@ async fn text_index_boundaries_and_boolean_prefixes_survive_wasm_updates() {
 
 #[tokio::test]
 async fn optional_membership_and_unique_transfer_survive_wasm_rollback() {
-    use ic_db_qualification_transport::fixture_wire::ByteBuf;
+    use ic_db_qualification_transport::ByteBuf;
     type Writes = Vec<(u64, Option<ByteBuf>, Option<u64>)>;
     type Read = (Result<Vec<u64>, u8>, Vec<(Option<u64>, u64)>);
     let wasm = ic_db_m0_rollback_driver::records_wasm();

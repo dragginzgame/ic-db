@@ -1,18 +1,9 @@
 //! Console group selection uses the same typed semantics in both execution modes.
 
 use ic_db_m0_rollback_driver::instance;
-use ic_db_qualification_transport::fixture_wire::ByteBuf;
-use ic_db_qualification_transport::{PayloadFilters, RowFilters};
+use ic_db_qualification_transport::{ByteBuf, ConsolePage, PayloadFilters, RowFilters};
 mod wire_frame;
 
-type Page = (
-    Vec<String>,
-    Vec<Vec<String>>,
-    Option<Vec<u8>>,
-    u32,
-    u32,
-    u32,
-);
 use ic_db_qualification_transport::{RetainedPhase, RetainedProgress as Progress};
 
 #[tokio::test]
@@ -66,9 +57,7 @@ async fn text_bounds_preserve_exact_values_and_retained_progress() {
                 "Document",
                 None::<Vec<u8>>,
                 3_u32,
-                None::<u64>,
-                None::<u64>,
-                None::<u64>,
+                (None::<u64>, None::<u64>, None::<u64>),
                 Vec::<String>::new(),
                 false,
                 128_u32,
@@ -86,10 +75,10 @@ async fn text_bounds_preserve_exact_values_and_retained_progress() {
                 )
                 .await
                 .unwrap();
-            let page = wire_frame::response::<Result<Page, String>>(3, &reply);
+            let page = wire_frame::response::<Result<ConsolePage, String>>(3, &reply);
             assert_eq!(page.is_ok(), valid, "{select}: {lower:?}..{upper:?}");
             if valid {
-                assert_eq!(page.unwrap().1, expected_rows);
+                assert_eq!(page.unwrap().page.rows, expected_rows);
             }
             assert_eq!(pic.get_stable_memory(canister).await, before);
 
@@ -232,9 +221,7 @@ async fn descending_group_keys_survive_upgrade_and_page_in_selected_order() {
             "Entry",
             None::<Vec<u8>>,
             2_u32,
-            None::<u64>,
-            None::<u64>,
-            None::<u64>,
+            (None::<u64>, None::<u64>, None::<u64>),
             Vec::<String>::new(),
             false,
             128_u32,
@@ -257,13 +244,13 @@ async fn descending_group_keys_survive_upgrade_and_page_in_selected_order() {
             )
             .await
             .unwrap();
-        let page = wire_frame::response::<Result<Page, String>>(3, &reply).unwrap();
+        let page = wire_frame::response::<Result<ConsolePage, String>>(3, &reply).unwrap();
         let expected = vec![
             vec!["1".to_string(), odd.into()],
             vec!["0".to_string(), even.into()],
         ];
-        assert_eq!(page.1, expected, "{select}");
-        assert!(page.2.is_none());
+        assert_eq!(page.page.rows, expected, "{select}");
+        assert!(page.page.next.is_none());
         assert_eq!(pic.get_stable_memory(canister).await, before);
     }
 
@@ -369,9 +356,7 @@ async fn blob_console_preserves_empty_absent_and_refusal_boundaries() {
             entity,
             None::<Vec<u8>>,
             32_u32,
-            None::<u64>,
-            None::<u64>,
-            None::<u64>,
+            (None::<u64>, None::<u64>, None::<u64>),
             Vec::<String>::new(),
             false,
             128_u32,
@@ -401,7 +386,7 @@ async fn blob_console_preserves_empty_absent_and_refusal_boundaries() {
             .unwrap();
         assert_eq!(pic.get_stable_memory(canister).await, before);
 
-        wire_frame::response::<Result<Page, String>>(3, &reply)
+        wire_frame::response::<Result<ConsolePage, String>>(3, &reply)
     };
     let query_with_prefix = async |entity: &str, select: &str, lower, upper, prefix, bytes| {
         query_with_filters(
@@ -467,7 +452,7 @@ async fn blob_console_preserves_empty_absent_and_refusal_boundaries() {
             } else {
                 vec![]
             };
-            assert_eq!(page.1, expected);
+            assert_eq!(page.page.rows, expected);
         }
         for needle in [vec![], vec![255], vec![255, 255], vec![0, 255], vec![128]] {
             let matched = needle.is_empty() || payload.windows(needle.len()).any(|w| w == needle);
@@ -484,7 +469,7 @@ async fn blob_console_preserves_empty_absent_and_refusal_boundaries() {
             .await
             .unwrap();
             assert_eq!(
-                page.1,
+                page.page.rows,
                 if matched {
                     vec![vec![hex.to_owned()]]
                 } else {
@@ -510,7 +495,7 @@ async fn blob_console_preserves_empty_absent_and_refusal_boundaries() {
             } else {
                 vec![]
             };
-            assert_eq!(page.1, expected);
+            assert_eq!(page.page.rows, expected);
         }
         for prefix in [
             vec![],
@@ -534,7 +519,7 @@ async fn blob_console_preserves_empty_absent_and_refusal_boundaries() {
             } else {
                 vec![]
             };
-            assert_eq!(page.1, expected);
+            assert_eq!(page.page.rows, expected);
         }
         for select in ["payload", "min:payload", "max:payload"] {
             let page = query(
@@ -546,20 +531,22 @@ async fn blob_console_preserves_empty_absent_and_refusal_boundaries() {
             )
             .await
             .unwrap();
-            assert_eq!(page.1, vec![vec![hex]]);
+            assert_eq!(page.page.rows, vec![vec![hex]]);
         }
         assert_eq!(
             query("BinaryObject", "optional", None, None, 4096)
                 .await
                 .unwrap()
-                .1,
+                .page
+                .rows,
             vec![vec![expected_optional]]
         );
         assert_eq!(
             query("BinaryObject", "payload,count", None, None, 4096)
                 .await
                 .unwrap()
-                .1,
+                .page
+                .rows,
             vec![vec![hex, "1"]]
         );
         for (select, expected) in [
@@ -577,7 +564,8 @@ async fn blob_console_preserves_empty_absent_and_refusal_boundaries() {
                 query("BinaryObject", select, None, None, 4096)
                     .await
                     .unwrap()
-                    .1,
+                    .page
+                    .rows,
                 expected,
             );
         }
@@ -647,7 +635,8 @@ async fn blob_console_preserves_empty_absent_and_refusal_boundaries() {
         )
         .await
         .unwrap()
-        .1
+        .page
+        .rows
         .is_empty()
     );
     owned.drop().await;

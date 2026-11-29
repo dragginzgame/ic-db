@@ -4,7 +4,7 @@
 mod artifact;
 mod wire_frame;
 
-use canic::method::wire as canic_wire;
+use canic::method;
 use ic_db_m0_rollback_driver::instance;
 use ic_testkit::pocket_ic::{CanisterId, RejectResponse, nonblocking::PocketIc};
 use serde::{Serialize, de::DeserializeOwned};
@@ -141,11 +141,11 @@ impl Model {
 }
 
 fn application_request<T: Serialize>(method: u64, value: &T) -> Vec<u8> {
-    canic_wire::encode(
+    method::encode_frame(
         value,
-        canic_wire::Encoding::Frame {
+        method::Frame {
             method,
-            direction: canic_wire::Direction::Request,
+            direction: method::Direction::Request,
         },
         canic::db::RPC_LIMITS,
     )
@@ -153,11 +153,11 @@ fn application_request<T: Serialize>(method: u64, value: &T) -> Vec<u8> {
 }
 
 fn application_reply<T: DeserializeOwned>(method: u64, bytes: &[u8]) -> T {
-    canic_wire::decode(
+    method::decode_frame(
         bytes,
-        canic_wire::Encoding::Frame {
+        method::Frame {
             method,
-            direction: canic_wire::Direction::Response,
+            direction: method::Direction::Response,
         },
         canic::db::RPC_LIMITS,
     )

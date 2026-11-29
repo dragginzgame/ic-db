@@ -1,4 +1,4 @@
-//! Bounded Wire update calls shared by installed qualification tests.
+//! Bounded fixture update calls shared by installed qualification tests.
 
 #[path = "../wire_frame/mod.rs"]
 pub(super) mod wire_frame;

@@ -224,7 +224,7 @@ pub(super) fn newtype(args: TokenStream, item: TokenStream) -> syn::Result<Token
     })
 }
 
-fn value_impl(
+pub(super) fn value_impl(
     ident: &syn::Ident,
     name: &str,
     body: &TokenStream,

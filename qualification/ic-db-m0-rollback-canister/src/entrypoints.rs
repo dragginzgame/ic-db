@@ -1,9 +1,9 @@
-//! Standalone Platform hooks with bounded Wire codecs, without Canic.
+//! Standalone Platform hooks with bounded fixture codecs.
 //! Reply failure probes distinguish the current message from an earlier call.
 
-use crate::transport::fixture_wire;
-use ic_db_qualification_transport::fixture_wire::Limits;
-use ic_db_qualification_transport::fixture_wire::{ByteBuf, Direction, Encoding};
+use crate::transport::fixture_codec;
+use ic_db_qualification_transport::ByteBuf;
+use ic_db_qualification_transport::fixture_codec::Direction;
 use ic_platform_runtime::call::{Call, Outcome, Wait};
 
 // endpoint_sync
@@ -60,21 +60,8 @@ async fn endpoint_async(oversized: bool) -> ByteBuf {
     write(1);
     // An outgoing call ends the first execution; its writes survive callback traps.
     // Construct a request frame explicitly, not an empty unframed argument buffer.
-    let limits = Limits {
-        bytes: 64,
-        allocation: 1024,
-        nodes: 32,
-        depth: 4,
-    };
-    let request = fixture_wire::encode(
-        &(),
-        Encoding::Frame {
-            method: 9,
-            direction: Direction::Request,
-        },
-        limits,
-    )
-    .unwrap();
+    let limits = 64;
+    let request = fixture_codec::encode(&(), 9, Direction::Request, limits).unwrap();
     let response = Call::new(
         ic_platform_runtime::system::canister_self(),
         "endpoint_ack",
@@ -85,15 +72,13 @@ async fn endpoint_async(oversized: bool) -> ByteBuf {
     .await
     .unwrap();
     assert_eq!(
-        fixture_wire::decode::<u8>(
+        fixture_codec::decode::<u8>(
             match response.outcome() {
                 Outcome::Reply(bytes) => bytes,
                 other => panic!("unexpected callback: {other:?}"),
             },
-            Encoding::Frame {
-                method: 9,
-                direction: Direction::Response
-            },
+            9,
+            Direction::Response,
             limits
         )
         .unwrap(),

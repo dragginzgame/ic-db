@@ -125,12 +125,6 @@ impl Date {
             .and_then(Self::try_from_i64)
     }
 
-    /// Return the signed number of days from `earlier` to this date.
-    #[must_use]
-    pub fn days_since(self, earlier: Self) -> i64 {
-        i64::from(self.0) - i64::from(earlier.0)
-    }
-
     /// Returns the year component (e.g. 2025).
     #[must_use]
     pub fn year(self) -> i32 {

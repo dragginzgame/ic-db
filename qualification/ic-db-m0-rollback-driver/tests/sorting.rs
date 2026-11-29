@@ -4,17 +4,8 @@ mod artifact;
 mod wire_call;
 
 use ic_db_m0_rollback_driver::instance;
-use ic_db_qualification_transport::RowFilters;
+use ic_db_qualification_transport::{ConsolePage, RowFilters};
 use wire_call::wire_frame;
-
-type Page = (
-    Vec<String>,
-    Vec<Vec<String>>,
-    Option<Vec<u8>>,
-    u32,
-    u32,
-    u32,
-);
 
 #[tokio::test]
 async fn decimal_sorting_and_distinct_preserve_exact_values_across_upgrade() {
@@ -56,9 +47,7 @@ async fn decimal_sorting_and_distinct_preserve_exact_values_across_upgrade() {
             "DecimalRow",
             None::<Vec<u8>>,
             32_u32,
-            None::<u64>,
-            None::<u64>,
-            None::<u64>,
+            (None::<u64>, None::<u64>, None::<u64>),
             vec![order],
             false,
             work,
@@ -81,7 +70,7 @@ async fn decimal_sorting_and_distinct_preserve_exact_values_across_upgrade() {
             .await
             .unwrap();
 
-        wire_frame::response::<Result<Page, String>>(3, &reply)
+        wire_frame::response::<Result<ConsolePage, String>>(3, &reply)
     };
     let ascending = [values[6], "-0.01", "0", "0.01", "1", values[7]];
     for upgraded in [false, true] {
@@ -103,11 +92,14 @@ async fn decimal_sorting_and_distinct_preserve_exact_values_across_upgrade() {
             }
             let page = query("value", order, true, 8, 102).await.unwrap();
             assert_eq!(
-                page.1,
+                page.page.rows,
                 expected.iter().map(|v| vec![*v]).collect::<Vec<_>>()
             );
-            assert_eq!((page.3, page.4, page.5), (8, 8, 102));
-            assert!(page.2.is_none());
+            assert_eq!(
+                (page.examined, page.fetched, page.output_bytes),
+                (8, 8, 102)
+            );
+            assert!(page.page.next.is_none());
             // Byte admission follows deduplication, but input work still covers all rows.
             assert!(query("value", order, true, 9, 101).await.is_err());
             assert!(query("value", order, true, 7, 102).await.is_err());
@@ -118,16 +110,19 @@ async fn decimal_sorting_and_distinct_preserve_exact_values_across_upgrade() {
                 vec![values[6], "-0.01", "0", "0.01", "1", "1", "1", values[7]]
             };
             assert_eq!(
-                page.1,
+                page.page.rows,
                 expected.into_iter().map(|v| vec![v]).collect::<Vec<_>>()
             );
-            assert!(page.2.is_none());
+            assert!(page.page.next.is_none());
         }
         // Sparse unique indexes cannot supply absent rows; all eight collapse to one absent value.
         let absent = query("maybe", "maybe:desc", true, 9, 1).await.unwrap();
-        assert_eq!(absent.1, [vec!["—"]]);
-        assert_eq!((absent.3, absent.4, absent.5), (8, 8, 1));
-        assert!(absent.2.is_none());
+        assert_eq!(absent.page.rows, [vec!["—"]]);
+        assert_eq!(
+            (absent.examined, absent.fetched, absent.output_bytes),
+            (8, 8, 1)
+        );
+        assert!(absent.page.next.is_none());
         assert_eq!(pic.get_stable_memory(canister).await, before);
     }
     owned.drop().await;
@@ -182,9 +177,7 @@ async fn sorting_reads_complete_input_and_refuses_partial_results_across_upgrade
             "Entry",
             after,
             limit,
-            minimum,
-            None::<u64>,
-            None::<u64>,
+            (minimum, None::<u64>, None::<u64>),
             order.split(',').collect::<Vec<_>>(),
             descending,
             work,
@@ -212,14 +205,17 @@ async fn sorting_reads_complete_input_and_refuses_partial_results_across_upgrade
             let cycles = before
                 .checked_sub(pic.cycle_balance(canister).await)
                 .unwrap();
-            let (result, instructions): (Result<Page, String>, u64) =
+            let (result, instructions): (Result<ConsolePage, String>, u64) =
                 wire_frame::response(147, &reply);
             assert_eq!(pic.get_stable_memory(canister).await, backing);
             eprintln!(
                 "sort-cost order={order} reverse={descending} min={minimum:?} limit={limit} work={work} bytes={bytes} distinct={distinct} result={:?} instructions={instructions} cycles={cycles}",
-                result
-                    .as_ref()
-                    .map(|page| (page.1.len(), page.3, page.4, page.5))
+                result.as_ref().map(|page| (
+                    page.page.rows.len(),
+                    page.examined,
+                    page.fetched,
+                    page.output_bytes
+                ))
             );
 
             return result;
@@ -234,16 +230,16 @@ async fn sorting_reads_complete_input_and_refuses_partial_results_across_upgrade
             .await
             .unwrap();
 
-        wire_frame::response::<Result<Page, String>>(3, &reply)
+        wire_frame::response::<Result<ConsolePage, String>>(3, &reply)
     };
     let backing = pic.get_stable_memory(canister).await;
     let page = query("amount", true, None, 2, 128, 32, None, false)
         .await
         .unwrap();
-    assert_eq!(page.0, ["id", "amount"]);
-    assert_eq!(page.1, [vec!["6", "60"], vec!["5", "51"]]);
-    assert!(page.2.is_none());
-    assert_eq!((page.3, page.4, page.5), (6, 6, 32));
+    assert_eq!(page.page.columns, ["id", "amount"]);
+    assert_eq!(page.page.rows, [vec!["6", "60"], vec!["5", "51"]]);
+    assert!(page.page.next.is_none());
+    assert_eq!((page.examined, page.fetched, page.output_bytes), (6, 6, 32));
     let page = query(
         "category:asc,amount:desc",
         false,
@@ -256,8 +252,11 @@ async fn sorting_reads_complete_input_and_refuses_partial_results_across_upgrade
     )
     .await
     .unwrap();
-    assert_eq!(page.1, [vec!["6", "60"], vec!["4", "40"], vec!["2", "20"]]);
-    assert!(page.2.is_none());
+    assert_eq!(
+        page.page.rows,
+        [vec!["6", "60"], vec!["4", "40"], vec!["2", "20"]]
+    );
+    assert!(page.page.next.is_none());
     for order in ["amount:sideways", "amount:desc:asc"] {
         assert!(
             query(order, false, None, 1, 6, 16, None, false)
@@ -268,7 +267,7 @@ async fn sorting_reads_complete_input_and_refuses_partial_results_across_upgrade
     let page = query("amount", false, Some(20), 2, 128, 32, None, false)
         .await
         .unwrap();
-    assert_eq!(page.1, [vec!["2", "20"], vec!["3", "31"]]);
+    assert_eq!(page.page.rows, [vec!["2", "20"], vec!["3", "31"]]);
     for (work, bytes) in [(1, 32), (5, 32), (128, 31), (128, 15)] {
         assert!(
             query("amount", true, None, 2, work, bytes, None, false)
@@ -279,12 +278,14 @@ async fn sorting_reads_complete_input_and_refuses_partial_results_across_upgrade
     let cursor = query("id", false, None, 1, 128, 16, None, false)
         .await
         .unwrap()
-        .2
+        .page
+        .next
         .unwrap();
     let reverse_cursor = query("id:desc", false, None, 1, 128, 16, None, false)
         .await
         .unwrap()
-        .2
+        .page
+        .next
         .unwrap();
     assert!(
         query(
@@ -332,9 +333,12 @@ async fn sorting_reads_complete_input_and_refuses_partial_results_across_upgrade
     )
     .await
     .unwrap();
-    assert_eq!(distinct.1, [vec!["1"]]);
-    assert!(distinct.2.is_none());
-    assert_eq!((distinct.3, distinct.4, distinct.5), (6, 6, 8));
+    assert_eq!(distinct.page.rows, [vec!["1"]]);
+    assert!(distinct.page.next.is_none());
+    assert_eq!(
+        (distinct.examined, distinct.fetched, distinct.output_bytes),
+        (6, 6, 8)
+    );
     assert!(
         query("category:desc", false, None, 1, 5, 8, None, true)
             .await
@@ -349,7 +353,8 @@ async fn sorting_reads_complete_input_and_refuses_partial_results_across_upgrade
         query("amount", true, None, 2, 128, 32, None, false)
             .await
             .unwrap()
-            .1,
+            .page
+            .rows,
         [vec!["6", "60"], vec!["5", "51"]]
     );
     let page = query(
@@ -364,14 +369,18 @@ async fn sorting_reads_complete_input_and_refuses_partial_results_across_upgrade
     )
     .await
     .unwrap();
-    assert_eq!(page.1, [vec!["1", "11"], vec!["3", "31"], vec!["5", "51"]]);
-    assert!(page.2.is_none());
+    assert_eq!(
+        page.page.rows,
+        [vec!["1", "11"], vec!["3", "31"], vec!["5", "51"]]
+    );
+    assert!(page.page.next.is_none());
     // Ordered-path cursors retain their meaning across the same executable upgrade.
     assert_eq!(
         query("category:desc", false, None, 2, 128, 16, None, true)
             .await
             .unwrap()
-            .1,
+            .page
+            .rows,
         [vec!["1"], vec!["0"]]
     );
     assert_eq!(
@@ -387,14 +396,16 @@ async fn sorting_reads_complete_input_and_refuses_partial_results_across_upgrade
         )
         .await
         .unwrap()
-        .1,
+        .page
+        .rows,
         [vec!["5", "51"]]
     );
     assert_eq!(
         query("id", false, None, 1, 128, 16, Some(cursor), false)
             .await
             .unwrap()
-            .1,
+            .page
+            .rows,
         [vec!["2", "20"]]
     );
     let write = async |id: u64, category: u64, amount: u64, mode: u8| {
@@ -428,9 +439,12 @@ async fn sorting_reads_complete_input_and_refuses_partial_results_across_upgrade
             let page = query(order, false, Some(11), 2, 512, 16, None, true)
                 .await
                 .unwrap();
-            assert_eq!(page.1, [vec![expected[0]], vec![expected[1]]]);
-            assert_eq!((page.3, page.4, page.5), (512, 512, 16));
-            assert!(page.2.is_none());
+            assert_eq!(page.page.rows, [vec![expected[0]], vec![expected[1]]]);
+            assert_eq!(
+                (page.examined, page.fetched, page.output_bytes),
+                (512, 512, 16)
+            );
+            assert!(page.page.next.is_none());
         }
         // Duplicate rows consume scan work but only two retained tuple slots.
         for descending in [false, true] {
@@ -438,20 +452,23 @@ async fn sorting_reads_complete_input_and_refuses_partial_results_across_upgrade
                 .await
                 .unwrap();
             assert_eq!(
-                page.1,
+                page.page.rows,
                 if descending {
                     vec![vec!["0"], vec!["1"]]
                 } else {
                     vec![vec!["1"], vec!["0"]]
                 }
             );
-            assert_eq!((page.3, page.4, page.5), (512, 512, 16));
-            assert!(page.2.is_none());
+            assert_eq!(
+                (page.examined, page.fetched, page.output_bytes),
+                (512, 512, 16)
+            );
+            assert!(page.page.next.is_none());
         }
         let first = query("category:desc", false, None, 1, 512, 8, None, true)
             .await
             .unwrap();
-        assert_eq!(first.1, [vec!["1"]]);
+        assert_eq!(first.page.rows, [vec!["1"]]);
         assert!(
             query("category:desc", false, None, 1, 511, 8, None, true)
                 .await
@@ -479,15 +496,18 @@ async fn sorting_reads_complete_input_and_refuses_partial_results_across_upgrade
                 .await
                 .unwrap();
                 assert_eq!(
-                    page.1,
+                    page.page.rows,
                     expected
                         .iter()
                         .take(limit as usize)
                         .map(|(id, amount)| vec![id.to_string(), amount.to_string()])
                         .collect::<Vec<_>>()
                 );
-                assert_eq!((page.3, page.4, page.5), (512, 512, limit * 16));
-                assert!(page.2.is_none());
+                assert_eq!(
+                    (page.examined, page.fetched, page.output_bytes),
+                    (512, 512, limit * 16)
+                );
+                assert!(page.page.next.is_none());
             }
         }
         assert!(
@@ -503,24 +523,24 @@ async fn sorting_reads_complete_input_and_refuses_partial_results_across_upgrade
         let page = query("amount", true, Some(20), 1, 512, 16, None, false)
             .await
             .unwrap();
-        assert_eq!(page.1, [vec!["512", "5120"]]);
-        assert_eq!(page.3, 512);
-        assert!(page.2.is_none());
+        assert_eq!(page.page.rows, [vec!["512", "5120"]]);
+        assert_eq!(page.examined, 512);
+        assert!(page.page.next.is_none());
         // A sparse or empty match still proves complete input before returning.
         for minimum in [5120, 6000] {
             let page = query("amount", true, Some(minimum), 1, 512, 16, None, false)
                 .await
                 .unwrap();
             assert_eq!(
-                page.1,
+                page.page.rows,
                 if minimum == 5120 {
                     vec![vec!["512", "5120"]]
                 } else {
                     vec![]
                 }
             );
-            assert_eq!((page.3, page.4), (512, 512));
-            assert!(page.2.is_none());
+            assert_eq!((page.examined, page.fetched), (512, 512));
+            assert!(page.page.next.is_none());
         }
         assert_eq!(pic.get_stable_memory(canister).await, backing);
     }
@@ -532,13 +552,13 @@ async fn sorting_reads_complete_input_and_refuses_partial_results_across_upgrade
         .await
         .unwrap();
     assert_eq!(
-        complete.1,
+        complete.page.rows,
         (0..32)
             .rev()
             .map(|n| vec![n.to_string()])
             .collect::<Vec<_>>()
     );
-    assert!(complete.2.is_none());
+    assert!(complete.page.next.is_none());
     write(32, 32, 320, 0).await;
     for upgraded in [false, true] {
         if upgraded {
@@ -550,9 +570,9 @@ async fn sorting_reads_complete_input_and_refuses_partial_results_across_upgrade
         let page = query("category:desc", false, None, 1, 512, 8, None, true)
             .await
             .unwrap();
-        assert_eq!(page.1, vec![vec![String::from("32")]]);
-        assert!(page.2.is_none());
-        assert_eq!((page.3, page.4), (512, 512));
+        assert_eq!(page.page.rows, vec![vec![String::from("32")]]);
+        assert!(page.page.next.is_none());
+        assert_eq!((page.examined, page.fetched), (512, 512));
         assert_eq!(pic.get_stable_memory(canister).await, backing);
     }
     owned.drop().await;
@@ -625,7 +645,7 @@ async fn unique_decimal_order_matches_sqlite() {
                     },
                 ),
             );
-            wire_call::call::<(Result<Page, String>, u64)>(
+            wire_call::call::<(Result<ConsolePage, String>, u64)>(
                 pic,
                 canister,
                 "measured_query",
@@ -640,10 +660,11 @@ async fn unique_decimal_order_matches_sqlite() {
         let page = page.unwrap();
         println!(
             "unique-order baseline={baseline} wasm={} code={} examined={} fetched={} instructions={instructions}",
-            facts.identity.bytes, facts.code_section_bytes, page.3, page.4
+            facts.identity.bytes, facts.code_section_bytes, page.examined, page.fetched
         );
-        let ids = |page: &Page| {
-            page.1
+        let ids = |page: &ConsolePage| {
+            page.page
+                .rows
                 .iter()
                 .map(|row| row[0].parse::<u32>().unwrap())
                 .collect::<Vec<_>>()
@@ -651,13 +672,13 @@ async fn unique_decimal_order_matches_sqlite() {
         assert_eq!(ids(&page), expected[..3]);
         assert_eq!(pic.get_stable_memory(canister).await, before);
         if baseline {
-            assert!(page.2.is_none());
+            assert!(page.page.next.is_none());
             assert!(read(None, 3, order, true).await.0.is_err());
             continue;
         }
-        assert_eq!((page.3, page.4), (3, 3));
+        assert_eq!((page.examined, page.fetched), (3, 3));
         let mut seen = ids(&page);
-        let mut cursor = page.2;
+        let mut cursor = page.page.next;
         assert!(cursor.is_some());
         ic_db_m0_rollback_driver::upgrade_stopped(pic, canister, wasm, vec![], None)
             .await
@@ -665,12 +686,12 @@ async fn unique_decimal_order_matches_sqlite() {
         let backing = pic.get_stable_memory(canister).await;
         while let Some(after) = cursor {
             let next = read(Some(after), 3, order, true).await.0.unwrap();
-            assert!(next.3 <= 3 && next.4 <= next.3);
+            assert!(next.examined <= 3 && next.fetched <= next.examined);
             let rows = ids(&next);
             assert_eq!(rows, expected[seen.len()..seen.len() + rows.len()]);
-            assert!(!rows.is_empty() || next.2.is_none());
+            assert!(!rows.is_empty() || next.page.next.is_none());
             seen.extend(rows);
-            cursor = next.2;
+            cursor = next.page.next;
         }
         assert_eq!(seen, expected);
 

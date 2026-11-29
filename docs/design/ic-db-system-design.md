@@ -2709,7 +2709,7 @@ replace any tenant/row checks required inside an application's typed handler.
 
 ### Application inspection
 
-Canic owns the inspection protocol, verified client and installed endpoint tests. Applications decide which callers can inspect a catalogue, selected schema and maintained count. IC DB supplies the schema and admission facts and qualifies bounded fluent listing semantics. The local `db` console operates on the fixture. Its count, schema, aggregate and migration commands share typed request/reply framing over measured PocketIC calls. Command handlers interpret application errors and format results. Frozen IcyDB `6d421e3`, `icydb-cli/src/shell/call.rs`, also separates invocation from rendering. IC DB supplies its own fixture methods and Wire limits.
+Canic owns the inspection protocol, verified client and installed endpoint tests. Applications decide which callers can inspect a catalogue, selected schema and maintained count. IC DB supplies the schema and admission facts and qualifies bounded fluent listing semantics. The local `db` console operates on the fixture. Its count, schema, aggregate and migration commands share typed request/reply framing over measured PocketIC calls. Command handlers interpret application errors and format results. Frozen IcyDB `6d421e3`, `icydb-cli/src/shell/call.rs`, also separates invocation from rendering. The local fixture uses bounded Postcard for its private methods. Canic adapters own the Wire protocol for mounted application endpoints.
 
 ### Current engine delivery and qualification
 
@@ -4362,8 +4362,8 @@ Tags 24/25 bind these meanings without changing schemas that omit them.
 
 Retain IcyDB's negative-time correction: sub-millisecond timestamps and whole
 timestamp seconds use Euclidean division, so -1 microsecond becomes -1 millisecond,
-not zero. Duration's sub-millisecond constructors explicitly truncate. Larger-unit
-constructors and Rust arithmetic operators preserve IcyDB's saturation contract;
+not zero. Duration's sub-millisecond constructors explicitly truncate. The seconds
+constructor and Rust arithmetic operators preserve IcyDB's saturation contract;
 timestamp/duration arithmetic computes in i128 before clamping. Thus MIN timestamp
 plus MAX duration reaches MAX timestamp exactly. Timestamp subtraction returns a
 nonnegative duration, clamping earlier-minus-later to zero. Aggregates accumulate present durations in a wide total. Sum must fit u64

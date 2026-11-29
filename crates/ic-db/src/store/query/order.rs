@@ -193,9 +193,7 @@ pub(super) fn select<'a>(
             varying.push(positions[i]);
         }
     }
-    let primary = entity
-        .field_position(entity.primary_key)
-        .ok_or(Error::InvalidQuery)?;
+    let primary = entity.primary_position().ok_or(Error::InvalidQuery)?;
     if varying.last().map(|field| field.position) != Some(primary) {
         varying.push(SortField {
             position: primary,

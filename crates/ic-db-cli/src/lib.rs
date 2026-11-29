@@ -1,14 +1,14 @@
 //! Transport types shared by the local DB console and its fixture canister.
 #![forbid(unsafe_code)]
 
-#[cfg(feature = "fixture-wire")]
-pub mod fixture_wire;
+#[cfg(feature = "fixture-codec")]
+pub mod fixture_codec;
 
 #[cfg(feature = "host")]
 pub mod host;
 
-/// A local query result, in the fixture's positional Wire field order.
-#[derive(Debug, serde::Deserialize, serde::Serialize)]
+/// A local query result, in the fixture's positional field order.
+#[derive(Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct ConsolePage {
     /// Displayed rows and their continuation.
     pub page: DisplayPage,
@@ -50,7 +50,7 @@ pub struct EntityFilters {
     pub entry_id: Option<u64>,
 }
 
-/// Local query command in fixture Wire field order.
+/// Local query command in fixture fixture field order.
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
 pub struct QueryRequest {
     /// Selected entity.
@@ -75,13 +75,30 @@ pub struct QueryRequest {
     pub options: QueryOptions,
 }
 
+/// Inclusive group result bounds in positional fixture order.
+#[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "console", derive(clap::Args))]
+pub struct GroupBounds {
+    /// For grouped summaries, prefix each bound with count:, sum: or avg:.
+    /// Keep completed aggregate values >= VALUE, parsed as the exact result type.
+    /// Signed sums accept negatives; Decimal results accept fractions at their scale.
+    /// Note min/max bounds are literal text in UTF-8 byte order, without normalization.
+    /// Integer results reject fractions; threshold text is bounded to 64 bytes.
+    #[cfg_attr(feature = "console", arg(long, allow_hyphen_values = true))]
+    pub group_min: Option<String>,
+    /// Keep completed aggregate values <= VALUE; same exact types as --group-min.
+    /// Both bounds are inclusive and apply before ordering or output limits.
+    #[cfg_attr(feature = "console", arg(long, allow_hyphen_values = true))]
+    pub group_max: Option<String>,
+}
+
 /// Options carried together by the query endpoint.
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
 pub struct QueryOptions {
     /// Request distinct output.
     pub distinct: bool,
     /// Lower and upper group bounds.
-    pub group_bounds: (Option<String>, Option<String>),
+    pub group_bounds: GroupBounds,
     /// Group ordering.
     pub group_order: Option<String>,
     /// Row predicates.
@@ -117,9 +134,8 @@ pub struct SchemaResponse {
 pub struct EntityView {
     /// Entity name.
     pub name: String,
-    /// Schema entity identifier.
-    pub id: u32,
     /// Primary key field.
+    #[serde(rename = "primary_key")]
     pub primary: String,
     /// Stored fields.
     pub fields: Vec<FieldView>,
@@ -133,6 +149,7 @@ pub struct FieldView {
     /// Field name.
     pub name: String,
     /// Field type.
+    #[serde(rename = "type")]
     pub kind: String,
     /// Optionality.
     pub optional: bool,
@@ -288,7 +305,7 @@ pub struct RetainedSelection {
     /// Maximum output groups.
     pub limit: u32,
     /// Inclusive lower and upper group bounds.
-    pub group_bounds: (Option<String>, Option<String>),
+    pub group_bounds: GroupBounds,
     /// Completed-group order.
     pub group_order: Option<String>,
     /// Row predicates.

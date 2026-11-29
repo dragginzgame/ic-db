@@ -1,5 +1,5 @@
 use super::{Command, FilterArgs, charged_cycles, parse_console_line};
-use ic_db_cli::fixture_wire;
+use ic_db_cli::fixture_codec;
 
 #[test]
 fn unknown_comparison_is_rejected_while_building_the_request() {
@@ -32,13 +32,9 @@ fn named_payload_filters_keep_their_wire_positions() {
         Some(vec![2]),
         Some(vec![3]),
     ];
-    let frame = || canic::wire::Encoding::Frame {
-        method: 3,
-        direction: canic::wire::Direction::Request,
-    };
     assert_eq!(
-        fixture_wire::encode(&filters, frame(), super::LIMITS).unwrap(),
-        fixture_wire::encode(&previous, frame(), super::LIMITS).unwrap(),
+        fixture_codec::encode(&filters, 3, super::Direction::Request, super::MAX_BYTES).unwrap(),
+        fixture_codec::encode(&previous, 3, super::Direction::Request, super::MAX_BYTES).unwrap(),
     );
 }
 

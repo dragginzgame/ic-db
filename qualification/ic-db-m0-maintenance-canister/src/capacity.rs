@@ -2,7 +2,7 @@
 //! This candidate is never published: the existing v2 rows/index remain live.
 
 use super::{FORMAT, KEYS, Map, PHASE, RETIRED, SCHEMA, fail_at, field, map, runtime, target};
-use ic_db_qualification_transport::fixture_wire::ByteBuf;
+use ic_db_qualification_transport::ByteBuf;
 use ic_storage::{DefaultMemoryImpl, StableKey, adapter::StableBTreeMap};
 
 // Start/reset or copy at most two rows. Width is an explicit fixed probe input.

@@ -1,7 +1,7 @@
 #![deny(unsafe_code)]
 // Platform narrowly permits the generated IC export attribute; handlers remain safe.
 
-//! Frozen IcyDB measurement host. These Wire exports are private test controls.
+//! Frozen IcyDB measurement host. These Fixture exports are private test controls.
 //! Startup is advanced explicitly by the harness; no Canic lifecycle is measured.
 
 use ic_db_qualification_transport as transport;
@@ -40,7 +40,7 @@ fn row(value: &Entry) -> Row {
 }
 
 // Includes session creation, request accounting and result conversion. Excludes
-// Wire decode/encode. The driver separately records complete update cycle cost.
+// Fixture decoding and encoding. The driver separately records complete update cycle cost.
 fn measure<T>(operation: impl FnOnce() -> T) -> (T, u64) {
     assert!(!__icydb_host::RECOVERY_PENDING.get(), "drive startup first");
     let start = ic_platform_runtime::raw::instruction_counter();

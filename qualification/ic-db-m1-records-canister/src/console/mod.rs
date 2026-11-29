@@ -471,10 +471,13 @@ fn decimal_query<'a>(
 fn select_groups<'a, E: Entity>(
     mut query: Query<'a, E>,
     select: &str,
-    (group_min, group_max): (Option<&'a str>, Option<&'a str>),
+    bounds: &'a ic_db_qualification_transport::GroupBounds,
     group_order: Option<GroupOrder>,
 ) -> Result<Query<'a, E>, String> {
-    for (comparison, value) in [(Comparison::Ge, group_min), (Comparison::Le, group_max)] {
+    for (comparison, value) in [
+        (Comparison::Ge, bounds.group_min.as_deref()),
+        (Comparison::Le, bounds.group_max.as_deref()),
+    ] {
         let Some(value) = value else {
             continue;
         };
@@ -575,13 +578,7 @@ impl ParsedQuery<'_> {
             query = query.distinct();
         }
         let select = request.select.as_str();
-        let (min, max) = &options.group_bounds;
-        let query = select_groups(
-            query,
-            select,
-            (min.as_deref(), max.as_deref()),
-            self.group_order,
-        )?;
+        let query = select_groups(query, select, &options.group_bounds, self.group_order)?;
 
         render_selection(query, select, columns, render)
     }

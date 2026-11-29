@@ -9,7 +9,7 @@ fn retained_count_expires_at_its_deadline() {
         select: "count".into(),
         entity_filters: Default::default(),
         limit: 32,
-        group_bounds: (None, None),
+        group_bounds: Default::default(),
         group_order: None,
         filters: super::RowFilters::default(),
         order: Default::default(),

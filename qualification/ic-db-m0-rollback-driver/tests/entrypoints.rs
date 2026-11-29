@@ -1,8 +1,8 @@
 //! Standalone installed hooks: raw refusals and reply failures across IC boundaries.
 
-use ic_db_cli::fixture_wire;
-use ic_db_m0_rollback_driver::{LIMITS, instance};
-use ic_db_qualification_transport::fixture_wire::{ByteBuf, Direction, Encoding};
+use ic_db_cli::fixture_codec::{self, Direction, MAX_BYTES};
+use ic_db_m0_rollback_driver::instance;
+use ic_db_qualification_transport::ByteBuf;
 use ic_testkit::pocket_ic::ErrorCode;
 
 type Entries = Vec<(u64, u64)>;
@@ -22,61 +22,33 @@ async fn admission_and_decode_refuse_before_dispatch() {
     )
     .await;
     let before = pic.get_stable_memory(canister).await;
-    let valid = fixture_wire::encode(
-        &(0_u8, 7_u64, 11_u64),
-        Encoding::Frame {
-            method: 1,
-            direction: Direction::Request,
-        },
-        LIMITS,
-    )
-    .unwrap();
-    let wrong_id = fixture_wire::encode(
-        &(0_u8, 7_u64, 11_u64),
-        Encoding::Frame {
-            method: 2,
-            direction: Direction::Request,
-        },
-        LIMITS,
-    )
-    .unwrap();
-    let wrong_direction = fixture_wire::encode(
-        &(0_u8, 7_u64, 11_u64),
-        Encoding::Frame {
-            method: 1,
-            direction: Direction::Response,
-        },
-        LIMITS,
-    )
-    .unwrap();
+    let valid =
+        fixture_codec::encode(&(0_u8, 7_u64, 11_u64), 1, Direction::Request, MAX_BYTES).unwrap();
+    let wrong_id =
+        fixture_codec::encode(&(0_u8, 7_u64, 11_u64), 2, Direction::Request, MAX_BYTES).unwrap();
+    let wrong_direction =
+        fixture_codec::encode(&(0_u8, 7_u64, 11_u64), 1, Direction::Response, MAX_BYTES).unwrap();
     let mut trailing = valid.clone();
     trailing.push(0);
     let mut bad_version = valid.clone();
     bad_version[0] ^= 0xff;
     let cases = [
         vec![],
-        valid[..10].to_vec(), // Truncated 11-byte Wire header.
+        valid[..fixture_codec::HEADER_BYTES - 1].to_vec(), // Truncated fixture header.
         wrong_id,
         wrong_direction,
         bad_version,
         valid[..valid.len() - 1].to_vec(),
         trailing,
-        vec![0; LIMITS.bytes + 1],
+        vec![0; MAX_BYTES + 1],
     ];
     for bytes in cases {
-        let expected = if bytes.len() > LIMITS.bytes {
-            "Wire request exceeds byte allowance".to_owned()
+        let expected = if bytes.len() > MAX_BYTES {
+            "fixture frame exceeds byte allowance".to_owned()
         } else {
-            fixture_wire::decode::<(u8, u64, u64)>(
-                &bytes,
-                Encoding::Frame {
-                    method: 1,
-                    direction: Direction::Request,
-                },
-                LIMITS,
-            )
-            .unwrap_err()
-            .to_string()
+            fixture_codec::decode::<(u8, u64, u64)>(&bytes, 1, Direction::Request, MAX_BYTES)
+                .unwrap_err()
+                .to_string()
         };
         let error = pic
             .update_call(canister, canister, "mutate", bytes)
@@ -107,15 +79,7 @@ async fn admission_and_decode_refuse_before_dispatch() {
         .await
         .unwrap();
     assert_eq!(
-        fixture_wire::decode::<Result<(), u8>>(
-            &reply,
-            Encoding::Frame {
-                method: 1,
-                direction: Direction::Response
-            },
-            LIMITS
-        )
-        .unwrap(),
+        fixture_codec::decode::<Result<(), u8>>(&reply, 1, Direction::Response, MAX_BYTES).unwrap(),
         Ok(())
     );
     let reply = pic
@@ -123,27 +87,12 @@ async fn admission_and_decode_refuse_before_dispatch() {
             canister,
             canister,
             "inspect",
-            fixture_wire::encode(
-                &(),
-                Encoding::Frame {
-                    method: 2,
-                    direction: Direction::Request,
-                },
-                LIMITS,
-            )
-            .unwrap(),
+            fixture_codec::encode(&(), 2, Direction::Request, MAX_BYTES).unwrap(),
         )
         .await
         .unwrap();
-    let snapshot: Snapshot = fixture_wire::decode(
-        &reply,
-        Encoding::Frame {
-            method: 2,
-            direction: Direction::Response,
-        },
-        LIMITS,
-    )
-    .unwrap();
+    let snapshot: Snapshot =
+        fixture_codec::decode(&reply, 2, Direction::Response, MAX_BYTES).unwrap();
     assert_eq!(snapshot.0, vec![(7, 11)]);
     assert_eq!(snapshot.1, vec![(11, 7)]);
     assert_eq!(snapshot.2, vec![(7, 11)]);
@@ -167,25 +116,15 @@ async fn reply_failure_rolls_back_only_the_current_execution() {
                     canister,
                     canister,
                     method,
-                    fixture_wire::encode(
-                        &oversized,
-                        Encoding::Frame {
-                            method: id,
-                            direction: Direction::Request,
-                        },
-                        LIMITS,
-                    )
-                    .unwrap(),
+                    fixture_codec::encode(&oversized, id, Direction::Request, MAX_BYTES).unwrap(),
                 )
                 .await;
             if oversized {
-                let expected = fixture_wire::encode(
+                let expected = fixture_codec::encode(
                     &ByteBuf::from(vec![7; 65_536]),
-                    Encoding::Frame {
-                        method: id,
-                        direction: Direction::Response,
-                    },
-                    LIMITS,
+                    id,
+                    Direction::Response,
+                    MAX_BYTES,
                 )
                 .unwrap_err()
                 .to_string();
@@ -200,13 +139,11 @@ async fn reply_failure_rolls_back_only_the_current_execution() {
                 }
             } else {
                 assert_eq!(
-                    fixture_wire::decode::<ByteBuf>(
+                    fixture_codec::decode::<ByteBuf>(
                         &result.unwrap(),
-                        Encoding::Frame {
-                            method: id,
-                            direction: Direction::Response
-                        },
-                        LIMITS
+                        id,
+                        Direction::Response,
+                        MAX_BYTES
                     )
                     .unwrap()
                     .as_ref(),
@@ -223,27 +160,12 @@ async fn reply_failure_rolls_back_only_the_current_execution() {
                     canister,
                     canister,
                     "inspect",
-                    fixture_wire::encode(
-                        &(),
-                        Encoding::Frame {
-                            method: 2,
-                            direction: Direction::Request,
-                        },
-                        LIMITS,
-                    )
-                    .unwrap(),
+                    fixture_codec::encode(&(), 2, Direction::Request, MAX_BYTES).unwrap(),
                 )
                 .await
                 .unwrap();
-            let snapshot: Snapshot = fixture_wire::decode(
-                &reply,
-                Encoding::Frame {
-                    method: 2,
-                    direction: Direction::Response,
-                },
-                LIMITS,
-            )
-            .unwrap();
+            let snapshot: Snapshot =
+                fixture_codec::decode(&reply, 2, Direction::Response, MAX_BYTES).unwrap();
             assert_eq!(snapshot.0, expected, "{method}, oversized={oversized}");
             assert_eq!(
                 snapshot.1,

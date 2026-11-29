@@ -1,6 +1,6 @@
 //! Real Wasm envelope witness with independent row/index byte expectations.
 
-use ic_db_qualification_transport::fixture_wire::ByteBuf;
+use ic_db_qualification_transport::ByteBuf;
 mod envelope_support;
 
 mod wire_frame;

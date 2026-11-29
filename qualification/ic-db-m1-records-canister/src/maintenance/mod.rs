@@ -17,10 +17,7 @@ use ic_storage::{StableKey, adapter::StableCell};
 
 #[cfg(feature = "maintenance-faults")]
 pub(super) type RawPage = (
-    Vec<(
-        Vec<u8>,
-        ic_db_qualification_transport::fixture_wire::ByteBuf,
-    )>,
+    Vec<(Vec<u8>, ic_db_qualification_transport::ByteBuf)>,
     Option<Vec<u8>>,
 );
 

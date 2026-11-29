@@ -1,7 +1,7 @@
-//! Platform dispatch and Wire frame handling for private Wasm fixtures.
+//! Platform dispatch and fixture frame handling for private Wasm fixtures.
 
-use super::REQUEST_LIMITS;
-use crate::fixture_wire::Error;
+use crate::fixture_codec::Error;
+use crate::fixture_codec::{Direction, HEADER_BYTES, MAX_BYTES, header};
 use ic_platform_runtime::{
     entrypoints::{AdmissionError, EndpointError, UpdateError},
     raw, system,
@@ -27,7 +27,7 @@ pub fn instruction_meter() -> Result<fn() -> u64, &'static str> {
 pub fn decode_measured<T: serde::de::DeserializeOwned, const ID: u64>(
     bytes: &[u8],
 ) -> Result<super::Measured<T>, String> {
-    let request = super::decode::<T, ID>(bytes).map_err(|error| error.to_string())?;
+    let request = super::decode::<T, ID>(bytes)?;
 
     Ok((request, instruction_meter()?))
 }
@@ -55,17 +55,17 @@ pub fn admit<const ID: u64>() -> Result<(), String> {
 #[inline(never)]
 fn admit_frame(id: u64) {
     let length = raw::msg_arg_data_size();
-    if length > REQUEST_LIMITS.bytes {
-        ic_platform_runtime::system::trap("Wire request exceeds byte allowance");
+    if length > MAX_BYTES {
+        ic_platform_runtime::system::trap("fixture frame exceeds byte allowance");
     }
-    // Wire's header admission takes an exact 11-byte array.
-    let mut header = [0; 11];
-    if length < header.len() {
-        trap_error(Error::Malformed);
+    let mut actual = [0; HEADER_BYTES];
+    if length < actual.len() {
+        system::trap("invalid fixture header");
     }
-    raw::msg_arg_data_copy(&mut header, 0);
-    crate::fixture_wire::validate_request_header(id, &header)
-        .unwrap_or_else(|error| trap_error(error));
+    raw::msg_arg_data_copy(&mut actual, 0);
+    if actual != header(id, Direction::Request) {
+        system::trap("invalid fixture header");
+    }
 }
 
 /// Refuse an endpoint failure through the enclosing message rollback boundary.
@@ -75,7 +75,7 @@ pub fn endpoint_error(
     match error {
         EndpointError::Admission(AdmissionError::Guard(error)) => system::trap(&error),
         EndpointError::Admission(AdmissionError::Decode(error)) => system::trap(&error.to_string()),
-        EndpointError::Encode(error) => trap_error(error),
+        EndpointError::Encode(error) => system::trap(error),
         other => system::trap(&format!("Platform endpoint: {other:?}")),
     }
 }
@@ -103,10 +103,4 @@ fn install_panic_hook() {
 )]
 pub fn lifecycle_error(error: UpdateError<std::convert::Infallible, &'static str>) -> ! {
     system::trap(&format!("Platform lifecycle: {error:?}"))
-}
-
-#[cold]
-#[inline(never)]
-fn trap_error(error: Error) -> ! {
-    system::trap(&error.to_string())
 }

@@ -1,4 +1,4 @@
-//! Local fixture commands using typed Wire replies.
+//! Local fixture commands using typed fixture replies.
 
 use super::{CallKind, FixtureCalls, print_schema, print_schema_json};
 use ic_host_text::{bordered_table, escape};

@@ -474,7 +474,7 @@ fn row(value: &Entry) -> Row {
 }
 
 // Include runtime construction, schema admission, database work and result mapping.
-// Wire decode/encode is outside this interval, as in the frozen IcyDB host.
+// Fixture decoding and encoding is outside this interval, as in the frozen IcyDB host.
 fn measure<T>(operation: impl FnOnce() -> T) -> (T, u64) {
     let start = ic_platform_runtime::raw::instruction_counter();
     let result = operation();

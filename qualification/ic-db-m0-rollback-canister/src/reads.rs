@@ -2,8 +2,8 @@
 //! Rows encode score * 65536 + price; score zero is the optional value None.
 
 use super::{NAMES, open, runtime};
-use crate::transport::fixture_wire;
-use ic_db_qualification_transport::fixture_wire::{Direction, Encoding, Limits};
+use crate::transport::fixture_codec;
+use ic_db_qualification_transport::fixture_codec::Direction;
 use std::ops::Bound::{Excluded, Unbounded};
 
 // seed_reads
@@ -135,16 +135,9 @@ fn bounded_page(
     let make_cursor = |key| cursor(incarnation, order, maximum_price, key);
     // Reserve a complete progress envelope, including maximal counters/position.
     let reserve: Page<Row> = (vec![], Some(make_cursor(10008)), 8, 8);
-    if fixture_wire::encode(
-        &Ok::<_, u8>(reserve),
-        Encoding::Frame {
-            method: 6,
-            direction: Direction::Response,
-        },
-        LIMITS,
-    )
-    .unwrap()
-    .len() as u64
+    if fixture_codec::encode(&Ok::<_, u8>(reserve), 6, Direction::Response, MAX_BYTES)
+        .unwrap()
+        .len() as u64
         > bytes
     {
         return Err(1);
@@ -178,29 +171,15 @@ fn bounded_page(
         let mut proposed = output.clone();
         proposed.push(row);
         let page = (proposed, Some(make_cursor(key)), examined, examined);
-        if fixture_wire::encode(
-            &Ok::<_, u8>(&page),
-            Encoding::Frame {
-                method: 6,
-                direction: Direction::Response,
-            },
-            LIMITS,
-        )
-        .unwrap()
-        .len() as u64
+        if fixture_codec::encode(&Ok::<_, u8>(&page), 6, Direction::Response, MAX_BYTES)
+            .unwrap()
+            .len() as u64
             > bytes
         {
             let single = (vec![row], Some(make_cursor(key)), examined, examined);
-            if fixture_wire::encode(
-                &Ok::<_, u8>(single),
-                Encoding::Frame {
-                    method: 6,
-                    direction: Direction::Response,
-                },
-                LIMITS,
-            )
-            .unwrap()
-            .len() as u64
+            if fixture_codec::encode(&Ok::<_, u8>(single), 6, Direction::Response, MAX_BYTES)
+                .unwrap()
+                .len() as u64
                 > bytes
             {
                 return Err(3);
@@ -276,12 +255,7 @@ type Cursor = (Vec<u8>, [u64; 5]); // Canister, incarnation, contract, mode, pre
 type Row = (u64, Option<u64>, u64);
 type Page<T> = (Vec<T>, Option<Cursor>, u64, u64); // Results, continuation, examined, fetched.
 const MAX_PRICE: u64 = 20_000;
-const LIMITS: Limits = Limits {
-    bytes: 4096,
-    allocation: 65_536,
-    nodes: 1024,
-    depth: 32,
-};
+const MAX_BYTES: usize = 4096;
 
 fn cursor(incarnation: u64, mode: u64, price: u64, position: u64) -> Cursor {
     (

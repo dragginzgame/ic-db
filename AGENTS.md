@@ -47,7 +47,7 @@ This overlay owns local authority, product boundaries and qualification choices.
   constrained resumable aggregation. SQL, joins and window functions are excluded.
   Ordinary result mapping uses Rust iterators, not engine callback hooks.
 - IC DB owns its durable codec and Serde values. Canic adapters own endpoint framing,
-  transport DTOs and inspection. Keep Wire out of the database and schema macros. Version durable changes; unsupported
+  transport DTOs and inspection. Keep Canic and Wire out of all published IC DB crates, including the CLI. Version durable changes; unsupported
   formats refuse intact until a supported transition exists.
 - IC Storage owns allocation/collections. Qualification borrows PocketIC's
   original async client through Testkit's default-feature-free export; a prepared
@@ -57,8 +57,7 @@ This overlay owns local authority, product boundaries and qualification choices.
   an external bootstrap tool, independent of the lightweight Testkit library;
   retain per-attempt diagnostics and its explicit one-hour command bound.
   Canic's adapter owns endpoints, guards and composition; applications own
-  authorization. Standalone qualification may use Platform hooks and bounded
-  Wire transport outside product crates, never a second executor/endpoint registry.
+  authorization. Standalone qualification uses Platform hooks and the CLI fixture codec. Wire belongs at Canic mounts and their clients.
 - Canic owns remote application inspection, caller identity, transport and endpoint
   qualification. IC DB owns the local fixture console and database semantics.
 - The crate declaring a shared schema owns its package-root `build.rs`, the

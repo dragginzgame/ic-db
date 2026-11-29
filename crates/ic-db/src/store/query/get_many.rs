@@ -92,9 +92,7 @@ impl<E: SelectColumns, S: Selection<E>, M: Memory> SelectedGetMany<'_, E, S, M> 
         let positions = selection.positions();
         let positions = positions.as_ref();
         Projection::Columns(positions).mask(E::SCHEMA)?;
-        let primary = E::SCHEMA
-            .field_position(E::SCHEMA.primary_key)
-            .ok_or(Error::Corrupt)?;
+        let primary = E::SCHEMA.primary_position().ok_or(Error::Corrupt)?;
         self.lookup.fetch_with(|entity, key, bytes| {
             let mut spans = [(0, 0); crate::schema::MAX_FIELDS];
             let mut values = [IndexValue::Absent; crate::schema::MAX_FIELDS];

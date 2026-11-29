@@ -39,7 +39,6 @@ impl Duration {
     const MS_PER_MIN: u64 = 60 * Self::MS_PER_SEC;
     const MS_PER_HOUR: u64 = 60 * Self::MS_PER_MIN;
     const MS_PER_DAY: u64 = 24 * Self::MS_PER_HOUR;
-    const MS_PER_WEEK: u64 = 7 * Self::MS_PER_DAY;
 
     /// Construct from milliseconds.
     #[must_use]
@@ -75,30 +74,6 @@ impl Duration {
         Self(seconds.saturating_mul(Self::MS_PER_SEC))
     }
 
-    /// Construct from minutes with saturation.
-    #[must_use]
-    pub const fn from_minutes(minutes: u64) -> Self {
-        Self(minutes.saturating_mul(Self::MS_PER_MIN))
-    }
-
-    /// Construct from hours with saturation.
-    #[must_use]
-    pub const fn from_hours(hours: u64) -> Self {
-        Self(hours.saturating_mul(Self::MS_PER_HOUR))
-    }
-
-    /// Construct from days with saturation.
-    #[must_use]
-    pub const fn from_days(days: u64) -> Self {
-        Self(days.saturating_mul(Self::MS_PER_DAY))
-    }
-
-    /// Construct from weeks with saturation.
-    #[must_use]
-    pub const fn from_weeks(weeks: u64) -> Self {
-        Self(weeks.saturating_mul(Self::MS_PER_WEEK))
-    }
-
     /// Return milliseconds.
     #[must_use]
     pub const fn as_millis(self) -> u64 {
@@ -109,30 +84,6 @@ impl Duration {
     #[must_use]
     pub const fn as_secs(self) -> u64 {
         self.0 / Self::MS_PER_SEC
-    }
-
-    /// Return whole minutes.
-    #[must_use]
-    pub const fn as_minutes(self) -> u64 {
-        self.0 / Self::MS_PER_MIN
-    }
-
-    /// Return whole hours.
-    #[must_use]
-    pub const fn as_hours(self) -> u64 {
-        self.0 / Self::MS_PER_HOUR
-    }
-
-    /// Return whole days.
-    #[must_use]
-    pub const fn as_days(self) -> u64 {
-        self.0 / Self::MS_PER_DAY
-    }
-
-    /// Return whole weeks.
-    #[must_use]
-    pub const fn as_weeks(self) -> u64 {
-        self.0 / Self::MS_PER_WEEK
     }
 
     /// Parse integer milliseconds or `ms`, `s`, `m`, `h`, or `d` suffixes.

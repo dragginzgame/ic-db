@@ -7,14 +7,13 @@ mod terminal;
 #[cfg(test)]
 mod tests;
 
-use canic::wire::{Direction, Encoding};
 use clap::{CommandFactory, Parser, Subcommand};
-use ic_db_cli::fixture_wire;
-use ic_db_cli::host::{LIMITS, instance};
+use ic_db_cli::fixture_codec::{self, Direction, MAX_BYTES};
+use ic_db_cli::host::instance;
 use ic_db_cli::{
     ComparisonFilter, ConsolePage, DisplayPage, EntityFilters, EntityView, FieldRange, FieldView,
-    FilterComparison, IndexView, PayloadFilters, QueryOptions, QueryRequest, RetainedPhase,
-    RetainedProgress, RowFilters, Status, TypeMemberView, TypeView, lowercase_hex,
+    FilterComparison, GroupBounds, IndexView, PayloadFilters, QueryOptions, QueryRequest,
+    RetainedPhase, RetainedProgress, RowFilters, Status, TypeMemberView, TypeView, lowercase_hex,
 };
 use ic_host_text::{bordered_table, escape};
 use ic_testkit::pocket_ic;
@@ -113,17 +112,13 @@ impl FixtureCalls<'_> {
         id: u64,
         request: &(impl serde::Serialize + ?Sized),
     ) -> Result<T, String> {
-        let frame = |direction| Encoding::Frame {
-            method: id,
-            direction,
-        };
-        let payload = fixture_wire::encode(request, frame(Direction::Request), LIMITS)
+        let payload = fixture_codec::encode(request, id, Direction::Request, MAX_BYTES)
             .map_err(|e| e.to_string())?;
         let reply = self
             .invoke(kind, method, payload)
             .await
             .map_err(|e| format!("{e:?}"))?;
-        fixture_wire::decode(&reply, frame(Direction::Response), LIMITS).map_err(|e| e.to_string())
+        fixture_codec::decode(&reply, id, Direction::Response, MAX_BYTES).map_err(|e| e.to_string())
     }
 }
 
@@ -309,21 +304,6 @@ enum Command {
     #[command(alias = "exit")]
     Quit,
 }
-#[derive(clap::Args, Debug)]
-struct GroupBounds {
-    /// For grouped summaries, prefix each bound with count:, sum: or avg:.
-    /// Keep completed aggregate values >= VALUE, parsed as the exact result type.
-    /// Signed sums accept negatives; Decimal results accept fractions at their scale.
-    /// Note min/max bounds are literal text in UTF-8 byte order, without normalization.
-    /// Integer results reject fractions; threshold text is bounded to 64 bytes.
-    #[arg(long, allow_hyphen_values = true)]
-    group_min: Option<String>,
-    /// Keep completed aggregate values <= VALUE; same exact types as --group-min.
-    /// Both bounds are inclusive and apply before ordering or output limits.
-    #[arg(long, allow_hyphen_values = true)]
-    group_max: Option<String>,
-}
-
 #[derive(clap::Args, Debug)]
 struct OrderArgs {
     /// Comma-separated fields with optional :asc or :desc; primary key breaks ties.
@@ -512,7 +492,6 @@ fn print_schema(entities: Vec<EntityView>, types: Vec<TypeView>) {
         primary,
         mut fields,
         indexes,
-        ..
     } in entities
     {
         println!("{}", escape(&name));
@@ -799,7 +778,7 @@ async fn session(
                 filters,
                 entity_filters,
                 limit,
-                group_bounds: GroupBounds { group_min, group_max },
+                group_bounds,
                 group_order,
                 order,
                 work,
@@ -810,7 +789,7 @@ async fn session(
                     select,
                     entity_filters,
                     limit,
-                    group_bounds: (group_min, group_max),
+                    group_bounds,
                     group_order,
                     filters: filters.into_filters()?,
                     order: (order.order_by, order.desc),
@@ -869,13 +848,13 @@ async fn session(
                 work,
                 select,
                 distinct,
-                group_bounds: GroupBounds { group_min, group_max },
+                group_bounds,
                 group_order,
             } => {
                 let request = QueryRequest {
                     entity, cursor: after.map(|cursor| cursor.to_bytes()), limit, entity_filters,
                     order: order_by, descending: desc, work, bytes: FIXTURE_OUTPUT_BYTES, select,
-                    options: QueryOptions { distinct, group_bounds: (group_min, group_max), group_order, filters: filters.into_filters()? },
+                    options: QueryOptions { distinct, group_bounds, group_order, filters: filters.into_filters()? },
                 };
                 let result: Result<ConsolePage, String> =
                     calls.framed(CallKind::Query, "query", 3, &request).await?;

@@ -1,6 +1,6 @@
 //! Cross-chunk migration integrity; literal row/index bytes remain independent.
 
-use ic_db_qualification_transport::fixture_wire::ByteBuf;
+use ic_db_qualification_transport::ByteBuf;
 mod wire_frame;
 use ic_db_m0_rollback_driver::instance;
 use std::collections::BTreeMap;

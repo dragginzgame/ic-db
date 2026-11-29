@@ -1,6 +1,6 @@
 //! Retained filters, Decimal rounding and Blob results through the console across upgrades.
 
-use ic_db_qualification_transport::fixture_wire::ByteBuf;
+use ic_db_qualification_transport::ByteBuf;
 mod wire_call;
 
 use ic_db_m0_rollback_driver::{instance, upgrade_stopped};
@@ -18,7 +18,7 @@ fn retained_selection(entity: &str, select: impl Into<String>) -> Selection {
         select: select.into(),
         entity_filters: Default::default(),
         limit: 32,
-        group_bounds: (None, None),
+        group_bounds: Default::default(),
         group_order: None,
         filters: RowFilters::default(),
         order: Default::default(),
@@ -204,19 +204,21 @@ async fn distinct_jobs_resume_from_v0331_with_fresh_page_cursors() {
         method: u64,
         body: &impl serde::Serialize,
     ) -> T {
-        use ic_db_cli::fixture_wire;
-        use ic_db_m0_rollback_driver::LIMITS;
-        use ic_db_qualification_transport::fixture_wire::{Direction, Encoding};
-        let frame = |direction| Encoding::Frame { method, direction };
-        // The old positional body omits the empty root extension block.
-        let mut request = fixture_wire::encode(body, frame(Direction::Request), LIMITS).unwrap();
-        assert_eq!(request.pop(), Some(0));
-        let mut reply = pic
+        // v0.33.1 used an IW header, little-endian method ID and positional Postcard.
+        let mut header = b"IW".to_vec();
+        header.extend(method.to_le_bytes());
+        header.push(0);
+        let mut request = header.clone();
+        request.extend(postcard::to_allocvec(body).unwrap());
+        let reply = pic
             .update_call(canister, canister, name, request)
             .await
             .unwrap();
-        reply.push(0);
-        fixture_wire::decode(&reply, frame(Direction::Response), LIMITS).unwrap()
+        header[10] = 1;
+        let body = reply.strip_prefix(header.as_slice()).unwrap();
+        let (response, rest) = postcard::take_from_bytes(body).unwrap();
+        assert!(rest.is_empty());
+        response
     }
     let old = std::fs::read(std::env::var_os("IC_DB_V0331_CONSOLE_WASM").unwrap()).unwrap();
     let new = ic_db_m0_rollback_driver::records_wasm();

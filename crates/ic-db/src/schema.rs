@@ -220,6 +220,10 @@ pub struct EntitySchema {
 }
 
 impl EntitySchema {
+    pub(crate) fn primary_position(&self) -> Option<usize> {
+        self.field_position(self.primary_key)
+    }
+
     pub(crate) fn field_position(&self, name: &str) -> Option<usize> {
         self.fields.iter().position(|field| field.name == name)
     }
@@ -273,11 +277,7 @@ impl EntitySchema {
         let mut spans = [(0, 0); MAX_FIELDS];
         self.inspect_fields(bytes, self.key_fields(), &mut values, Some(&mut spans))?;
 
-        let key = RowKey::from_index(
-            values[self
-                .field_position(self.primary_key)
-                .ok_or(Error::Corrupt)?],
-        )?;
+        let key = RowKey::from_index(values[self.primary_position().ok_or(Error::Corrupt)?])?;
         let mut info = RowInfo::new(key);
         self.fill_index_info(&values, bytes, &spans, &mut info)?;
         Ok(info)

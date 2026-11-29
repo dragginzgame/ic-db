@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.41.0] - Unreleased
+
+### ⚠️ Breaking
+
+- The CLI drops Canic and IC Wire. Its standalone fixture uses bounded Postcard. Rust fixture clients can select `ic-db-cli/fixture-codec` and use `fixture_codec` in place of `fixture-wire` and `fixture_wire`. Canic-mounted application endpoints retain their own transport.
+- Rebuild the local console and its fixture together. The schema reply drops `EntityView::id`. Query and retained selections use `GroupBounds { group_min, group_max }`. The CLI flags and schema JSON output keep their existing names.
+- Remove `Date::days_since` and the minute, hour, day and week constructors and getters on `Duration`. For signed date differences, widen both epoch-day values to `i64` before subtraction. For whole units, divide `as_secs()` by seconds per unit. For construction, use `Duration::from_secs(units.saturating_mul(seconds_per_unit))`.
+
+### 🔄 Changed
+
+- Qualification uses Canic 0.281.0 and its method-scoped API for frame encoding, decoding and schema inspection.
+
 ## [0.40.0] - 2026-11-28
 
 ### ⚠️ Breaking

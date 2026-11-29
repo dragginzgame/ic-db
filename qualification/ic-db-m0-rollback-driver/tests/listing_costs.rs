@@ -1,6 +1,6 @@
 //! SQLite results and PocketIC costs for filtered and ordered document listings.
 
-use ic_db_qualification_transport::fixture_wire::ByteBuf;
+use ic_db_qualification_transport::ByteBuf;
 mod wire_call;
 
 use ic_db_m0_rollback_driver::instance;

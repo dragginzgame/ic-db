@@ -7,10 +7,10 @@
     )
 )]
 // Platform narrowly permits the generated IC export attribute; handlers remain safe.
-//! Local host for the actual M1 record library. Wire exports are private test
+//! Local host for the actual M1 record library. Fixture exports are private test
 //! controls; production endpoints and authorization belong to the Canic adapter.
 
-use ic_db_qualification_transport::fixture_wire::ByteBuf;
+use ic_db_qualification_transport::ByteBuf;
 
 #[path = "../../../crates/ic-db/tests/support/raw_map.rs"]
 pub mod raw_map;
@@ -277,7 +277,6 @@ fn schema(selected: Option<String>) -> SchemaResponse {
 
             EntityView {
                 name: entity.name.into(),
-                id: entity.id,
                 primary: entity.primary_key.into(),
                 fields,
                 indexes,
@@ -2827,7 +2826,7 @@ type NarrowOptional = (
 type NarrowValue = (NarrowRequired, NarrowOptional);
 
 // Bytes cross the test transport; Principal admission and persistence belong to
-// their respective owners, never Wire's representation of an identity.
+// their respective owners, independent of the fixture representation of an identity.
 type PrincipalValue = (ByteBuf, Option<ByteBuf>);
 
 // Private qualification controls; product endpoints remain adapter-owned.

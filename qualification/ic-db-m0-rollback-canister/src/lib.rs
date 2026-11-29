@@ -2,7 +2,7 @@
 // Platform narrowly permits the generated IC export attribute; handlers remain safe.
 
 //! Disposable M0 fixture: real Storage collections with explicit failure boundaries.
-//! Wire exports are test controls, not product endpoints or a Canic replacement.
+//! The fixture exports private test controls.
 
 mod batch;
 mod entrypoints;

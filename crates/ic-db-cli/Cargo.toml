@@ -19,6 +19,7 @@ required-features = ["console"]
 [features]
 default = ["console"]
 console = [
+    "fixture-codec",
     "host",
     "dep:clap",
     "dep:ic-db",
@@ -28,15 +29,15 @@ console = [
     "dep:shlex",
     "tokio/rt-multi-thread",
 ]
-fixture-wire = ["dep:canic"]
-host = ["dep:ic-testkit", "fixture-wire", "dep:tokio"]
+fixture-codec = ["dep:postcard"]
+host = ["dep:ic-testkit", "dep:tokio"]
 
 [dependencies]
-canic = { workspace = true, optional = true }
 clap = { workspace = true, optional = true }
 ic-db = { workspace = true, optional = true }
 ic-host-text = { workspace = true, optional = true }
 ic-testkit = { workspace = true, optional = true }
+postcard = { workspace = true, optional = true }
 rustyline = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, optional = true }

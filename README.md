@@ -1000,7 +1000,7 @@ apply the declared database bounds.
 Endpoint inspection belongs to the Canic adapter. Declare request and reply
 fields there and convert to database types in the handler. For example, a
 ULID-backed ID uses a 16-byte array, and a continuation uses
-`canic::wire::Bytes<{ ic_db::QueryCursor::MAX_ENCODED_BYTES }>`. Use
+`canic::method::Bytes<{ ic_db::QueryCursor::MAX_ENCODED_BYTES }>`. Use
 `Id::from_key` with the admitted key and `QueryCursor::from_bytes` on input.
 The [pagination fixture](qualification/experiments/wire-schema/src/main.rs)
 checks the binary contract and exercises the generated TypeScript client.

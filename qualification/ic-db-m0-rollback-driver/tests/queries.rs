@@ -1,8 +1,9 @@
 //! Fluent query pages remain bounded and resume across upgrades in real Wasm.
 
 use ic_db_m0_rollback_driver::instance;
-use ic_db_qualification_transport::fixture_wire::ByteBuf;
-use ic_db_qualification_transport::{ComparisonFilter, FilterComparison, RowFilters};
+use ic_db_qualification_transport::{
+    ByteBuf, ComparisonFilter, ConsolePage, FilterComparison, RowFilters,
+};
 mod wire_frame;
 
 type Page = (Vec<(u64, u64)>, Option<Vec<u8>>, u32, u32, u32, u64);
@@ -20,14 +21,6 @@ type ConsoleRequest<'a> = (
     u32,
     &'a str,
     bool,
-);
-type DisplayPage = (
-    Vec<String>,
-    Vec<Vec<String>>,
-    Option<Vec<u8>>,
-    u32,
-    u32,
-    u32,
 );
 
 async fn upgrade_preserving_backing(
@@ -289,9 +282,7 @@ async fn existence_and_counts_keep_work_bounds_and_upgrade_behavior() {
             entity,
             None::<Vec<u8>>,
             32_u32,
-            minimum,
-            category,
-            None::<u64>,
+            (minimum, category, None::<u64>),
             Vec::<String>::new(),
             false,
             work,
@@ -314,7 +305,7 @@ async fn existence_and_counts_keep_work_bounds_and_upgrade_behavior() {
             .await
             .unwrap();
 
-        wire_frame::response::<Result<DisplayPage, String>>(3, &reply)
+        wire_frame::response::<Result<ConsolePage, String>>(3, &reply)
     };
     let call = |minimum, category, work, terminal| {
         query(
@@ -340,10 +331,13 @@ async fn existence_and_counts_keep_work_bounds_and_upgrade_behavior() {
             (Some(40), Some(7), 1, "false", 0),
         ] {
             let result = call(minimum, category, work, "exists").await.unwrap();
-            assert_eq!(result.0, vec!["exists"]);
-            assert_eq!(result.1, vec![vec![expected]]);
-            assert!(result.2.is_none());
-            assert_eq!((result.3, result.4, result.5), (examined, examined, 1));
+            assert_eq!(result.page.columns, vec!["exists"]);
+            assert_eq!(result.page.rows, vec![vec![expected]]);
+            assert!(result.page.next.is_none());
+            assert_eq!(
+                (result.examined, result.fetched, result.output_bytes),
+                (examined, examined, 1)
+            );
         }
         assert!(call(Some(999), None, 5, "exists").await.is_err());
         assert!(call(Some(40), Some(0), 1, "exists").await.is_err());
@@ -354,8 +348,11 @@ async fn existence_and_counts_keep_work_bounds_and_upgrade_behavior() {
             ("distinct-count:amount", "2"),
         ] {
             let count = call(Some(40), Some(0), 4, terminal).await.unwrap();
-            assert_eq!(count.1, vec![vec![expected]]);
-            assert_eq!((count.3, count.4, count.5), (3, 3, 8));
+            assert_eq!(count.page.rows, vec![vec![expected]]);
+            assert_eq!(
+                (count.examined, count.fetched, count.output_bytes),
+                (3, 3, 8)
+            );
             assert!(call(Some(40), Some(0), 2, terminal).await.is_err());
         }
         for (terminal, expected) in [
@@ -364,8 +361,8 @@ async fn existence_and_counts_keep_work_bounds_and_upgrade_behavior() {
             ("category,distinct-count:category", "1"),
         ] {
             let groups = call(Some(40), Some(0), 4, terminal).await.unwrap();
-            assert_eq!(groups.1, vec![vec!["0", expected]]);
-            assert_eq!((groups.3, groups.4), (3, 3));
+            assert_eq!(groups.page.rows, vec![vec!["0", expected]]);
+            assert_eq!((groups.examined, groups.fetched), (3, 3));
             assert!(call(Some(40), Some(0), 2, terminal).await.is_err());
         }
         for (op, fetched) in [
@@ -384,14 +381,14 @@ async fn existence_and_counts_keep_work_bounds_and_upgrade_behavior() {
             let count = query("Document", filters, None, None, 2, "count")
                 .await
                 .unwrap();
-            assert_eq!(count.1, vec![vec!["1"]]);
-            assert_eq!((count.3, count.4), (1, fetched));
+            assert_eq!(count.page.rows, vec![vec!["1"]]);
+            assert_eq!((count.examined, count.fetched), (1, fetched));
         }
         for (terminal, expected) in [("count:note", "0"), ("distinct-count:note", "1")] {
             let result = query("Document", RowFilters::default(), None, None, 2, terminal)
                 .await
                 .unwrap();
-            assert_eq!(result.1, vec![vec![expected]]);
+            assert_eq!(result.page.rows, vec![vec![expected]]);
         }
         assert_eq!(pic.get_stable_memory(canister).await, before);
     }
@@ -842,9 +839,7 @@ async fn sparse_fluent_pages_retry_and_reopen() {
                 entity,
                 cursor,
                 limit,
-                min,
-                category,
-                entry_id,
+                (min, category, entry_id),
                 order,
                 desc,
                 work,
@@ -867,7 +862,7 @@ async fn sparse_fluent_pages_retry_and_reopen() {
                 .await
                 .unwrap();
 
-            wire_frame::response::<Result<DisplayPage, String>>(3, &reply)
+            wire_frame::response::<Result<ConsolePage, String>>(3, &reply)
         };
     let console = async |request: ConsoleRequest<'_>| selected(request, None, None).await;
     let complete_distinct = async |limit, work, bytes, descending| {
@@ -906,15 +901,22 @@ async fn sparse_fluent_pages_retry_and_reopen() {
         .unwrap()
     };
     let skipped = residual_distinct(None).await;
-    assert!(skipped.1.is_empty());
-    assert_eq!(skipped.3, 1);
-    let skipped_cursor = skipped.2.unwrap();
+    assert!(skipped.page.rows.is_empty());
+    assert_eq!(skipped.examined, 1);
+    let skipped_cursor = skipped.page.next.unwrap();
     let collected = complete_distinct(2, 6, 16, false).await.unwrap();
-    assert_eq!(collected.1, [vec!["1"], vec!["0"]]);
-    assert_eq!((collected.3, collected.4, collected.5), (6, 6, 16));
-    assert!(collected.2.is_none());
+    assert_eq!(collected.page.rows, [vec!["1"], vec!["0"]]);
     assert_eq!(
-        complete_distinct(2, 6, 16, true).await.unwrap().1,
+        (
+            collected.examined,
+            collected.fetched,
+            collected.output_bytes
+        ),
+        (6, 6, 16)
+    );
+    assert!(collected.page.next.is_none());
+    assert_eq!(
+        complete_distinct(2, 6, 16, true).await.unwrap().page.rows,
         [vec!["0"], vec!["1"]]
     );
     for (limit, work, bytes) in [(1, 7, 16), (2, 5, 16), (2, 7, 15)] {
@@ -946,8 +948,11 @@ async fn sparse_fluent_pages_retry_and_reopen() {
     let selected_groups = selected(ordered_request.clone(), Some("15"), Some("desc"))
         .await
         .unwrap();
-    assert_eq!(selected_groups.1, [vec!["0", "20"]]);
-    assert_eq!((selected_groups.3, selected_groups.5), (6, 16));
+    assert_eq!(selected_groups.page.rows, [vec!["0", "20"]]);
+    assert_eq!(
+        (selected_groups.examined, selected_groups.output_bytes),
+        (6, 16)
+    );
     for operand in ["-1", "1.5", "18446744073709551616", "NaN", "1e2", ""] {
         assert!(
             selected(ordered_request.clone(), Some(operand), None)
@@ -965,7 +970,7 @@ async fn sparse_fluent_pages_retry_and_reopen() {
     let ascending = selected(ordered_request.clone(), None, Some("asc"))
         .await
         .unwrap();
-    assert_eq!(ascending.1, [vec!["1", "11"]]);
+    assert_eq!(ascending.page.rows, [vec!["1", "11"]]);
     let mut row_request = ordered_request.clone();
     row_request.10 = "full";
     assert!(selected(row_request, None, Some("key")).await.is_err());
@@ -1009,27 +1014,34 @@ async fn sparse_fluent_pages_retry_and_reopen() {
         .await
     };
     let sum = aggregate("sum:amount", 1, 6, 16).await.unwrap();
-    assert_eq!(sum.1, [vec!["213"]]);
-    assert_eq!((sum.3, sum.4, sum.5), (6, 6, 16));
-    assert!(sum.2.is_none());
+    assert_eq!(sum.page.rows, [vec!["213"]]);
+    assert_eq!((sum.examined, sum.fetched, sum.output_bytes), (6, 6, 16));
+    assert!(sum.page.next.is_none());
     assert!(aggregate("sum:amount", 1, 5, 16).await.is_err());
     assert!(aggregate("sum:amount", 1, 6, 15).await.is_err());
     let count = aggregate("count", 1, 1, 8).await.unwrap();
-    assert_eq!(count.1, [vec!["6"]]);
-    assert_eq!((count.3, count.4, count.5), (0, 0, 8));
+    assert_eq!(count.page.rows, [vec!["6"]]);
+    assert_eq!(
+        (count.examined, count.fetched, count.output_bytes),
+        (0, 0, 8)
+    );
     let grouped = aggregate("category,count", 1, 6, 16).await.unwrap();
-    assert_eq!(grouped.1, [vec!["0", "3"]]);
-    assert_eq!((grouped.3, grouped.5), (6, 16));
-    assert!(grouped.2.is_none());
+    assert_eq!(grouped.page.rows, [vec!["0", "3"]]);
+    assert_eq!((grouped.examined, grouped.output_bytes), (6, 16));
+    assert!(grouped.page.next.is_none());
     assert!(aggregate("count", 1, 1, 7).await.is_err());
     assert!(aggregate("category,count", 2, 6, 31).await.is_err());
     let distinct_count = aggregate("distinct-count:category", 1, 6, 8).await.unwrap();
-    assert_eq!(distinct_count.1, [vec!["2"]]);
+    assert_eq!(distinct_count.page.rows, [vec!["2"]]);
     assert_eq!(
-        (distinct_count.3, distinct_count.4, distinct_count.5),
+        (
+            distinct_count.examined,
+            distinct_count.fetched,
+            distinct_count.output_bytes
+        ),
         (6, 6, 8)
     );
-    assert!(distinct_count.2.is_none());
+    assert!(distinct_count.page.next.is_none());
     assert_eq!(
         aggregate("category,distinct-count:amount", 1, 6, 16)
             .await
@@ -1039,7 +1051,7 @@ async fn sparse_fluent_pages_retry_and_reopen() {
     let distinct_groups = aggregate("category,distinct-count:category", 2, 6, 32)
         .await
         .unwrap();
-    assert_eq!(distinct_groups.1, [vec!["0", "1"], vec!["1", "1"]]);
+    assert_eq!(distinct_groups.page.rows, [vec!["0", "1"], vec!["1", "1"]]);
     assert!(
         aggregate("category,distinct-count:amount", 2, 5, 32)
             .await
@@ -1061,10 +1073,17 @@ async fn sparse_fluent_pages_retry_and_reopen() {
     ))
     .await
     .unwrap();
-    assert_eq!(absent_note_group.1, [vec!["1", "1"]]);
+    assert_eq!(absent_note_group.page.rows, [vec!["1", "1"]]);
     let field_count = aggregate("count:amount", 1, 6, 8).await.unwrap();
-    assert_eq!(field_count.1, count.1);
-    assert_eq!((field_count.3, field_count.4, field_count.5), (6, 6, 8));
+    assert_eq!(field_count.page.rows, count.page.rows);
+    assert_eq!(
+        (
+            field_count.examined,
+            field_count.fetched,
+            field_count.output_bytes
+        ),
+        (6, 6, 8)
+    );
     assert_eq!(
         aggregate("category,count:amount", 1, 6, 16).await.unwrap(),
         grouped
@@ -1087,19 +1106,25 @@ async fn sparse_fluent_pages_retry_and_reopen() {
     ))
     .await
     .unwrap();
-    assert_eq!(notes.1, [vec!["0"]]);
-    assert_eq!((notes.3, notes.4, notes.5), (1, 1, 8));
+    assert_eq!(notes.page.rows, [vec!["0"]]);
+    assert_eq!(
+        (notes.examined, notes.fetched, notes.output_bytes),
+        (1, 1, 8)
+    );
     let minimum = aggregate("min:amount", 1, 6, 8).await.unwrap();
     let maximum = aggregate("max:amount", 1, 6, 8).await.unwrap();
-    assert_eq!(minimum.1, [vec!["11"]]);
-    assert_eq!(maximum.1, [vec!["60"]]);
-    assert_eq!((maximum.3, maximum.4, maximum.5), (6, 6, 8));
-    assert!(maximum.2.is_none());
+    assert_eq!(minimum.page.rows, [vec!["11"]]);
+    assert_eq!(maximum.page.rows, [vec!["60"]]);
+    assert_eq!(
+        (maximum.examined, maximum.fetched, maximum.output_bytes),
+        (6, 6, 8)
+    );
+    assert!(maximum.page.next.is_none());
     assert!(aggregate("max:amount", 1, 5, 8).await.is_err());
     assert!(aggregate("min:amount", 1, 6, 7).await.is_err());
     let grouped_sum = aggregate("category,sum:amount", 2, 6, 48).await.unwrap();
-    assert_eq!(grouped_sum.1, [vec!["0", "120"], vec!["1", "93"]]);
-    assert_eq!((grouped_sum.3, grouped_sum.5), (6, 48));
+    assert_eq!(grouped_sum.page.rows, [vec!["0", "120"], vec!["1", "93"]]);
+    assert_eq!((grouped_sum.examined, grouped_sum.output_bytes), (6, 48));
     let sum_request = (
         "Entry",
         None,
@@ -1117,12 +1142,13 @@ async fn sparse_fluent_pages_retry_and_reopen() {
     let selected_sum = selected(sum_request.clone(), Some("100"), Some("desc"))
         .await
         .unwrap();
-    assert_eq!(selected_sum.1, [vec!["0", "120"]]);
+    assert_eq!(selected_sum.page.rows, [vec!["0", "120"]]);
     assert_eq!(
         selected(sum_request.clone(), None, Some("asc"))
             .await
             .unwrap()
-            .1,
+            .page
+            .rows,
         [vec!["1", "93"]]
     );
     for operand in [
@@ -1133,7 +1159,8 @@ async fn sparse_fluent_pages_retry_and_reopen() {
             selected(sum_request.clone(), Some(operand), None)
                 .await
                 .unwrap()
-                .1
+                .page
+                .rows
                 .is_empty()
         );
     }
@@ -1149,12 +1176,23 @@ async fn sparse_fluent_pages_retry_and_reopen() {
     assert!(aggregate("category,sum:amount", 2, 6, 47).await.is_err());
     let group_min = aggregate("category,min:amount", 2, 6, 32).await.unwrap();
     let group_max = aggregate("category,max:amount", 2, 6, 32).await.unwrap();
-    assert_eq!(group_min.1, [vec!["0", "20"], vec!["1", "11"]]);
-    assert_eq!(group_max.1, [vec!["0", "60"], vec!["1", "51"]]);
-    assert_eq!((group_max.3, group_max.4, group_max.5), (6, 6, 32));
-    assert!(group_max.2.is_none());
+    assert_eq!(group_min.page.rows, [vec!["0", "20"], vec!["1", "11"]]);
+    assert_eq!(group_max.page.rows, [vec!["0", "60"], vec!["1", "51"]]);
     assert_eq!(
-        aggregate("category,max:amount", 1, 6, 16).await.unwrap().1,
+        (
+            group_max.examined,
+            group_max.fetched,
+            group_max.output_bytes
+        ),
+        (6, 6, 32)
+    );
+    assert!(group_max.page.next.is_none());
+    assert_eq!(
+        aggregate("category,max:amount", 1, 6, 16)
+            .await
+            .unwrap()
+            .page
+            .rows,
         [vec!["0", "60"]]
     );
     assert!(aggregate("category,min:amount", 1, 5, 16).await.is_err());
@@ -1181,9 +1219,12 @@ async fn sparse_fluent_pages_retry_and_reopen() {
         ))
         .await
         .unwrap();
-        assert_eq!(result.1, [vec!["1", expected]]);
-        assert_eq!((result.3, result.4, result.5), (1, 1, bytes));
-        assert!(result.2.is_none());
+        assert_eq!(result.page.rows, [vec!["1", expected]]);
+        assert_eq!(
+            (result.examined, result.fetched, result.output_bytes),
+            (1, 1, bytes)
+        );
+        assert!(result.page.next.is_none());
     }
     for select in ["min:note", "max:note", "min:priority", "max:priority"] {
         let result = console((
@@ -1203,22 +1244,22 @@ async fn sparse_fluent_pages_retry_and_reopen() {
         .await
         .unwrap();
         if select.ends_with("note") {
-            assert!(result.1.is_empty());
-            assert_eq!(result.5, 0);
+            assert!(result.page.rows.is_empty());
+            assert_eq!(result.output_bytes, 0);
         } else {
-            assert_eq!(result.1, [vec!["0"]]);
-            assert_eq!(result.5, 9);
+            assert_eq!(result.page.rows, [vec!["0"]]);
+            assert_eq!(result.output_bytes, 9);
         }
-        assert_eq!((result.3, result.4), (1, 1));
-        assert!(result.2.is_none());
+        assert_eq!((result.examined, result.fetched), (1, 1));
+        assert!(result.page.next.is_none());
     }
     let unique_first = distinct(None, 1, 8, false, None).await;
-    assert_eq!(unique_first.1, [vec!["0"]]);
-    assert_eq!((unique_first.3, unique_first.5), (1, 8));
+    assert_eq!(unique_first.page.rows, [vec!["0"]]);
+    assert_eq!((unique_first.examined, unique_first.output_bytes), (1, 8));
     let filtered_unique = distinct(None, 1, 8, false, Some(1)).await;
-    assert_eq!(filtered_unique.1, [vec!["1"]]);
-    assert!(filtered_unique.2.is_none());
-    assert_eq!(filtered_unique.3, 1);
+    assert_eq!(filtered_unique.page.rows, [vec!["1"]]);
+    assert!(filtered_unique.page.next.is_none());
+    assert_eq!(filtered_unique.examined, 1);
     let ordered = async |request: Request| {
         let reply = pic
             .query_call(
@@ -1300,8 +1341,8 @@ async fn sparse_fluent_pages_retry_and_reopen() {
     // install-code rate limiter. Advance virtual time, not wall-clock time.
     upgrade_preserving_backing(pic, canister, wasm).await;
     let resumed = residual_distinct(Some(skipped_cursor)).await;
-    assert_eq!(resumed.1, [vec!["0"]]);
-    assert_eq!(resumed.3, 1);
+    assert_eq!(resumed.page.rows, [vec!["0"]]);
+    assert_eq!(resumed.examined, 1);
     assert_eq!(complete_distinct(2, 6, 16, false).await.unwrap(), collected);
     assert_eq!(
         aggregate("category,count", 1, 6, 16).await.unwrap(),
@@ -1339,16 +1380,19 @@ async fn sparse_fluent_pages_retry_and_reopen() {
         aggregate("category,max:amount", 2, 6, 32).await.unwrap(),
         group_max
     );
-    let empty_unique = distinct(unique_first.2, 2, 8, false, None).await;
-    assert!(empty_unique.1.is_empty());
-    assert_eq!(empty_unique.3, 2);
-    assert!(empty_unique.2.is_some());
-    let second_unique = distinct(empty_unique.2, 4, 8, false, None).await;
-    assert_eq!(second_unique.1, [vec!["1"]]);
-    let done_unique = distinct(second_unique.2, 4, 8, false, None).await;
-    assert!(done_unique.1.is_empty());
-    assert!(done_unique.2.is_none());
-    assert_eq!(distinct(None, 4, 8, true, None).await.1, [vec!["1"]]);
+    let empty_unique = distinct(unique_first.page.next, 2, 8, false, None).await;
+    assert!(empty_unique.page.rows.is_empty());
+    assert_eq!(empty_unique.examined, 2);
+    assert!(empty_unique.page.next.is_some());
+    let second_unique = distinct(empty_unique.page.next, 4, 8, false, None).await;
+    assert_eq!(second_unique.page.rows, [vec!["1"]]);
+    let done_unique = distinct(second_unique.page.next, 4, 8, false, None).await;
+    assert!(done_unique.page.rows.is_empty());
+    assert!(done_unique.page.next.is_none());
+    assert_eq!(
+        distinct(None, 4, 8, true, None).await.page.rows,
+        [vec!["1"]]
+    );
     let after_upgrade = ordered((order_start.1.clone(), false, Some(1), 40, 2, 128, 4096))
         .await
         .unwrap();
@@ -1462,13 +1506,13 @@ async fn sparse_fluent_pages_retry_and_reopen() {
     let before = pic.get_stable_memory(canister).await;
     let widened = aggregate("sum:amount", 1, 6, 16).await.unwrap();
     assert_eq!(
-        widened.1,
+        widened.page.rows,
         [vec![(u128::from(u64::MAX) * 2 + 182).to_string()]]
     );
     assert_eq!(pic.get_stable_memory(canister).await, before);
     let widened_groups = aggregate("category,sum:amount", 2, 6, 48).await.unwrap();
     assert_eq!(
-        widened_groups.1,
+        widened_groups.page.rows,
         [
             vec!["0".to_string(), (u128::from(u64::MAX) + 100).to_string()],
             vec!["1".to_string(), (u128::from(u64::MAX) + 82).to_string()]
@@ -1509,9 +1553,7 @@ async fn decimal_aggregates_preserve_scale_rounding_and_upgrade_behavior() {
             "DecimalRow",
             None::<Vec<u8>>,
             1_u32,
-            None::<u64>,
-            None::<u64>,
-            None::<u64>,
+            (None::<u64>, None::<u64>, None::<u64>),
             Vec::<String>::new(),
             false,
             128_u32,
@@ -1534,7 +1576,7 @@ async fn decimal_aggregates_preserve_scale_rounding_and_upgrade_behavior() {
             .await
             .unwrap();
 
-        wire_frame::response::<Result<DisplayPage, String>>(3, &reply)
+        wire_frame::response::<Result<ConsolePage, String>>(3, &reply)
     };
     write(vec!["1.25".into(), "2.50".into(), "-0.75".into()]).await;
     for upgraded in [false, true] {
@@ -1545,15 +1587,19 @@ async fn decimal_aggregates_preserve_scale_rounding_and_upgrade_behavior() {
         }
         let before = pic.get_stable_memory(canister).await;
         let sum = query("sum:value", None).await.unwrap();
-        assert_eq!(sum.1, vec![vec!["3".to_owned()]]);
-        assert_eq!(sum.5, 17);
+        assert_eq!(sum.page.rows, vec![vec!["3".to_owned()]]);
+        assert_eq!(sum.output_bytes, 17);
         assert_eq!(
-            query("avg:value", None).await.unwrap().1,
+            query("avg:value", None).await.unwrap().page.rows,
             vec![vec!["1".to_owned()]]
         );
         for threshold in ["0.75", "-1.25", "1.00"] {
             assert_eq!(
-                query("zone,avg:value", Some(threshold)).await.unwrap().1,
+                query("zone,avg:value", Some(threshold))
+                    .await
+                    .unwrap()
+                    .page
+                    .rows,
                 vec![vec!["true".to_owned(), "1".to_owned()]]
             );
         }
@@ -1561,7 +1607,8 @@ async fn decimal_aggregates_preserve_scale_rounding_and_upgrade_behavior() {
             query("zone,avg:value", Some("1.01"))
                 .await
                 .unwrap()
-                .1
+                .page
+                .rows
                 .is_empty()
         );
         for threshold in [
@@ -1576,36 +1623,38 @@ async fn decimal_aggregates_preserve_scale_rounding_and_upgrade_behavior() {
                 "{threshold}"
             );
         }
-        assert!(query("avg:maybe", None).await.unwrap().1.is_empty());
+        assert!(query("avg:maybe", None).await.unwrap().page.rows.is_empty());
         assert_eq!(
-            query("zone,avg:value", Some("1")).await.unwrap().1,
+            query("zone,avg:value", Some("1")).await.unwrap().page.rows,
             vec![vec!["true".to_owned(), "1".to_owned()]]
         );
         assert!(
             query("zone,avg:value", Some("2"))
                 .await
                 .unwrap()
-                .1
+                .page
+                .rows
                 .is_empty()
         );
         assert_eq!(
-            query("zone,avg:maybe", None).await.unwrap().1,
+            query("zone,avg:maybe", None).await.unwrap().page.rows,
             vec![vec!["true".to_owned(), "—".to_owned()]]
         );
-        assert!(query("sum:maybe", None).await.unwrap().1.is_empty());
+        assert!(query("sum:maybe", None).await.unwrap().page.rows.is_empty());
         assert_eq!(
-            query("zone,sum:value", Some("3")).await.unwrap().1,
+            query("zone,sum:value", Some("3")).await.unwrap().page.rows,
             vec![vec!["true".to_owned(), "3".to_owned()]]
         );
         assert!(
             query("zone,sum:value", Some("4"))
                 .await
                 .unwrap()
-                .1
+                .page
+                .rows
                 .is_empty()
         );
         assert_eq!(
-            query("zone,sum:maybe", None).await.unwrap().1,
+            query("zone,sum:maybe", None).await.unwrap().page.rows,
             vec![vec!["true".to_owned(), "—".to_owned()]]
         );
         assert_eq!(pic.get_stable_memory(canister).await, before);
@@ -1633,7 +1682,11 @@ async fn decimal_aggregates_preserve_scale_rounding_and_upgrade_behavior() {
                 ("zone,distinct-count:value", vec![vec!["true", "1"]]),
                 ("zone,distinct-count:maybe", vec![vec!["true", "1"]]),
             ] {
-                assert_eq!(query(select, None).await.unwrap().1, expected, "{select}");
+                assert_eq!(
+                    query(select, None).await.unwrap().page.rows,
+                    expected,
+                    "{select}"
+                );
             }
             assert_eq!(pic.get_stable_memory(canister).await, before);
         }
@@ -1642,7 +1695,7 @@ async fn decimal_aggregates_preserve_scale_rounding_and_upgrade_behavior() {
     let maximum = "1701411834604692317316873037158841057.27";
     write(vec![maximum.into(), "0.01".into(), "-0.01".into()]).await;
     assert_eq!(
-        query("sum:value", None).await.unwrap().1,
+        query("sum:value", None).await.unwrap().page.rows,
         vec![vec![maximum.to_owned()]]
     );
     write(vec![maximum.into(), "0.01".into(), "0".into()]).await;
@@ -1656,7 +1709,7 @@ async fn decimal_aggregates_preserve_scale_rounding_and_upgrade_behavior() {
         "aggregate exceeds its declared result range"
     );
     assert_eq!(
-        query("avg:value", None).await.unwrap().1,
+        query("avg:value", None).await.unwrap().page.rows,
         vec![vec!["567137278201564105772291012386280352.43".to_owned()]]
     );
     assert_eq!(pic.get_stable_memory(canister).await, before);
@@ -1667,11 +1720,11 @@ async fn decimal_aggregates_preserve_scale_rounding_and_upgrade_behavior() {
         write(values.into_iter().map(str::to_owned).collect()).await;
         let before = pic.get_stable_memory(canister).await;
         assert_eq!(
-            query("avg:value", None).await.unwrap().1,
+            query("avg:value", None).await.unwrap().page.rows,
             vec![vec![expected.to_owned()]]
         );
         assert_eq!(
-            query("zone,avg:value", None).await.unwrap().1,
+            query("zone,avg:value", None).await.unwrap().page.rows,
             vec![vec!["true".to_owned(), expected.to_owned()]]
         );
         assert_eq!(pic.get_stable_memory(canister).await, before);
