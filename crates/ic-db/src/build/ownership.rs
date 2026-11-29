@@ -38,7 +38,7 @@ impl Registry {
                 ))
             })?;
         }
-        for (left, right) in stores.iter().zip(stores.iter().skip(1)) {
+        for [left, right] in stores.array_windows() {
             if left.canister == right.canister && left.key == right.key {
                 return Err(Error::Ownership(format!(
                     "{} and {} both declare {} in {}",
@@ -95,7 +95,7 @@ impl Registry {
             }
         };
         if let Some(first) = stores.first() {
-            self.prepare(source, &target)
+            self.prepare(source)
                 .map_err(|error| context(error, first.path))?;
         }
         let schemas = stores

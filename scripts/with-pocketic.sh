@@ -9,9 +9,7 @@ if [[ ${IC_TESTKIT_POCKET_IC_URL+x} ]]; then
   exec "$@"
 fi
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-launcher="$(bash "$root/vendor/toko-tooling/scripts/dev/install-rust-tools.sh" \
-  --consumer "$root" --package ic-testkit --version 0.110.0 \
-  --bin ic-testkit-server --profile release --features cli --check)" || {
+launcher="$(bash "$root/scripts/testkit-launcher.sh" --check)" || {
   echo 'Prepare the reviewed server launcher with make m0-setup.' >&2
   exit 1
 }

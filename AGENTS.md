@@ -47,7 +47,7 @@ This overlay owns local authority, product boundaries and qualification choices.
   original async client through Testkit's default-feature-free export; a prepared
   command-scoped launcher owns the server.
   Keep setup explicit and attempt instance deletion explicitly; no replacement
-  lifecycle framework belongs in IC DB. The released 0.110.0 launcher remains
+  lifecycle framework belongs in IC DB. The released `ic-testkit-server` launcher remains
   an external bootstrap tool, independent of the lightweight Testkit library;
   retain per-attempt diagnostics and its explicit one-hour command bound.
   Canic's adapter owns endpoints, guards and composition; applications own

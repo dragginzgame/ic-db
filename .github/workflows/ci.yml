@@ -89,10 +89,6 @@ jobs:
             job_minutes: 25
             tools_minutes: 8
             qualify_minutes: 6
-          - os: macos-15-intel
-            job_minutes: 35
-            tools_minutes: 14
-            qualify_minutes: 8
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.job_minutes }}
     steps:

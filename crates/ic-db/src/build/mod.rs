@@ -49,7 +49,7 @@ pub enum Error {
     LateRegistration,
     /// Two declarations have the same fully resolved Rust path.
     DuplicatePath(&'static str),
-    /// The requested source/target module path is empty.
+    /// The requested module path is empty.
     InvalidModule,
     /// No declarations belong to the requested source module.
     EmptyModule,
@@ -141,11 +141,11 @@ impl Registry {
         }
     }
 
-    fn prepare(&mut self, source: &str, target: &str) -> Result<(), Error> {
+    fn prepare(&mut self, source: &str) -> Result<(), Error> {
         if matches!(self.state, RegistryState::LateRegistration) {
             return Err(Error::LateRegistration);
         }
-        if source.is_empty() || target.is_empty() {
+        if source.is_empty() {
             return Err(Error::InvalidModule);
         }
         self.nodes.sort_by_key(|entity| entity.path);

@@ -9,6 +9,7 @@ use ic_db_qualification_transport::{
     ComparisonFilter, FilterComparison, PayloadFilters, RetainedResume,
     RetainedSelection as Selection, RowFilters,
 };
+use ic_testkit::pocket_ic::{CanisterId, nonblocking::PocketIc};
 use wire_call::call;
 
 use ic_db_qualification_transport::{DisplayPage, RetainedPhase, RetainedProgress as Step};
@@ -26,9 +27,21 @@ fn retained_selection(entity: &str, select: impl Into<String>) -> Selection {
     }
 }
 
+async fn start_job(
+    pic: &PocketIc,
+    canister: CanisterId,
+    selection: &Selection,
+) -> Result<Vec<u8>, String> {
+    call(pic, canister, "aggregate_start", 120, selection).await
+}
+
+async fn cancel_job(pic: &PocketIc, canister: CanisterId, handle: &[u8]) -> Result<(), String> {
+    call(pic, canister, "aggregate_cancel", 122, &handle).await
+}
+
 async fn resume_step(
-    pic: &ic_testkit::pocket_ic::nonblocking::PocketIc,
-    canister: ic_testkit::pocket_ic::CanisterId,
+    pic: &PocketIc,
+    canister: CanisterId,
     request: RetainedResume,
 ) -> Result<Step, String> {
     call(pic, canister, "aggregate_resume", 121, &request).await
@@ -65,9 +78,7 @@ async fn distinct_keys_page_past_32_after_upgrade() {
     // An exact count retains 32 keys. Its 33rd distinct value must allow
     // cancellation at the previous checkpoint and a fresh enumeration.
     let count = retained_selection("Entry", "distinct-count:amount");
-    let refused = call::<Result<Vec<u8>, String>>(pic, canister, "aggregate_start", 120, &count)
-        .await
-        .unwrap();
+    let refused = start_job(pic, canister, &count).await.unwrap();
     let advance_count = async |sequence: u64, work: u32| {
         resume_step(
             pic,
@@ -93,9 +104,7 @@ async fn distinct_keys_page_past_32_after_upgrade() {
         "Limit"
     );
     assert_eq!(pic.get_stable_memory(canister).await, checkpoint);
-    call::<Result<(), String>>(pic, canister, "aggregate_cancel", 122, &refused)
-        .await
-        .unwrap();
+    cancel_job(pic, canister, &refused).await.unwrap();
     for (order, reverse_input) in [
         (None, false),
         (Some(FixtureGroupOrder::KeyDesc), false),
@@ -111,15 +120,10 @@ async fn distinct_keys_page_past_32_after_upgrade() {
             },
             ..retained_selection("Entry", "distinct:amount")
         };
-        let handle =
-            call::<Result<Vec<u8>, String>>(pic, canister, "aggregate_start", 120, &selection)
-                .await
-                .unwrap();
+        let handle = start_job(pic, canister, &selection).await.unwrap();
         if order.is_none() {
             assert_eq!(
-                call::<Result<(), String>>(pic, canister, "aggregate_cancel", 122, &refused)
-                    .await
-                    .unwrap_err(),
+                cancel_job(pic, canister, &refused).await.unwrap_err(),
                 "InvalidJob"
             );
         }
@@ -187,9 +191,7 @@ async fn distinct_keys_page_past_32_after_upgrade() {
         }
         assert_eq!(output, expected);
         assert!(cursor.is_none());
-        call::<Result<(), String>>(pic, canister, "aggregate_cancel", 122, &handle)
-            .await
-            .unwrap();
+        cancel_job(pic, canister, &handle).await.unwrap();
     }
     owned.drop().await;
 }
@@ -199,8 +201,8 @@ async fn distinct_keys_page_past_32_after_upgrade() {
 async fn distinct_jobs_resume_from_v0331_with_fresh_page_cursors() {
     // This archived canister accepts positional frames from before Wire 0.33.
     async fn old_call<T: serde::de::DeserializeOwned>(
-        pic: &ic_testkit::pocket_ic::nonblocking::PocketIc,
-        canister: ic_testkit::pocket_ic::CanisterId,
+        pic: &PocketIc,
+        canister: CanisterId,
         name: &str,
         method: u64,
         body: &impl serde::Serialize,
@@ -335,10 +337,7 @@ async fn completed_distinct_single_key_page_cost_by_cardinality() {
             .unwrap();
         }
         populated = keys;
-        let handle =
-            call::<Result<Vec<u8>, String>>(pic, canister, "aggregate_start", 120, &selection)
-                .await
-                .unwrap();
+        let handle = start_job(pic, canister, &selection).await.unwrap();
         let before_scan = pic.cycle_balance(canister).await;
         let first = resume_step(
             pic,
@@ -383,9 +382,7 @@ async fn completed_distinct_single_key_page_cost_by_cardinality() {
         assert!(completed(&second).next.is_some());
         println!("distinct-scan-and-first-page,keys={keys},charged_cycles={scan_cycles}");
         println!("completed-distinct,keys={keys},page_size=1,offset=1,charged_cycles={charged}");
-        call::<Result<(), String>>(pic, canister, "aggregate_cancel", 122, &handle)
-            .await
-            .unwrap();
+        cancel_job(pic, canister, &handle).await.unwrap();
     }
     owned.drop().await;
 }
@@ -423,10 +420,7 @@ async fn repeated_group_keys_preserve_counts_across_checkpoints() {
         ),
     ] {
         let selection = retained_selection("Entry", select);
-        let handle =
-            call::<Result<Vec<u8>, String>>(pic, canister, "aggregate_start", 120, &selection)
-                .await
-                .unwrap();
+        let handle = start_job(pic, canister, &selection).await.unwrap();
         let mut sequence = 0;
         for (index, work) in [128_u32, 256].into_iter().enumerate() {
             let before = pic.cycle_balance(canister).await;
@@ -456,9 +450,7 @@ async fn repeated_group_keys_preserve_counts_across_checkpoints() {
                 assert!(completed(&step).next.is_none());
             }
         }
-        call::<Result<(), String>>(pic, canister, "aggregate_cancel", 122, &handle)
-            .await
-            .unwrap();
+        cancel_job(pic, canister, &handle).await.unwrap();
     }
     owned.drop().await;
 }
@@ -522,11 +514,7 @@ async fn retained_field_substrings_bind_the_needle_and_survive_upgrade() {
         }
     };
     let original = selection("note");
-    let start = async || {
-        call::<Result<Vec<u8>, String>>(pic, canister, "aggregate_start", 120, &original)
-            .await
-            .unwrap()
-    };
+    let start = async || start_job(pic, canister, &original).await.unwrap();
     let resume = async |query: &Selection, handle: &[u8], sequence: u64| {
         resume_step(
             pic,
@@ -674,10 +662,7 @@ async fn retained_decimal_rounding_uses_complete_totals_after_upgrade() {
         for grouped in [false, true] {
             let select = format!("{}avg:{field}", if grouped { "zone," } else { "" });
             let selection = retained_selection("DecimalRow", select);
-            let handle =
-                call::<Result<Vec<u8>, String>>(pic, canister, "aggregate_start", 120, &selection)
-                    .await
-                    .unwrap();
+            let handle = start_job(pic, canister, &selection).await.unwrap();
             let first: Step = resume_step(
                 pic,
                 canister,
@@ -811,9 +796,7 @@ async fn retained_decimal_rounding_uses_complete_totals_after_upgrade() {
                 expected_rows,
                 "case {index}, grouped={grouped}"
             );
-            call::<Result<(), String>>(pic, canister, "aggregate_cancel", 122, &handle)
-                .await
-                .unwrap();
+            cancel_job(pic, canister, &handle).await.unwrap();
         }
     }
     eprintln!(
@@ -896,10 +879,7 @@ async fn retained_blobs_preserve_values_binding_and_cleanup_after_upgrade() {
         let mut jobs = Vec::new();
         for (selector, expected) in cases {
             let selection = retained_selection("BinaryObject", selector);
-            let handle =
-                call::<Result<Vec<u8>, String>>(pic, canister, "aggregate_start", 120, &selection)
-                    .await
-                    .unwrap();
+            let handle = start_job(pic, canister, &selection).await.unwrap();
             let first = advance(&selection, &handle, 0, 4096).await.unwrap();
             assert_eq!(
                 (first.sequence, first.phase.label(), first.examined),
@@ -926,9 +906,7 @@ async fn retained_blobs_preserve_values_binding_and_cleanup_after_upgrade() {
             assert_eq!((complete.phase.label(), complete.examined), ("Complete", 1));
             assert_eq!(completed(&complete).rows, expected, "{}", selection.select);
             assert!(completed(&complete).next.is_none());
-            call::<Result<(), String>>(pic, canister, "aggregate_cancel", 122, &handle)
-                .await
-                .unwrap();
+            cancel_job(pic, canister, &handle).await.unwrap();
         }
     }
     // Inclusive byte bounds select the input, including empty and non-UTF-8
@@ -1014,10 +992,7 @@ async fn retained_blobs_preserve_values_binding_and_cleanup_after_upgrade() {
             },
             ..retained_selection("BinaryObject", "count")
         };
-        let handle =
-            call::<Result<Vec<u8>, String>>(pic, canister, "aggregate_start", 120, &selection)
-                .await
-                .unwrap();
+        let handle = start_job(pic, canister, &selection).await.unwrap();
         let first = advance(&selection, &handle, 0, 4096).await.unwrap();
         if empty_range {
             assert_eq!((first.phase.label(), first.examined), ("Complete", 0));
@@ -1056,21 +1031,13 @@ async fn retained_blobs_preserve_values_binding_and_cleanup_after_upgrade() {
             ..Default::default()
         };
         assert!(advance(&changed, &handle, 1, 4096).await.is_err());
-        assert!(
-            call::<Result<Vec<u8>, String>>(pic, canister, "aggregate_start", 120, &changed)
-                .await
-                .is_err()
-        );
+        assert!(start_job(pic, canister, &changed).await.is_err());
         changed.entity = "Document".into();
         changed.filters.payload = PayloadFilters {
             minimum: Some(vec![]),
             ..Default::default()
         };
-        assert!(
-            call::<Result<Vec<u8>, String>>(pic, canister, "aggregate_start", 120, &changed)
-                .await
-                .is_err()
-        );
+        assert!(start_job(pic, canister, &changed).await.is_err());
         assert_eq!(pic.get_stable_memory(canister).await, before);
         let complete = advance(&selection, &handle, 1, 4096).await.unwrap();
         assert_eq!(
@@ -1081,30 +1048,20 @@ async fn retained_blobs_preserve_values_binding_and_cleanup_after_upgrade() {
             completed(&complete).rows,
             vec![vec![if matches { "1" } else { "0" }]]
         );
-        call::<Result<(), String>>(pic, canister, "aggregate_cancel", 122, &handle)
-            .await
-            .unwrap();
+        cancel_job(pic, canister, &handle).await.unwrap();
     }
     let selection = retained_selection("BinaryObject", "max:payload");
-    let handle = call::<Result<Vec<u8>, String>>(pic, canister, "aggregate_start", 120, &selection)
-        .await
-        .unwrap();
+    let handle = start_job(pic, canister, &selection).await.unwrap();
     // Mutate before the only candidate is consumed; the job is still running.
     replace(vec![1], None).await;
     let changed = advance(&selection, &handle, 0, 4096).await.unwrap();
     assert_eq!(changed.phase, RetainedPhase::Invalidated);
 
-    call::<Result<(), String>>(pic, canister, "aggregate_cancel", 122, &handle)
-        .await
-        .unwrap();
+    cancel_job(pic, canister, &handle).await.unwrap();
     let before = pic.get_stable_memory(canister).await;
     let mut invalid = selection;
     invalid.select = "sum:payload".into();
-    assert!(
-        call::<Result<Vec<u8>, String>>(pic, canister, "aggregate_start", 120, &invalid)
-            .await
-            .is_err()
-    );
+    assert!(start_job(pic, canister, &invalid).await.is_err());
     assert_eq!(pic.get_stable_memory(canister).await, before);
     owned.drop().await;
 }

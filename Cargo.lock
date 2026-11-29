@@ -929,9 +929,9 @@ dependencies = [
 
 [[package]]
 name = "ic-logging"
-version = "0.26.0"
+version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e308210a87930cd0e7952b29ba1e65936b744a69b021d4563f603ec6f4c836f"
+checksum = "fa1e6f0da39e5ce6799e6d3fe76a7de346a761a8cac25008d44edefabffb55a9"
 
 [[package]]
 name = "ic-management-canister-types"
@@ -946,9 +946,9 @@ dependencies = [
 
 [[package]]
 name = "ic-metrics"
-version = "0.30.23"
+version = "0.30.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a660931e647630fa56265b19ca9a83383f9c1c2353226449540d6d4b8ffb490"
+checksum = "149a94c72f04c4ba1a81d5f1009ba4e7fa025909fe2af43eaeac9fff7056e385"
 
 [[package]]
 name = "ic-platform-protocol"
@@ -998,9 +998,9 @@ dependencies = [
 
 [[package]]
 name = "ic-testkit"
-version = "0.110.6"
+version = "0.111.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "28d177dc996b7c6291506e41e3a648e1e517e445e8d9ec693a4968a97a3786c8"
+checksum = "5ff89efd9284a1408db549e53ae1068c5dbc6a79f753d953ea20c670508f6176"
 dependencies = [
  "pocket-ic",
 ]
@@ -2404,9 +2404,9 @@ dependencies = [
 
 [[package]]
 name = "toko-tooling"
-version = "0.46.10"
+version = "0.47.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "695c663167c3cc8fcf8bb3dacb431899ccb9bfe685c67474b1a5f3dd827eb606"
+checksum = "acd5426e8fe16b4e8c36ae3134a807f29d2b6a245ef06bae1b4efb39a3a7149a"
 
 [[package]]
 name = "tower"

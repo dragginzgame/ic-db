@@ -625,38 +625,56 @@ fn excluded_by_bounds(
     if request.predicates.len() < 2 {
         return false;
     }
-    let operand_bytes = |operand| {
-        let value = match operand {
-            QueryOperand::Literal(value) => value,
-            QueryOperand::Field(name) => equality(entity, request, name)?,
-            QueryOperand::Length(_) => return None,
-        };
-
-        super::scalar_bytes(value)
-    };
-    if let op @ (Comparison::StartsWith | Comparison::EndsWith) = predicate.comparison
-        && let Some(bytes) = operand_bytes(predicate.operand)
-    {
-        return request.mandatory_predicates().any(|other| {
-            if other.field != predicate.field
-                || other.comparison != op
-                || std::ptr::eq(other, predicate)
-            {
-                return false;
-            }
-            operand_bytes(other.operand).is_some_and(|other| {
-                let (long, short) = if bytes.len() >= other.len() {
-                    (bytes, other)
-                } else {
-                    (other, bytes)
-                };
-                !op.accepts_bytes(long, short)
-            })
-        });
+    match (predicate.comparison, predicate.operand) {
+        (_, QueryOperand::Length(n)) => conflicting_length(entity, request, predicate, n),
+        (op @ (Comparison::StartsWith | Comparison::EndsWith), operand) => {
+            bound_bytes(entity, request, operand)
+                .is_some_and(|bytes| conflicting_affix(entity, request, predicate.field, op, bytes))
+        }
+        _ => false,
     }
-    let QueryOperand::Length(threshold) = predicate.operand else {
-        return false;
+}
+
+fn bound_bytes<'a>(
+    entity: &EntitySchema,
+    request: &Request<'a>,
+    operand: QueryOperand<'a>,
+) -> Option<&'a [u8]> {
+    let value = match operand {
+        QueryOperand::Literal(value) => value,
+        QueryOperand::Field(name) => equality(entity, request, name)?,
+        QueryOperand::Length(_) => return None,
     };
+    super::scalar_bytes(value)
+}
+
+fn conflicting_affix(
+    entity: &EntitySchema,
+    request: &Request<'_>,
+    field: &str,
+    op: Comparison,
+    bytes: &[u8],
+) -> bool {
+    request
+        .mandatory_predicates()
+        .filter(|other| other.field == field && other.comparison == op)
+        .filter_map(|other| bound_bytes(entity, request, other.operand))
+        .any(|other| {
+            let (long, short) = if bytes.len() >= other.len() {
+                (bytes, other)
+            } else {
+                (other, bytes)
+            };
+            !op.accepts_bytes(long, short)
+        })
+}
+
+fn conflicting_length(
+    entity: &EntitySchema,
+    request: &Request<'_>,
+    predicate: &Predicate<'_>,
+    threshold: u32,
+) -> bool {
     let Some(field) = entity.index_field(predicate.field) else {
         return false;
     };
@@ -675,7 +693,7 @@ fn excluded_by_bounds(
                 (Comparison::Ge, 1)
             }
             (Comparison::StartsWith | Comparison::EndsWith | Comparison::Contains, operand) => {
-                let Some(bytes) = operand_bytes(operand) else {
+                let Some(bytes) = bound_bytes(entity, request, operand) else {
                     continue;
                 };
                 (

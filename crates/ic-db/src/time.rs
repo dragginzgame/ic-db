@@ -240,12 +240,9 @@ impl Timestamp {
             .get(..10)
             .and_then(Date::parse)
             .ok_or(TimeParseError::InvalidTimestamp)?;
-        let hour =
-            crate::date::two_digits(&bytes[11..13]).ok_or(TimeParseError::InvalidTimestamp)?;
-        let minute =
-            crate::date::two_digits(&bytes[14..16]).ok_or(TimeParseError::InvalidTimestamp)?;
-        let second =
-            crate::date::two_digits(&bytes[17..19]).ok_or(TimeParseError::InvalidTimestamp)?;
+        let hour = clock_component(&bytes[11..13], 24)?;
+        let minute = clock_component(&bytes[14..16], 60)?;
+        let second = clock_component(&bytes[17..19], 60)?;
 
         let mut cursor = 19;
         let milliseconds = if bytes.get(cursor) == Some(&b'.') {
@@ -267,9 +264,6 @@ impl Timestamp {
             0
         };
         let offset_seconds = parse_offset(&bytes[cursor..])?;
-        if hour > 23 || minute > 59 || second > 59 {
-            return Err(TimeParseError::InvalidTimestamp);
-        }
         // Four-digit calendar years and a sub-day offset fit comfortably in i64
         // milliseconds. The fractional contribution is nonnegative, preserving
         // floor semantics even for instants before the Unix epoch.
@@ -375,16 +369,18 @@ impl SubAssign<Duration> for Timestamp {
     }
 }
 
+fn clock_component(bytes: &[u8], limit: u8) -> Result<u8, TimeParseError> {
+    crate::date::two_digits(bytes)
+        .filter(|value| *value < limit)
+        .ok_or(TimeParseError::InvalidTimestamp)
+}
+
 fn parse_offset(bytes: &[u8]) -> Result<i64, TimeParseError> {
     match bytes {
         [b'Z'] => Ok(0),
         [sign @ (b'+' | b'-'), h0, h1, b':', m0, m1] => {
-            let hours = crate::date::two_digits(&[*h0, *h1])
-                .filter(|h| *h < 24)
-                .ok_or(TimeParseError::InvalidTimestamp)?;
-            let minutes = crate::date::two_digits(&[*m0, *m1])
-                .filter(|m| *m < 60)
-                .ok_or(TimeParseError::InvalidTimestamp)?;
+            let hours = clock_component(&[*h0, *h1], 24)?;
+            let minutes = clock_component(&[*m0, *m1], 60)?;
             let seconds = i64::from(hours) * 3600 + i64::from(minutes) * 60;
             Ok(if *sign == b'-' { -seconds } else { seconds })
         }

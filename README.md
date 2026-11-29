@@ -1491,7 +1491,6 @@ reviewed on 2026-11-17 establish the current baseline (queue time excluded):
 | Secrets | 7 seconds | 10 minutes | Scanner install 2 minutes; scan 2 minutes |
 | Linux | 2m10s | 20 minutes | 5 / 5 minutes |
 | Apple Silicon macOS | 3m18s | 25 minutes | 8 / 6 minutes |
-| Intel macOS | 9m23s | 35 minutes | 14 / 8 minutes |
 
 Checkout is bounded to 2 minutes, compiler preparation to 3 minutes. Shorter
 work-step limits leave time for failure status, artifact upload and cleanup before
@@ -1607,7 +1606,7 @@ performance/comparison workloads remain explicitly selected.
 | Installed M0 / fixture owners | `m0-core`: one artifact/session, entrypoints + rollback + batch + reads; separate `m0-aggregation` and `m0-maintenance` variants | Message boundaries, final-state constraints, pages, revision invalidation and interrupted migration; fixture source/features, server and compiler |
 | Installed product / fixture owners | `m1-records-wasm`, `m1-commit-failures`, `m3-maintenance-wasm` (including `m3-jobs`), `m3-cli` | Generated types, product rollback, copy/cancel/publish/reclaim, retained jobs and CLI/terminal composition; exact built artifacts and native callers |
 | Version/delivery / shared runner + IC Build | Both lockfiles and the version-specific macro-pin exception in one metadata transaction, exact source diff, commit/tag/remote verification | After successful validation, or the recorded metadata/delivery recovery phase; follow verified tag delivery with `make publish` |
-| Hosted CI | Secret scan once; `make ci` on Linux and both supported macOS architectures | Main-branch pushes and pull requests; independent hosted evidence, not a reason to repeat that whole matrix locally |
+| Hosted CI | Secret scan once; `make ci` on Linux x86-64 and Apple Silicon macOS | Main-branch pushes and pull requests; independent hosted evidence, not a reason to repeat that whole matrix locally |
 | Frozen comparison / explicit consumer selection | Pinned IcyDB schema/canister and comparison targets remain isolated | A changed comparison question or explicit benchmark request; excluded from routine release lint and gates |
 
 Required stages execute once per attempt, fail fast, and retain raw logs plus

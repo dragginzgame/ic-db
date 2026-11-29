@@ -36,7 +36,7 @@ ulid = { version = "3.0.0", default-features = false }
 # Local console
 clap = { version = "4.6.7", features = ["derive"] }
 ic-host-text = "0.77.4"
-ic-testkit = { version = "0.110.3", default-features = false }
+ic-testkit = { version = "0.111.0", default-features = false }
 postcard = { version = "1", default-features = false }
 rustyline = { version = "19.0.0", default-features = false }
 serde_json = "1.0.154"
@@ -44,7 +44,7 @@ shlex = "2.0.1"
 tokio = "1.54.1"
 
 # Tests and tooling
-toko-tooling = "=0.46.10"
+toko-tooling = "=0.47.0"
 
 [workspace.lints.cargo]
 unused_dependencies = "deny"

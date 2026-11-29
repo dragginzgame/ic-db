@@ -380,55 +380,53 @@ pub(super) fn resume_at(request: &RetainedResume, now: Timestamp) -> Result<Resp
     let handle = JobHandle::from_bytes(&request.handle).map_err(|e| e.to_string())?;
     let cursor =
         crate::queries::decode_group_cursor(request.after.as_deref()).map_err(|e| e.to_string())?;
-    let result = match RetainedQuery::build(&db, &request.selection)? {
-        RetainedQuery::Entry(selector, query) => selector.resume(
-            resume_query(query, selector.paging(), request, cursor.as_ref())?,
-            &mut jobs,
-            &handle,
-            request.sequence,
-            now,
-            cursor.as_ref(),
-        ),
-        RetainedQuery::Document(selector, query) => selector.resume(
-            resume_query(query, selector.paging(), request, cursor.as_ref())?,
-            &mut jobs,
-            &handle,
-            request.sequence,
-            now,
-        ),
-        RetainedQuery::DecimalRow(selector, query) => selector.resume(
-            resume_query(query, selector.paging(), request, cursor.as_ref())?,
-            &mut jobs,
-            &handle,
-            request.sequence,
-            now,
-        ),
-        RetainedQuery::BinaryObject(selector, query) => selector.resume(
-            resume_query(query, selector.paging(), request, cursor.as_ref())?,
-            &mut jobs,
-            &handle,
-            request.sequence,
-            now,
-        ),
+    let resume = Resume {
+        request,
+        handle: &handle,
+        now,
+        cursor: cursor.as_ref(),
     };
-
+    let result = match RetainedQuery::build(&db, &request.selection)? {
+        RetainedQuery::Entry(selector, query) => {
+            selector.resume(resume.query(query, selector.paging())?, &mut jobs, &resume)
+        }
+        RetainedQuery::Document(selector, query) => {
+            selector.resume(resume.query(query, selector.paging())?, &mut jobs, &resume)
+        }
+        RetainedQuery::DecimalRow(selector, query) => {
+            selector.resume(resume.query(query, selector.paging())?, &mut jobs, &resume)
+        }
+        RetainedQuery::BinaryObject(selector, query) => {
+            selector.resume(resume.query(query, selector.paging())?, &mut jobs, &resume)
+        }
+    };
     result.map_err(|e| e.to_string())
 }
 
-fn resume_query<'a, E: Entity>(
-    mut query: Query<'a, E>,
-    paging: Paging,
-    request: &RetainedResume,
+struct Resume<'a> {
+    request: &'a RetainedResume,
+    handle: &'a JobHandle,
+    now: Timestamp,
     cursor: Option<&'a GroupCursor>,
-) -> Result<Query<'a, E>, String> {
-    query = query
-        .work_limit(request.work as usize)
-        .test_output_limit(request.bytes as usize);
-    match paging {
-        Paging::Grouped => Ok(query.group_page(request.page_size as usize, cursor)),
-        Paging::Distinct => Ok(query.limit(request.page_size as usize)),
-        Paging::Scalar if cursor.is_some() => Err("scalar aggregates have no page cursor".into()),
-        Paging::Scalar => Ok(query),
+}
+
+impl<'a> Resume<'a> {
+    fn query<E: Entity>(
+        &self,
+        query: Query<'a, E>,
+        paging: Paging,
+    ) -> Result<Query<'a, E>, String> {
+        let query = query
+            .work_limit(self.request.work as usize)
+            .test_output_limit(self.request.bytes as usize);
+        match paging {
+            Paging::Grouped => Ok(query.group_page(self.request.page_size as usize, self.cursor)),
+            Paging::Distinct => Ok(query.limit(self.request.page_size as usize)),
+            Paging::Scalar if self.cursor.is_some() => {
+                Err("scalar aggregates have no page cursor".into())
+            }
+            Paging::Scalar => Ok(query),
+        }
     }
 }
 
@@ -487,11 +485,10 @@ impl EntrySelector {
         self,
         query: Query<'a, Entry>,
         jobs: &mut AggregateJobs,
-        handle: &JobHandle,
-        sequence: u64,
-        now: Timestamp,
-        after: Option<&'a GroupCursor>,
+        resume: &Resume<'a>,
     ) -> Result<Response, Error> {
+        let (handle, sequence, now) = (resume.handle, resume.request.sequence, resume.now);
+        let after = resume.cursor;
         match self {
             Self::Count => query
                 .resume_count(jobs, handle, sequence, now)
@@ -656,10 +653,9 @@ impl DocumentSelector {
         self,
         query: Query<'_, Document>,
         jobs: &mut AggregateJobs,
-        handle: &JobHandle,
-        sequence: u64,
-        now: Timestamp,
+        resume: &Resume<'_>,
     ) -> Result<Response, Error> {
+        let (handle, sequence, now) = (resume.handle, resume.request.sequence, resume.now);
         match self {
             Self::Count => query
                 .resume_count(jobs, handle, sequence, now)
@@ -855,10 +851,31 @@ impl DecimalRowSelector {
         self,
         query: Query<'_, DecimalRow>,
         jobs: &mut AggregateJobs,
-        handle: &JobHandle,
-        sequence: u64,
-        now: Timestamp,
+        resume: &Resume<'_>,
     ) -> Result<Response, Error> {
+        let (handle, sequence, now) = (resume.handle, resume.request.sequence, resume.now);
+        let value = |s| display_optional(s, "value", |r: TotalDecimal| r.value.to_string());
+        let zone_value = |s| {
+            display(s, |p| {
+                values(
+                    p,
+                    ["zone", "value"],
+                    |k: ZoneOnly| k.zone.to_string(),
+                    |r: TotalDecimal| r.value.to_string(),
+                )
+            })
+        };
+        let maybe = |s| display_optional(s, "maybe", |r: OptionalDecimal| optional(r.maybe));
+        let zone_maybe = |s| {
+            display(s, |p| {
+                values(
+                    p,
+                    ["zone", "maybe"],
+                    |k: ZoneOnly| k.zone.to_string(),
+                    |r: OptionalDecimal| optional(r.maybe),
+                )
+            })
+        };
         match self {
             Self::ZoneSummaryValue => query
                 .resume_group_summary::<ZoneOnly, TotalDecimal, TotalDecimal>(
@@ -902,78 +919,54 @@ impl DecimalRowSelector {
             Self::ZoneCount => query
                 .resume_group_count::<ZoneOnly>(jobs, handle, sequence, now)
                 .map(|s| display_counts(s, "zone", |k| k.zone.to_string())),
-            Self::SumValue | Self::AvgValue | Self::MinValue | Self::MaxValue => {
-                let result = match self {
-                    Self::AvgValue => query.resume_avg::<TotalDecimal>(jobs, handle, sequence, now),
-                    Self::MinValue => query.resume_min::<TotalDecimal>(jobs, handle, sequence, now),
-                    Self::MaxValue => query.resume_max::<TotalDecimal>(jobs, handle, sequence, now),
-                    _ => query.resume_sum::<TotalDecimal>(jobs, handle, sequence, now),
-                };
-
-                result.map(|s| display_optional(s, "value", |r| r.value.to_string()))
-            }
-            Self::ZoneSumValue | Self::ZoneAvgValue | Self::ZoneMinValue | Self::ZoneMaxValue => {
-                let result = match self {
-                    Self::ZoneAvgValue => query
-                        .resume_group_avg::<ZoneOnly, TotalDecimal>(jobs, handle, sequence, now),
-                    Self::ZoneMinValue => query
-                        .resume_group_min::<ZoneOnly, TotalDecimal>(jobs, handle, sequence, now),
-                    Self::ZoneMaxValue => query
-                        .resume_group_max::<ZoneOnly, TotalDecimal>(jobs, handle, sequence, now),
-                    _ => query
-                        .resume_group_sum::<ZoneOnly, TotalDecimal>(jobs, handle, sequence, now),
-                };
-
-                result.map(|s| {
-                    display(s, |p| {
-                        values(
-                            p,
-                            ["zone", "value"],
-                            |k| k.zone.to_string(),
-                            |r| r.value.to_string(),
-                        )
-                    })
-                })
-            }
-            Self::SumMaybe | Self::AvgMaybe | Self::MinMaybe | Self::MaxMaybe => {
-                let result = match self {
-                    Self::AvgMaybe => {
-                        query.resume_avg::<OptionalDecimal>(jobs, handle, sequence, now)
-                    }
-                    Self::MinMaybe => {
-                        query.resume_min::<OptionalDecimal>(jobs, handle, sequence, now)
-                    }
-                    Self::MaxMaybe => {
-                        query.resume_max::<OptionalDecimal>(jobs, handle, sequence, now)
-                    }
-                    _ => query.resume_sum::<OptionalDecimal>(jobs, handle, sequence, now),
-                };
-
-                result.map(|s| display_optional(s, "maybe", |r| optional(r.maybe)))
-            }
-            Self::ZoneSumMaybe | Self::ZoneAvgMaybe | Self::ZoneMinMaybe | Self::ZoneMaxMaybe => {
-                let result = match self {
-                    Self::ZoneAvgMaybe => query
-                        .resume_group_avg::<ZoneOnly, OptionalDecimal>(jobs, handle, sequence, now),
-                    Self::ZoneMinMaybe => query
-                        .resume_group_min::<ZoneOnly, OptionalDecimal>(jobs, handle, sequence, now),
-                    Self::ZoneMaxMaybe => query
-                        .resume_group_max::<ZoneOnly, OptionalDecimal>(jobs, handle, sequence, now),
-                    _ => query
-                        .resume_group_sum::<ZoneOnly, OptionalDecimal>(jobs, handle, sequence, now),
-                };
-
-                result.map(|s| {
-                    display(s, |p| {
-                        values(
-                            p,
-                            ["zone", "maybe"],
-                            |k| k.zone.to_string(),
-                            |r| optional(r.maybe),
-                        )
-                    })
-                })
-            }
+            Self::SumValue => query
+                .resume_sum::<TotalDecimal>(jobs, handle, sequence, now)
+                .map(value),
+            Self::AvgValue => query
+                .resume_avg::<TotalDecimal>(jobs, handle, sequence, now)
+                .map(value),
+            Self::MinValue => query
+                .resume_min::<TotalDecimal>(jobs, handle, sequence, now)
+                .map(value),
+            Self::MaxValue => query
+                .resume_max::<TotalDecimal>(jobs, handle, sequence, now)
+                .map(value),
+            Self::ZoneSumValue => query
+                .resume_group_sum::<ZoneOnly, TotalDecimal>(jobs, handle, sequence, now)
+                .map(zone_value),
+            Self::ZoneAvgValue => query
+                .resume_group_avg::<ZoneOnly, TotalDecimal>(jobs, handle, sequence, now)
+                .map(zone_value),
+            Self::ZoneMinValue => query
+                .resume_group_min::<ZoneOnly, TotalDecimal>(jobs, handle, sequence, now)
+                .map(zone_value),
+            Self::ZoneMaxValue => query
+                .resume_group_max::<ZoneOnly, TotalDecimal>(jobs, handle, sequence, now)
+                .map(zone_value),
+            Self::SumMaybe => query
+                .resume_sum::<OptionalDecimal>(jobs, handle, sequence, now)
+                .map(maybe),
+            Self::AvgMaybe => query
+                .resume_avg::<OptionalDecimal>(jobs, handle, sequence, now)
+                .map(maybe),
+            Self::MinMaybe => query
+                .resume_min::<OptionalDecimal>(jobs, handle, sequence, now)
+                .map(maybe),
+            Self::MaxMaybe => query
+                .resume_max::<OptionalDecimal>(jobs, handle, sequence, now)
+                .map(maybe),
+            Self::ZoneSumMaybe => query
+                .resume_group_sum::<ZoneOnly, OptionalDecimal>(jobs, handle, sequence, now)
+                .map(zone_maybe),
+            Self::ZoneAvgMaybe => query
+                .resume_group_avg::<ZoneOnly, OptionalDecimal>(jobs, handle, sequence, now)
+                .map(zone_maybe),
+            Self::ZoneMinMaybe => query
+                .resume_group_min::<ZoneOnly, OptionalDecimal>(jobs, handle, sequence, now)
+                .map(zone_maybe),
+            Self::ZoneMaxMaybe => query
+                .resume_group_max::<ZoneOnly, OptionalDecimal>(jobs, handle, sequence, now)
+                .map(zone_maybe),
         }
     }
 }
@@ -1021,10 +1014,9 @@ impl BinaryObjectSelector {
         self,
         query: Query<'_, BinaryObject>,
         jobs: &mut AggregateJobs,
-        handle: &JobHandle,
-        sequence: u64,
-        now: Timestamp,
+        resume: &Resume<'_>,
     ) -> Result<Response, Error> {
+        let (handle, sequence, now) = (resume.handle, resume.request.sequence, resume.now);
         match self {
             Self::Count => query
                 .resume_count(jobs, handle, sequence, now)

@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.42.5] - Unreleased
+
+### 🔄 Changed
+
+- Query planning applies one encoded-key size limit to exact and partial range bounds. Oversized filter operands continue to use row filtering.
+
+### 🛠️ Tooling
+
+- Updated mixed-lifecycle qualification to Canic 0.285.0 for the mounted inspection, query and write endpoints.
+- Adopted Toko Tooling 0.47.0 in both workspaces. The tooling supports Linux x86-64 and Apple Silicon macOS and requires ICP CLI 1.9.0 or newer when used.
+- Updated the fixture CLI, qualification driver and standalone PocketIC launcher to Testkit 0.111.0. Setup and test runs share one launcher pin. Managed server preparation supports Linux x86-64 and Apple Silicon.
+
 ## [0.42.4] - 2026-11-29
 
 ### 🔄 Changed

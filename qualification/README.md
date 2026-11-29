@@ -240,12 +240,12 @@ node -e 'const m = new WebAssembly.Module(require("node:fs").readFileSync(proces
 | Native database fixture | `testing::Fixture` supplies vector-backed memory to the product's native `Database`. On Wasm that handle requires IC stable memory. |
 | ULID issuance | IC time, canister identity/version and the management entropy call come from Platform on Wasm. Native issuance needs the system clock and OS entropy. Both call the same generator. |
 | Fixture ingress, traps, time and measurements | Platform type-checks fixture dispatch on native and Wasm. A measured request requires the installed IC instruction meter; the native decoder reports that the meter is unavailable. Installed dispatch supplies the instruction meter to measured handlers and captures message time for retained console jobs. Native tests call database operations directly, supply fixed job timestamps and panic on traps. Its private handlers have no generated IC entrypoints on native, which accounts for the target-specific dead-code lint expectation. |
-| Mixed-lifecycle endpoints | Canic 0.282.0 type-checks the mounted inspection, query and write handlers and their caller guard on native builds. PocketIC supplies the caller and instruction meter during installed execution. |
+| Mixed-lifecycle endpoints | Canic 0.285.0 type-checks the mounted inspection, query and write handlers and their caller guard on native builds. PocketIC supplies the caller and instruction meter during installed execution. |
 | Frozen comparison fixture | The legacy actor macro supplies its own native test watchdog stub. The qualification shim supplies the watchdog in the other configurations. |
 
 ## External simulator ownership (0.19)
 
-The native driver uses PocketIC 16.1.0 through Testkit 0.110.3 with default
+The native driver uses PocketIC 16.1.0 through Testkit 0.111.0 with default
 features disabled. It requires
 `IC_TESTKIT_POCKET_IC_URL`, borrows the upstream async client on the caller's Tokio
 runtime and explicitly attempts instance deletion. It has no binary discovery,
@@ -254,8 +254,8 @@ bounded to 30 seconds; timeout/cancellation can leave remote effects. Upstream
 async `drop` is best-effort, not proof of successful deletion.
 
 `make m0-setup` explicitly prepares an optimized release-profile build of the
-released `ic-testkit-server` 0.110.0 CLI
-and authenticates the server assets. This retained executable is a development
+released `ic-testkit-server` 0.111.0 CLI
+and authenticates the server assets on Linux x86-64 and Apple Silicon. This retained executable is a development
 bootstrap outside the Cargo driver graph; the lightweight library selects only
 the upstream client, not Testkit's optional server manager.
 Assets now live in `.tools/testkit-server`. Setup and every owned command get a

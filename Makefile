@@ -101,7 +101,7 @@ qualification-tooling-check:
 	  printf '%s\n' 'Qualification tooling declarations and lock match the product selection.'
 
 m0-setup:
-	@umask 077; launcher="$$(bash vendor/toko-tooling/scripts/dev/install-rust-tools.sh --consumer "$(CURDIR)" --package ic-testkit --version 0.110.0 --bin ic-testkit-server --profile release --features cli)" && \
+	@umask 077; launcher="$$(bash scripts/testkit-launcher.sh)" && \
 	  mkdir -p "$(CURDIR)/qualification/target/evidence/testkit" && \
 	  attempt="$$(mktemp -d "$(CURDIR)/qualification/target/evidence/testkit/setup.XXXXXX")" && \
 	  if test -e "$(CURDIR)/.tools/testkit-server/pocket-ic"; then \

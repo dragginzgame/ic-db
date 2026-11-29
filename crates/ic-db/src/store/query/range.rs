@@ -93,48 +93,86 @@ fn literal<'a>(term: &'a Term<'_>) -> Option<&'a [u8]> {
     }
 }
 
-// Report the actual encoded operand used to tighten this path. A residual
-// operand may exceed the physical key bound even when its query is valid.
-fn bound_operand<'a>(
-    entity: &EntitySchema,
-    field: &str,
-    term: &'a Term<'a>,
-    secondary: bool,
-    prefix_len: usize,
-) -> Result<Option<(Comparison, &'a [u8])>, Error> {
-    if !term.field.matches_path(entity, field) {
-        return Ok(None);
-    }
-    // All present values share the 01 tag on an optional secondary component.
-    if secondary && term.tests_presence && term.field.optional(entity) {
-        return Ok((prefix_len < crate::MAX_INDEX_KEY_BYTES).then_some((Comparison::Ge, &[1])));
-    }
-    if let TermOperand::Length(threshold) = &term.operand {
-        let field = term.field.leaf(entity);
-        if term
-            .comparison
-            .empty_length_value(*threshold, field.value)
-            .is_some()
-        {
-            let key = crate::key::empty_bytes_component(term.field.optional(entity));
-            return Ok((prefix_len + key.len() <= crate::MAX_INDEX_KEY_BYTES)
-                .then_some((Comparison::Eq, key)));
-        }
-    }
-    let Some(bytes) = literal(term) else {
-        return Ok(None);
-    };
-    let operand = match term.comparison {
-        Comparison::Eq | Comparison::Lt | Comparison::Le | Comparison::Gt | Comparison::Ge => bytes,
-        // Drop the terminator but retain escaping and the optional-present tag.
-        Comparison::StartsWith if secondary => {
-            crate::key::bytes_prefix(bytes).ok_or(Error::InvalidQuery)?
-        }
-        _ => return Ok(None),
-    };
+#[derive(Clone, Copy)]
+enum Component<'a> {
+    Primary(&'a str),
+    Secondary(&'a str),
+}
 
-    Ok((prefix_len + operand.len() <= crate::MAX_INDEX_KEY_BYTES)
-        .then_some((term.comparison, operand)))
+impl Component<'_> {
+    fn name(&self) -> &str {
+        match self {
+            Self::Primary(name) | Self::Secondary(name) => name,
+        }
+    }
+
+    fn secondary(self) -> bool {
+        matches!(self, Self::Secondary(_))
+    }
+
+    // Only a singleton can use a partial component such as the optional-present tag.
+    fn operand<'a>(
+        self,
+        entity: &EntitySchema,
+        term: &'a Term<'a>,
+        prefix_len: usize,
+        clause: ClauseKind,
+    ) -> Result<Option<(Comparison, &'a [u8])>, Error> {
+        if !term.field.matches_path(entity, self.name()) {
+            return Ok(None);
+        }
+        let partial = self.secondary() && matches!(clause, ClauseKind::Singleton);
+        let (comparison, bytes): (_, &[u8]) = match &term.operand {
+            _ if partial && term.tests_presence && term.field.optional(entity) => {
+                (Comparison::Ge, &[1])
+            }
+            TermOperand::Length(n)
+                if term
+                    .comparison
+                    .empty_length_value(*n, term.field.leaf(entity).value)
+                    .is_some() =>
+            {
+                (
+                    Comparison::Eq,
+                    crate::key::empty_bytes_component(term.field.optional(entity)),
+                )
+            }
+            TermOperand::Literal { bytes, .. } => match term.comparison {
+                Comparison::Eq
+                | Comparison::Lt
+                | Comparison::Le
+                | Comparison::Gt
+                | Comparison::Ge => (term.comparison, bytes),
+                Comparison::StartsWith if partial => (
+                    Comparison::StartsWith,
+                    crate::key::bytes_prefix(bytes).ok_or(Error::InvalidQuery)?,
+                ),
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        Ok((prefix_len + bytes.len() <= crate::MAX_INDEX_KEY_BYTES).then_some((comparison, bytes)))
+    }
+
+    fn exact_operand<'a>(
+        self,
+        entity: &EntitySchema,
+        term: &'a Term<'a>,
+        prefix_len: usize,
+    ) -> Result<Option<&'a [u8]>, Error> {
+        Ok(
+            match self.operand(entity, term, prefix_len, ClauseKind::Membership)? {
+                Some((Comparison::Eq, key)) => Some(key),
+                _ => None,
+            },
+        )
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ClauseKind {
+    Singleton,
+    Membership,
 }
 
 // A non-unique index stores the owner key immediately after all declared
@@ -143,17 +181,17 @@ fn next_field<'a>(
     entity: &'a EntitySchema,
     index: Option<&'a IndexSchema>,
     fixed: usize,
-) -> Option<(&'a str, bool)> {
+) -> Option<Component<'a>> {
     if let Some(index) = index {
         if let Some(field) = index.fields.get(fixed) {
-            return Some((field, true));
+            return Some(Component::Secondary(field));
         }
         if index.unique {
             return None;
         }
     }
 
-    Some((entity.primary_key, false))
+    Some(Component::Primary(entity.primary_key))
 }
 
 ///
@@ -175,8 +213,7 @@ enum ClauseBound<'a> {
 impl<'a> ClauseBound<'a> {
     fn for_field(
         entity: &EntitySchema,
-        field: &str,
-        secondary: bool,
+        component: Component<'_>,
         clause: &'a [Term],
         prefix_len: usize,
     ) -> Result<Option<Self>, Error> {
@@ -185,27 +222,21 @@ impl<'a> ClauseBound<'a> {
         };
         // A disjunction needs exact values. The optional-present tag alone
         // can bound a singleton but cannot identify a member of a set.
-        let singleton = alternatives.is_empty();
-        let Some((comparison, key)) =
-            bound_operand(entity, field, term, secondary && singleton, prefix_len)?
-        else {
+        if alternatives.is_empty() {
+            return Ok(component
+                .operand(entity, term, prefix_len, ClauseKind::Singleton)?
+                .map(|(comparison, key)| Self::Single {
+                    term,
+                    comparison,
+                    key,
+                }));
+        }
+        let Some(key) = component.exact_operand(entity, term, prefix_len)? else {
             return Ok(None);
         };
-        if singleton {
-            return Ok(Some(Self::Single {
-                term,
-                comparison,
-                key,
-            }));
-        }
-        if comparison != Comparison::Eq {
-            return Ok(None);
-        }
         let (mut low, mut high) = (key, key);
         for term in alternatives {
-            let Some((Comparison::Eq, key)) =
-                bound_operand(entity, field, term, false, prefix_len)?
-            else {
+            let Some(key) = component.exact_operand(entity, term, prefix_len)? else {
                 return Ok(None);
             };
             low = low.min(key);
@@ -247,18 +278,18 @@ pub(super) fn key_range_proves_clause(
     clause: &[Term],
     prefix_len: usize,
 ) -> bool {
-    let Some((name, secondary)) = next_field(entity, index, fixed) else {
+    let Some(component) = next_field(entity, index, fixed) else {
         return false;
     };
-    match ClauseBound::for_field(entity, name, secondary, clause, prefix_len) {
+    match ClauseBound::for_field(entity, component, clause, prefix_len) {
         Ok(Some(ClauseBound::Single { .. })) => true,
         Ok(Some(ClauseBound::Membership { low, high })) => {
             low == high
-                || (secondary
+                || (component.secondary()
                     && !index.is_some_and(|i| i.is_unique_lookup(fixed + 1))
                     && low.len() == high.len()
                     && entity
-                        .index_field(name)
+                        .index_field(component.name())
                         .and_then(|f| crate::key::fixed_width(crate::key::operand_type(f.value)))
                         .is_some()
                     && complete_key_run(low, high, clause))
@@ -293,10 +324,10 @@ pub(super) fn has_secondary_bound(
     path: &super::order::IndexPath<'_>,
     can_probe: bool,
 ) -> bool {
-    let Some((name, secondary)) = next_field(entity, Some(path.index), path.fixed) else {
+    let Some(component) = next_field(entity, Some(path.index), path.fixed) else {
         return false;
     };
-    let Some(field) = entity.index_field(name) else {
+    let Some(field) = entity.index_field(component.name()) else {
         return false;
     };
     let includes_absence = field.optional && !path.index.present_only;
@@ -312,9 +343,10 @@ pub(super) fn has_secondary_bound(
         };
         crate::key::is_fixed_extreme(field.value, present, upper)
     };
-    let can_probe = can_probe && (!secondary || path.index.is_unique_lookup(path.fixed + 1));
+    let can_probe =
+        can_probe && (!component.secondary() || path.index.is_unique_lookup(path.fixed + 1));
     plan.clauses().any(|clause| {
-        ClauseBound::for_field(entity, name, secondary, clause, path.prefix.len())
+        ClauseBound::for_field(entity, component, clause, path.prefix.len())
             .ok()
             .flatten()
             .is_some_and(|bound| bound.restricts_scan(includes_absence, can_probe, extreme))
@@ -331,19 +363,23 @@ pub(super) fn preserves_primary_bounds(
     let field = entity.fields[plan.primary].value;
     let next = next_field(entity, Some(path.index), path.fixed);
     plan.clauses().all(|clause| {
-        let primary_bound =
-            ClauseBound::for_field(entity, entity.primary_key, false, clause, plan.prefix.len())
-                .ok()
-                .flatten()
-                .is_some_and(|bound| {
-                    bound.restricts_scan(false, can_probe, |key, upper| {
-                        crate::key::is_fixed_extreme(field, key, upper)
-                    })
-                });
+        let primary_bound = ClauseBound::for_field(
+            entity,
+            Component::Primary(entity.primary_key),
+            clause,
+            plan.prefix.len(),
+        )
+        .ok()
+        .flatten()
+        .is_some_and(|bound| {
+            bound.restricts_scan(false, can_probe, |key, upper| {
+                crate::key::is_fixed_extreme(field, key, upper)
+            })
+        });
         !primary_bound
-            || next.is_some_and(|(name, secondary)| {
+            || next.is_some_and(|component| {
                 matches!(
-                    ClauseBound::for_field(entity, name, secondary, clause, path.prefix.len()),
+                    ClauseBound::for_field(entity, component, clause, path.prefix.len()),
                     Ok(Some(_))
                 )
             })
@@ -401,7 +437,7 @@ pub(super) fn bounds(
     let next = next_field(entity, plan.index, plan.fixed_components);
     // The owner is a complete key after the fixed secondary components.
     let mut exact = next.is_none();
-    if let Some((field, false)) = next
+    if let Some(Component::Primary(field)) = next
         && !request.predicates.is_empty()
         && let Some(owner) = super::order::equality(entity, request, field)
     {
@@ -426,7 +462,8 @@ pub(super) fn bounds(
             inclusive: false,
         }
     };
-    if let Some((field, secondary)) = next {
+    if let Some(component) = next {
+        let secondary = component.secondary();
         // A secondary component can precede more fields or an owner suffix. Its end
         // is the successor of the whole prefix; a primary key ends at the key itself.
         let component_key = |operand: &[u8], after: bool| {
@@ -438,25 +475,20 @@ pub(super) fn bounds(
             })
         };
         for clause in plan.clauses() {
-            let (term, comparison, operand) = match ClauseBound::for_field(
-                entity,
-                field,
-                secondary,
-                clause,
-                plan.prefix.len(),
-            )? {
-                Some(ClauseBound::Single {
-                    term,
-                    comparison,
-                    key,
-                }) => (term, comparison, key),
-                Some(ClauseBound::Membership { low, high }) => {
-                    lower.tighten(component_key(low, false)?, true, Ordering::Greater);
-                    upper.tighten(component_key(high, true)?, !secondary, Ordering::Less);
-                    continue;
-                }
-                None => continue,
-            };
+            let (term, comparison, operand) =
+                match ClauseBound::for_field(entity, component, clause, plan.prefix.len())? {
+                    Some(ClauseBound::Single {
+                        term,
+                        comparison,
+                        key,
+                    }) => (term, comparison, key),
+                    Some(ClauseBound::Membership { low, high }) => {
+                        lower.tighten(component_key(low, false)?, true, Ordering::Greater);
+                        upper.tighten(component_key(high, true)?, !secondary, Ordering::Less);
+                        continue;
+                    }
+                    None => continue,
+                };
             // Less-than predicates require presence too. Their upper bound alone
             // would include the optional absent component (00) before present (01).
             if secondary

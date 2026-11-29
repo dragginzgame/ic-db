@@ -2671,7 +2671,7 @@ reference target/index columns, per-call measured charges, history and quoted
 arguments. These remain fixture presentation and input handling, not a new query
 engine, schema authority or transport contract. The foreground CLI owns editing;
 the prepared Testkit launcher owns the server, including a console-specific
-one-hour total command limit with Testkit 0.110.0 and cleanup on exit (the earlier
+one-hour total command limit with Testkit 0.111.0 and cleanup on exit (the earlier
 0.106.0 launcher used a 24-hour console idle timeout). No heartbeat or silent restart is added.
 Exact commands, limits and regression evidence live in the
 [installed-console guide](../../qualification/README.md#installed-console).
@@ -5765,7 +5765,7 @@ semantics match; do not make old behavior correct merely because both paths agre
 Retain corruption, invalid-input, uniqueness, cursor and failure-window tests.
 Do not port thousands of private fixture builders just to keep old test names.
 
-The scaffold CI covers Linux and both declared macOS hosts when run remotely.
+The scaffold CI covers Linux x86-64 and Apple Silicon macOS when run remotely.
 Remote host CI and database qualification have not passed yet. Local scaffold
 checks establish tooling/compiler wiring only; section 12 records the narrower
 passing M0 Wasm probe separately.
