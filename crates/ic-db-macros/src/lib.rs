@@ -425,14 +425,13 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
         .map(|field| syn::parse_str(&field.name))
         .collect::<syn::Result<_>>()?;
     let field_constants = field_constants(&authored, &item.ident)?;
-    let key_type = authored
-        .iter()
-        .find(|field| field.name == primary && field.required_key())
+    let (key_field, key_id) = authored
+        .iter().zip(&field_ids)
+        .find(|(field, _)| field.name == primary && field.required_key())
         .ok_or_else(|| {
             fail("primary key currently requires a non-optional integer, U256, Ulid, Principal, Account or Subaccount")
-        })?
-        .rust_type();
-    let key_id: syn::Ident = syn::parse_str(&primary)?;
+        })?;
+    let key_type = key_field.rust_type();
     indexes.sort_by(|left, right| left.name.cmp(&right.name));
     if indexes.len() > 8
         || indexes.windows(2).any(|pair| pair[0].name == pair[1].name)
@@ -484,6 +483,7 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             }
         }
     }
+    let named_fields = || authored.iter().zip(&field_ids);
     let mut unique_keys = unique::Keys::default();
     for index in indexes {
         let index_name = &index.name;
@@ -494,9 +494,8 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
         if let [path] = index.fields.as_slice()
             && let Some((parent, member)) = path.split_once('.')
         {
-            let parent_field = authored
-                .iter()
-                .find(|field| field.name == parent)
+            let (parent_field, parent) = named_fields()
+                .find(|(field, _)| field.name == parent)
                 .ok_or_else(|| fail("unknown record-member index parent"))?;
             if index.unique || index.present_only {
                 return Err(fail(
@@ -504,7 +503,6 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
                 ));
             }
             let optional = parent_field.optional;
-            let parent: syn::Ident = syn::parse_str(parent)?;
             let member: syn::Ident = syn::parse_str(member)?;
             let component = quote! {{
                 let (member, optional) = (&parent.#member).__ic_db_member_presence();
@@ -534,11 +532,9 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             .fields
             .iter()
             .map(|name| {
-                let field = authored
-                    .iter()
-                    .find(|f| &f.name == name && f.many.is_none())
-                    .ok_or_else(invalid_components)?;
-                Ok((field, syn::parse_str::<syn::Ident>(name)?))
+                named_fields()
+                    .find(|(f, _)| &f.name == name && f.many.is_none())
+                    .ok_or_else(invalid_components)
             })
             .collect::<syn::Result<Vec<_>>>()?;
         let has_optional = components.iter().any(|(field, _)| field.optional);
@@ -563,25 +559,18 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     let name = &item.ident;
     let attrs = crate::schema_attrs(&item.attrs)?;
     let visibility = &item.vis;
-    let mut ordered: Vec<_> = authored.iter().collect();
-    ordered.sort_by_key(|field| &field.name);
-    let ordered_ids: Vec<syn::Ident> = ordered
-        .iter()
-        .map(|field| syn::parse_str(&field.name))
-        .collect::<syn::Result<_>>()?;
+    let mut ordered: Vec<_> = named_fields().collect();
+    ordered.sort_by_key(|(field, _)| &field.name);
+    let ordered_ids: Vec<_> = ordered.iter().map(|(_, id)| id).collect();
     let columns = quote::format_ident!("__IcDb{}Columns", name);
-    let column_types = ordered.iter().map(|field| field.rust_type());
+    let column_types = ordered.iter().map(|(field, _)| field.rust_type());
     let column_positions = (0..ordered.len()).map(|position| position as u8);
-    let column_reads = ordered.iter().map(|field| field.read_result());
-    let writes: Vec<_> = ordered
-        .iter()
-        .zip(&ordered_ids)
-        .map(|(field, id)| field.encode(id))
-        .collect();
+    let column_reads = ordered.iter().map(|(field, _)| field.read_result());
+    let (writes, reads) = field::codecs(ordered.iter().copied());
     let nested_writes: Vec<_> = ordered
         .iter()
         .zip(&writes)
-        .filter(|(f, _)| f.many.is_some() || matches!(f.kind, field::Kind::Named(..)))
+        .filter(|((f, _), _)| f.many.is_some() || matches!(f.kind, field::Kind::Named(..)))
         .map(|(_, write)| write)
         .collect();
     let nested_validation = if nested_writes.is_empty() {
@@ -589,13 +578,11 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     } else {
         quote! { let mut writer = ::ic_db::__private::Encoder::for_entity(<Self as ::ic_db::Entity>::SCHEMA); #(#nested_writes)* }
     };
-    let reads: Vec<_> = ordered
-        .iter()
-        .zip(&ordered_ids)
-        .map(|(field, id)| field.decode(id))
-        .collect();
     let authored_types: Vec<_> = authored.iter().map(Field::rust_type).collect();
-    let descriptions_fields: Vec<_> = ordered.iter().map(|field| field.description()).collect();
+    let descriptions_fields: Vec<_> = ordered
+        .iter()
+        .map(|(field, _)| field.description())
+        .collect();
     let validations: Vec<_> = authored
         .iter()
         .zip(&field_ids)
@@ -645,9 +632,8 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     let reference_checks = authored.iter().filter_map(|field| field.reference.as_ref()).map(|(target,_)| quote! {
         { fn same_store<T: ::ic_db::Entity<Store = #store>>() {} let _ = same_store::<#target>; }
     });
-    let list_links = authored.iter().filter(|f| f.reference.is_some() && f.many.is_some()).map(|f| {
+    let list_links = named_fields().filter(|(f, _)| f.reference.is_some() && f.many.is_some()).map(|(f, ident)| {
         let logical = &f.name;
-        let ident: syn::Ident = syn::parse_str(logical).expect("admitted field");
         let items = if f.optional { quote!(row.#ident.iter().flatten()) } else { quote!(row.#ident.iter()) };
         quote!(links.extend(#items.map(|key| (::ic_db::__private::handle(#logical), ::ic_db::PrimaryKey::into_row_key(*key))));)
     }).collect::<Vec<_>>();

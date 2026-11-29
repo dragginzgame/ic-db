@@ -121,33 +121,32 @@ impl Plan<'_> {
         hash.update((self.cursor_prefix_len as u32).to_le_bytes());
         hash.update(&self.prefix[..self.cursor_prefix_len]);
         for term in &self.terms {
-            hash.update([term.position as u8, term.comparison as u8]);
+            hash.update([term.field.position as u8, term.comparison as u8]);
 
             match &term.operand {
-                TermOperand::Nested {
-                    member,
-                    literal,
-                    absent,
-                } => {
-                    hash.update((u32::MAX - 2).to_le_bytes());
-                    hash.update([member.position() as u8, u8::from(*absent)]);
-                    // The binding already records absence separately from the scalar payload.
-                    let literal = &literal[usize::from(
-                        entity.fields[term.position].optional || member.field().optional,
-                    )..];
+                TermOperand::Literal { bytes, value } => {
+                    let mut literal = bytes.as_slice();
+                    if let Some(member) = term.field.member {
+                        hash.update((u32::MAX - 2).to_le_bytes());
+                        hash.update([
+                            member.position() as u8,
+                            u8::from(*value == crate::IndexValue::Absent),
+                        ]);
+                        literal = &literal[usize::from(term.field.optional(entity))..];
+                    }
                     hash.update((literal.len() as u32).to_le_bytes());
                     hash.update(literal);
                 }
-                TermOperand::Literal { bytes, .. }
-                | TermOperand::Member {
-                    needle: MemberNeedle::Literal(bytes),
+                TermOperand::Member {
+                    needle: MemberNeedle::Literal(value),
                     ..
                 } => {
+                    let bytes = value.component(false);
                     hash.update((bytes.len() as u32).to_le_bytes());
                     hash.update(bytes);
                 }
-                TermOperand::Length { member, threshold } => {
-                    if let Some(member) = member {
+                TermOperand::Length(threshold) => {
+                    if let Some(member) = term.field.member {
                         hash.update((u32::MAX - 3).to_le_bytes());
                         hash.update([member.position() as u8]);
                     } else {
@@ -155,36 +154,21 @@ impl Plan<'_> {
                     }
                     hash.update(threshold.to_le_bytes());
                 }
-                TermOperand::Field {
-                    right,
-                    left_member: None,
-                    right_member: None,
-                }
+                TermOperand::Field(right)
                 | TermOperand::Member {
-                    needle: MemberNeedle::Field(right, None),
+                    needle: MemberNeedle::Field(right),
                     ..
                 } => {
-                    // Outside the bounded literal length domain.
-                    hash.update(u32::MAX.to_le_bytes());
-                    hash.update([*right as u8]);
-                }
-                TermOperand::Member {
-                    needle: MemberNeedle::Field(right, Some(member)),
-                    ..
-                } => {
-                    hash.update((u32::MAX - 4).to_le_bytes());
-                    hash.update([u8::MAX, *right as u8, member.position() as u8]);
-                }
-                TermOperand::Field {
-                    right,
-                    left_member,
-                    right_member,
-                } => {
-                    hash.update((u32::MAX - 4).to_le_bytes());
-                    let slot = |member: &Option<crate::member::RecordMember>| {
-                        member.map_or(u8::MAX, |m| m.position() as u8)
-                    };
-                    hash.update([slot(left_member), *right as u8, slot(right_member)]);
+                    if term.field.member.is_none() && right.member.is_none() {
+                        hash.update(u32::MAX.to_le_bytes());
+                        hash.update([right.position as u8]);
+                    } else {
+                        hash.update((u32::MAX - 4).to_le_bytes());
+                        let slot = |field: super::ResolvedField| {
+                            field.member.map_or(u8::MAX, |m| m.position() as u8)
+                        };
+                        hash.update([slot(term.field), right.position as u8, slot(*right)]);
+                    }
                 }
             }
         }

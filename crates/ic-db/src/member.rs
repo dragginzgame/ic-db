@@ -8,22 +8,59 @@ pub(crate) struct RecordMember {
     position: usize,
 }
 
-// Resolve the author-facing path before either filter or order admission.
-pub(crate) fn resolve_field(
-    entity: &crate::EntitySchema,
-    path: &str,
-) -> Result<(usize, Option<RecordMember>), Error> {
-    if path.len() > 64 + 1 + 64 {
-        return Err(Error::InvalidQuery);
+#[derive(Clone, Copy)]
+pub(crate) struct ResolvedField {
+    pub position: usize,
+    pub member: Option<RecordMember>,
+}
+
+impl ResolvedField {
+    pub fn direct(position: usize) -> Self {
+        Self {
+            position,
+            member: None,
+        }
     }
-    if path.contains('.') {
-        let (position, member) = entity.record_member(path).ok_or(Error::InvalidQuery)?;
-        Ok((position, Some(member)))
-    } else {
-        Ok((
-            entity.field_position(path).ok_or(Error::InvalidQuery)?,
-            None,
-        ))
+
+    pub fn resolve(entity: &crate::EntitySchema, path: &str) -> Result<Self, Error> {
+        if path.len() > 64 + 1 + 64 {
+            return Err(Error::InvalidQuery);
+        }
+        if path.contains('.') {
+            let (position, member) = entity.record_member(path).ok_or(Error::InvalidQuery)?;
+            Ok(Self {
+                position,
+                member: Some(member),
+            })
+        } else {
+            entity
+                .field_position(path)
+                .map(Self::direct)
+                .ok_or(Error::InvalidQuery)
+        }
+    }
+
+    pub fn optional(self, entity: &crate::EntitySchema) -> bool {
+        entity.fields[self.position].optional || self.member.is_some_and(|m| m.field().optional)
+    }
+
+    #[inline(always)]
+    pub fn read<'a>(
+        &self,
+        entity: &crate::EntitySchema,
+        bytes: &'a [u8],
+        values: &[IndexValue<'a>],
+        spans: &[(u16, u16)],
+    ) -> Result<IndexValue<'a>, Error> {
+        if let Some(member) = self.member {
+            let (start, end) = spans[self.position];
+            member.read(
+                &bytes[usize::from(start)..usize::from(end)],
+                entity.fields[self.position].optional,
+            )
+        } else {
+            Ok(values[self.position])
+        }
     }
 }
 

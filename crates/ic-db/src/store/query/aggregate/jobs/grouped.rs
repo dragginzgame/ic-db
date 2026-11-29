@@ -20,7 +20,7 @@ pub(super) struct GroupJob<'a> {
     binding: [u8; 32],
 }
 
-impl<E: Entity, M: Memory> Query<'_, E, M> {
+impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// Retain grouped row counts without scanning input. K is the same exact key
     /// record as synchronous `group_count`. Group predicates, order and output
     /// row limit bind the job; work/output-byte allowances may change on resume.
@@ -127,7 +127,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         self.resume_groups(jobs, handle, sequence, now, job, decode_group_count)
     }
 
-    fn group_count_job<K: Value>(&self, input: CountInput<'_>) -> Result<GroupJob<'static>, Error> {
+    fn group_count_job<K: Value>(&self, input: CountInput<'_>) -> Result<GroupJob<'a>, Error> {
         let (plan, reducer) = self.group_count_plan::<K>(input)?;
         let mut job = self.retained_groups(plan, reducer, None)?;
         job.binding = field_binding(job.binding, input.field());
@@ -254,7 +254,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         })
     }
 
-    fn summary_job<K: Value, S: Value, A: Value>(&self) -> Result<GroupJob<'static>, Error> {
+    fn summary_job<K: Value, S: Value, A: Value>(&self) -> Result<GroupJob<'a>, Error> {
         let (plan, reducer, sum) = self.summary_plan::<K, S, A>()?;
         let mut job = self.retained_groups(plan, reducer, Some(sum))?;
         let mut encoded = Vec::new();

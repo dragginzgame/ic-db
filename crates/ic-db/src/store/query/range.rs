@@ -88,34 +88,16 @@ impl Endpoint {
 
 // A physical component names the complete scalar. Siblings share the parent slot.
 fn matches_field(entity: &EntitySchema, term: &Term, path: &str) -> bool {
-    let parent = entity.fields[term.position].name;
-    match left_member(term) {
+    let parent = entity.fields[term.field.position].name;
+    match term.field.member {
         Some(member) => path.split_once('.') == Some((parent, member.field().name)),
         None => path == parent,
     }
 }
 
-fn left_member(term: &Term) -> Option<crate::member::RecordMember> {
+fn literal<'a>(term: &'a Term<'_>) -> Option<(&'a [u8], bool)> {
     match &term.operand {
-        TermOperand::Nested { member, .. } => Some(*member),
-        TermOperand::Field { left_member, .. } => *left_member,
-        TermOperand::Length { member, .. } => *member,
-        _ => None,
-    }
-}
-
-fn optional_component(entity: &EntitySchema, term: &Term) -> bool {
-    entity.fields[term.position].optional || left_member(term).is_some_and(|m| m.field().optional)
-}
-
-fn literal(term: &Term) -> Option<(&[u8], bool)> {
-    match &term.operand {
-        TermOperand::Literal { bytes, absent }
-        | TermOperand::Nested {
-            literal: bytes,
-            absent,
-            ..
-        } => Some((bytes, *absent)),
+        TermOperand::Literal { bytes, value } => Some((bytes, *value == crate::IndexValue::Absent)),
         _ => None,
     }
 }
@@ -125,7 +107,7 @@ fn literal(term: &Term) -> Option<(&[u8], bool)> {
 fn bound_operand<'a>(
     entity: &EntitySchema,
     field: &str,
-    term: &'a Term,
+    term: &'a Term<'a>,
     secondary: bool,
     prefix_len: usize,
 ) -> Result<Option<(Comparison, &'a [u8])>, Error> {
@@ -133,19 +115,20 @@ fn bound_operand<'a>(
         return Ok(None);
     }
     // All present values share the 01 tag on an optional secondary component.
-    if secondary && term.tests_presence && optional_component(entity, term) {
+    if secondary && term.tests_presence && term.field.optional(entity) {
         return Ok((prefix_len < crate::MAX_INDEX_KEY_BYTES).then_some((Comparison::Ge, &[1])));
     }
-    if let TermOperand::Length { member, threshold } = &term.operand {
-        let field = member.map_or(&entity.fields[term.position], |m| m.field());
+    if let TermOperand::Length(threshold) = &term.operand {
+        let field = term
+            .field
+            .member
+            .map_or(&entity.fields[term.field.position], |m| m.field());
         if term
             .comparison
             .empty_length_value(*threshold, field.value)
             .is_some()
         {
-            let key = crate::key::empty_bytes_component(
-                entity.fields[term.position].optional || field.optional,
-            );
+            let key = crate::key::empty_bytes_component(term.field.optional(entity));
             return Ok((prefix_len + key.len() <= crate::MAX_INDEX_KEY_BYTES)
                 .then_some((Comparison::Eq, key)));
         }
@@ -191,7 +174,7 @@ fn next_field<'a>(
 ///
 enum ClauseBound<'a> {
     Single {
-        term: &'a Term,
+        term: &'a Term<'a>,
         comparison: Comparison,
         key: &'a [u8],
     },
@@ -496,7 +479,7 @@ pub(super) fn bounds(
             // Less-than predicates require presence too. Their upper bound alone
             // would include the optional absent component (00) before present (01).
             if secondary
-                && optional_component(entity, term)
+                && term.field.optional(entity)
                 && matches!(comparison, Comparison::Lt | Comparison::Le)
             {
                 lower.tighten(component_key(&[1], false)?, true, Ordering::Greater);

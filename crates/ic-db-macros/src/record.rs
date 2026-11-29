@@ -58,16 +58,7 @@ pub(super) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
         .collect::<syn::Result<Vec<_>>>()?;
     let types: Vec<_> = fields.iter().map(Field::rust_type).collect();
     let descriptions: Vec<_> = fields.iter().map(Field::description).collect();
-    let writes: Vec<_> = fields
-        .iter()
-        .zip(&ids)
-        .map(|(f, id)| f.encode(id))
-        .collect();
-    let reads: Vec<_> = fields
-        .iter()
-        .zip(&ids)
-        .map(|(f, id)| f.decode(id))
-        .collect();
+    let (writes, reads) = crate::field::codecs(fields.iter().zip(&ids));
     let writer = if fields.is_empty() {
         quote!(_writer)
     } else {

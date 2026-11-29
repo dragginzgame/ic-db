@@ -46,23 +46,22 @@ impl Collection {
         let order = plan.sort.as_ref().ok_or(Error::InvalidQuery)?;
         // Trailing fields only order representatives of the same projected
         // value. Its leading components suffice for both ranking and equality.
-        for field in order.iter().take(self.prefix_len.unwrap_or(order.len())) {
+        for term in order.iter().take(self.prefix_len.unwrap_or(order.len())) {
             let start = key.len();
-            let position = field.position;
-            let optional = entity.fields[position].optional;
-            if let Some(member) = &field.member {
-                let (start, end) = spans[position];
-                let value = member.read(&bytes[usize::from(start)..usize::from(end)], optional)?;
+            let field = &term.field;
+            let optional = entity.fields[field.position].optional;
+            if let Some(member) = field.member {
+                let value = field.read(entity, bytes, values, spans)?;
                 value.append_component(optional || member.field().optional, key);
             } else {
-                values[position].append_component(optional, key);
+                values[field.position].append_component(optional, key);
             }
             if key.len() > MAX_COMPARISON_KEY {
                 return Err(Error::Limit);
             }
             // Components are prefix-free (including text terminators and absence).
             // Complementing one component reverses it without changing later ties.
-            if field.descending {
+            if term.descending {
                 for byte in &mut key[start..] {
                     *byte = !*byte;
                 }

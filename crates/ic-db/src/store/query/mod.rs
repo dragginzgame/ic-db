@@ -13,6 +13,7 @@ mod probe;
 mod range;
 mod select;
 mod sort;
+use crate::member::ResolvedField;
 pub use select::{Column, SelectColumns, SelectedQuery, Selection};
 
 pub use aggregate::{
@@ -181,12 +182,15 @@ impl Comparison {
         }
     }
 
-    // Residual predicates have typed operands. Only non-byte ordering needs an encoded key.
+    // Compare admitted operands directly whenever their typed order is available.
     fn accepts_values(self, left: IndexValue<'_>, right: IndexValue<'_>) -> Option<bool> {
         match self {
             Self::Eq => Some(equal_values(left, right)),
             Self::Ne => Some(!equal_values(left, right)),
-            _ => Some(self.accepts_bytes(scalar_bytes(left)?, scalar_bytes(right)?)),
+            _ => match left.integer_cmp(&right) {
+                Some(order) => self.accepts_order(order),
+                None => Some(self.accepts_bytes(scalar_bytes(left)?, scalar_bytes(right)?)),
+            },
         }
     }
 
@@ -197,15 +201,6 @@ impl Comparison {
         }
         if let Some(result) = self.accepts_values(left, right) {
             return Some(result);
-        }
-        if let Some(order) = left.integer_cmp(&right) {
-            return match self {
-                Self::Lt => Some(order.is_lt()),
-                Self::Le => Some(order.is_le()),
-                Self::Gt => Some(order.is_gt()),
-                Self::Ge => Some(order.is_ge()),
-                _ => None,
-            };
         }
         if !self.is_relational() {
             return None;
@@ -229,13 +224,22 @@ impl Comparison {
         }
     }
 
-    fn accepts_length(self, actual: Option<u32>, threshold: u32) -> bool {
-        let encoded = actual.map(u32::to_be_bytes);
+    fn accepts_order(self, order: std::cmp::Ordering) -> Option<bool> {
+        Some(match self {
+            Self::Eq => order.is_eq(),
+            Self::Ne => !order.is_eq(),
+            Self::Lt => order.is_lt(),
+            Self::Le => order.is_le(),
+            Self::Gt => order.is_gt(),
+            Self::Ge => order.is_ge(),
+            _ => return None,
+        })
+    }
 
-        self.accepts(
-            encoded.as_ref().map(|v| v.as_slice()),
-            Some(&threshold.to_be_bytes()),
-            false,
+    fn accepts_length(self, actual: Option<u32>, threshold: u32) -> bool {
+        actual.map_or_else(
+            || self.accepts_absent(false),
+            |n| self.accepts_order(n.cmp(&threshold)) == Some(true),
         )
     }
 
@@ -1378,42 +1382,165 @@ fn admit_projection(entity: &EntitySchema, output: &TypeSchema) -> Result<u32, E
     Ok(mask)
 }
 
-struct Term {
+struct Term<'a> {
     tests_presence: bool,
-    position: usize,
+    field: ResolvedField,
     comparison: Comparison,
-    operand: TermOperand,
+    operand: TermOperand<'a>,
     or_next: bool,
 }
 
-enum TermOperand {
+enum TermOperand<'a> {
     Literal {
         bytes: Vec<u8>,
-        absent: bool,
+        value: IndexValue<'a>,
     },
     Member {
         item: FieldType,
-        needle: MemberNeedle,
+        needle: MemberNeedle<'a>,
     },
-    Nested {
-        member: crate::member::RecordMember,
-        literal: Vec<u8>,
-        absent: bool,
-    },
-    Field {
-        right: usize,
-        left_member: Option<crate::member::RecordMember>,
-        right_member: Option<crate::member::RecordMember>,
-    },
-    Length {
-        member: Option<crate::member::RecordMember>,
-        threshold: u32,
-    },
+    Field(ResolvedField),
+    Length(u32),
 }
 
-enum MemberNeedle {
-    Literal(Vec<u8>),
-    Field(usize, Option<crate::member::RecordMember>),
+enum MemberNeedle<'a> {
+    Literal(IndexValue<'a>),
+    Field(ResolvedField),
+}
+
+impl<'a> Term<'a> {
+    fn admit(entity: &EntitySchema, predicate: &Predicate<'a>) -> Result<AdmittedTerm<'a>, Error> {
+        let left = ResolvedField::resolve(entity, predicate.field)?;
+        let (mut selected, mut spans) = (0, 0);
+        let position = left.position;
+        let field = &entity.fields[position];
+        let member = if predicate.comparison == Comparison::Contains {
+            member_type(field.value)
+        } else {
+            None
+        };
+        let operand = match (predicate.operand, left.member) {
+            (QueryOperand::Literal(value), Some(member)) => {
+                if !predicate.comparison.supports_record_member() {
+                    return Err(Error::InvalidQuery);
+                }
+                let leaf = member.field();
+                predicate
+                    .comparison
+                    .admit(leaf.value, left.optional(entity), value)?;
+                let literal = value.component(left.optional(entity));
+                spans |= 1 << position;
+                TermOperand::Literal {
+                    bytes: literal,
+                    value,
+                }
+            }
+            (QueryOperand::Length(length), member) => {
+                let selected = member.map_or(field.value, |m| m.field().value);
+                if length_limit(selected).is_none() || !predicate.comparison.is_relational() {
+                    return Err(Error::InvalidQuery);
+                }
+                spans |= 1 << position;
+
+                TermOperand::Length(length)
+            }
+            (QueryOperand::Field(name), left_member) => {
+                let right = ResolvedField::resolve(entity, name)?;
+                let right_member = right.member;
+                if (left_member.is_some() || right_member.is_some())
+                    && member.is_none()
+                    && !predicate.comparison.supports_record_member()
+                {
+                    return Err(Error::InvalidQuery);
+                }
+                let right_type =
+                    right_member.map_or(entity.fields[right.position].value, |m| m.field().value);
+                let left_type =
+                    left_member.map_or(member.unwrap_or(field.value), |m| m.field().value);
+                let compatible = left_type == right_type
+                    || matches!(
+                        (left_type, right_type),
+                        (FieldType::Text { .. }, FieldType::Text { .. })
+                            | (FieldType::Blob { .. }, FieldType::Blob { .. })
+                    );
+                if !compatible
+                    || !key::supports(left_type)
+                    || (member.is_none() && !predicate.comparison.supports_scalar(left_type))
+                {
+                    return Err(Error::InvalidQuery);
+                }
+                if right_member.is_some() {
+                    spans |= 1 << right.position;
+                } else {
+                    selected |= 1 << right.position;
+                }
+
+                if let Some(item) = member {
+                    spans |= 1 << position;
+
+                    TermOperand::Member {
+                        item,
+                        needle: MemberNeedle::Field(right),
+                    }
+                } else {
+                    if left_member.is_some() {
+                        spans |= 1 << position;
+                    } else {
+                        selected |= 1 << position;
+                    }
+                    TermOperand::Field(right)
+                }
+            }
+            (QueryOperand::Literal(value), None) => {
+                if let Some(item) = member {
+                    if !key::supports(item) {
+                        return Err(Error::InvalidQuery);
+                    }
+                    value.admit(item, false)?;
+
+                    spans |= 1 << position;
+
+                    TermOperand::Member {
+                        item,
+                        needle: MemberNeedle::Literal(value),
+                    }
+                } else {
+                    let absent = value == IndexValue::Absent;
+                    if key::supports(field.value) {
+                        selected |= 1 << position;
+                    } else if absent
+                        && matches!(predicate.comparison, Comparison::Eq | Comparison::Ne)
+                    {
+                        spans |= 1 << position;
+                    } else {
+                        return Err(Error::InvalidQuery);
+                    }
+                    predicate
+                        .comparison
+                        .admit(field.value, field.optional, value)?;
+                    let bytes = value.component(field.optional);
+
+                    TermOperand::Literal { bytes, value }
+                }
+            }
+        };
+        Ok(AdmittedTerm {
+            selected,
+            spans,
+            term: Term {
+                tests_presence: predicate.tests_presence(entity, &operand),
+                field: left,
+                comparison: predicate.comparison,
+                operand,
+                or_next: predicate.or_next,
+            },
+        })
+    }
+}
+struct AdmittedTerm<'a> {
+    term: Term<'a>,
+    selected: u32,
+    spans: u32,
 }
 
 // Operands have already been type-checked. Text and Blob literals carry their
@@ -1592,7 +1719,7 @@ struct Plan<'a> {
     // Bind cursors to the admitted path before filter equalities extend its seek.
     cursor_prefix_len: usize,
     fixed_components: usize,
-    terms: Vec<Term>,
+    terms: Vec<Term<'a>>,
     selected: u32,
     // Non-orderable fields need only their validated optional tags, never key slots.
     span_fields: u32,
@@ -1603,7 +1730,7 @@ struct Plan<'a> {
     descending: bool,
 }
 impl<'a> Plan<'a> {
-    fn clauses(&self) -> impl Iterator<Item = &[Term]> {
+    fn clauses(&self) -> impl Iterator<Item = &[Term<'a>]> {
         self.terms.split_inclusive(|term| !term.or_next)
     }
 
@@ -1617,7 +1744,7 @@ impl<'a> Plan<'a> {
 
     fn admit(
         entity: &'a EntitySchema,
-        request: &Request<'_>,
+        request: &Request<'a>,
         schema: [u8; 32],
         incarnation: [u8; 16],
         projection: Option<Projection<'_>>,
@@ -1662,134 +1789,10 @@ impl<'a> Plan<'a> {
             descending: request.descending ^ request.primary_descending(entity),
         };
         for predicate in &request.predicates {
-            let (position, record_member) = crate::member::resolve_field(entity, predicate.field)?;
-            let field = &entity.fields[position];
-            let member = if predicate.comparison == Comparison::Contains {
-                member_type(field.value)
-            } else {
-                None
-            };
-            let operand = match (predicate.operand, record_member) {
-                (QueryOperand::Literal(value), Some(member)) => {
-                    if !predicate.comparison.supports_record_member() {
-                        return Err(Error::InvalidQuery);
-                    }
-                    let leaf = member.field();
-                    predicate.comparison.admit(
-                        leaf.value,
-                        field.optional || leaf.optional,
-                        value,
-                    )?;
-                    let literal = value.component(field.optional || leaf.optional);
-                    plan.span_fields |= 1 << position;
-                    TermOperand::Nested {
-                        member,
-                        literal,
-                        absent: value == IndexValue::Absent,
-                    }
-                }
-                (QueryOperand::Length(length), member) => {
-                    let selected = member.map_or(field.value, |m| m.field().value);
-                    if length_limit(selected).is_none() || !predicate.comparison.is_relational() {
-                        return Err(Error::InvalidQuery);
-                    }
-                    plan.span_fields |= 1 << position;
-
-                    TermOperand::Length {
-                        member,
-                        threshold: length,
-                    }
-                }
-                (QueryOperand::Field(name), left_member) => {
-                    let (right, right_member) = crate::member::resolve_field(entity, name)?;
-                    if (left_member.is_some() || right_member.is_some())
-                        && member.is_none()
-                        && !predicate.comparison.supports_record_member()
-                    {
-                        return Err(Error::InvalidQuery);
-                    }
-                    let right_type =
-                        right_member.map_or(entity.fields[right].value, |m| m.field().value);
-                    let left_type =
-                        left_member.map_or(member.unwrap_or(field.value), |m| m.field().value);
-                    let compatible = left_type == right_type
-                        || matches!(
-                            (left_type, right_type),
-                            (FieldType::Text { .. }, FieldType::Text { .. })
-                                | (FieldType::Blob { .. }, FieldType::Blob { .. })
-                        );
-                    if !compatible
-                        || !key::supports(left_type)
-                        || (member.is_none() && !predicate.comparison.supports_scalar(left_type))
-                    {
-                        return Err(Error::InvalidQuery);
-                    }
-                    if right_member.is_some() {
-                        plan.span_fields |= 1 << right;
-                    } else {
-                        plan.selected |= 1 << right;
-                    }
-
-                    if let Some(item) = member {
-                        plan.span_fields |= 1 << position;
-
-                        TermOperand::Member {
-                            item,
-                            needle: MemberNeedle::Field(right, right_member),
-                        }
-                    } else {
-                        if left_member.is_some() {
-                            plan.span_fields |= 1 << position;
-                        } else {
-                            plan.selected |= 1 << position;
-                        }
-                        TermOperand::Field {
-                            right,
-                            left_member,
-                            right_member,
-                        }
-                    }
-                }
-                (QueryOperand::Literal(value), None) => {
-                    if let Some(item) = member {
-                        if !key::supports(item) {
-                            return Err(Error::InvalidQuery);
-                        }
-                        value.admit(item, false)?;
-                        let bytes = value.component(false);
-                        plan.span_fields |= 1 << position;
-
-                        TermOperand::Member {
-                            item,
-                            needle: MemberNeedle::Literal(bytes),
-                        }
-                    } else {
-                        let absent = value == IndexValue::Absent;
-                        if key::supports(field.value) {
-                            plan.selected |= 1 << position;
-                        } else if absent
-                            && matches!(predicate.comparison, Comparison::Eq | Comparison::Ne)
-                        {
-                            plan.span_fields |= 1 << position;
-                        } else {
-                            return Err(Error::InvalidQuery);
-                        }
-                        predicate
-                            .comparison
-                            .admit(field.value, field.optional, value)?;
-                        let bytes = value.component(field.optional);
-
-                        TermOperand::Literal { bytes, absent }
-                    }
-                }
-            };
-            plan.terms.push(Term {
-                tests_presence: predicate.tests_presence(entity, &operand),
-                position,
-                comparison: predicate.comparison,
-                operand,
-                or_next: predicate.or_next,
-            });
+            let admitted = Term::admit(entity, predicate)?;
+            plan.selected |= admitted.selected;
+            plan.span_fields |= admitted.spans;
+            plan.terms.push(admitted.term);
         }
         // Admit every operand before selecting a path, even for empty or
         // contradictory queries. The scanner consumes this one proven choice.
@@ -1801,11 +1804,11 @@ impl<'a> Plan<'a> {
             }
             order::Path::Filtered { sort } => {
                 order::select_filtered_path(entity, request, &mut plan, None)?;
-                for field in sort.iter().flatten() {
-                    if field.member.is_some() {
-                        plan.span_fields |= 1 << field.position;
+                for term in sort.iter().flatten() {
+                    if term.field.member.is_some() {
+                        plan.span_fields |= 1 << term.field.position;
                     } else {
-                        plan.selected |= 1 << field.position;
+                        plan.selected |= 1 << term.field.position;
                     }
                 }
                 plan.sort = sort;
@@ -2014,12 +2017,7 @@ fn execute_inner<M: Memory>(
             spans: &spans,
             span_fields: plan.span_fields,
         }
-        .matches(
-            &plan.terms,
-            &request.predicates,
-            &mut component,
-            &mut right_component,
-        )?;
+        .matches(&plan.terms, &mut component, &mut right_component)?;
         let boundary = distinct::boundary(entity, plan.index, plan.distinct, &stored_key)?;
         let duplicate = boundary.is_some_and(|key| previous.as_deref() == Some(key));
         if matches && let Some(accumulator) = aggregate.as_mut() {

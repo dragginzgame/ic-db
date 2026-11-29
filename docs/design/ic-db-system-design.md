@@ -1543,7 +1543,9 @@ checks the underlying scalar type during admission, including on references.
 
 A scalar literal predicate may select one child of a named record. The static
 `field_path!` spelling joins generated field names. Admission resolves the pair
-before planning and binds the child position and exact literal to the query.
+before physical path selection and binds the child position and exact literal to the query.
+The residual evaluator reads the typed literal or resolved field from the admitted term.
+Filtering and sorting share the same field position and optional-member reader.
 This follows frozen IcyDB `6d421e3`'s separation of schema-aware predicate
 validation from traversal in `db/query/predicate/validate.rs`. The executor reads
 the child from the validated parent span using the row codec. Absence at either

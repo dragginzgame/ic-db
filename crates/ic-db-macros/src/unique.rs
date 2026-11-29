@@ -18,7 +18,7 @@ impl Keys {
         &mut self,
         item: &ItemStruct,
         index: &str,
-        components: &[(&Field, Ident)],
+        components: &[(&Field, &Ident)],
         fields: &[String],
     ) {
         // Equivalent named indexes share a lookup shape. Indexes arrive in logical name order.

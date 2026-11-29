@@ -12,7 +12,7 @@ use crate::{
 use ethnum::{I256, U256};
 use ic_storage::Memory;
 
-impl<E: Entity, M: Memory> Query<'_, E, M> {
+impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// Sum one integer, Decimal, Duration or finite float field into a single-field result record with the same field
     /// name and optionality. Scalar newtype inputs use their declared primitive.
     /// The result may preserve the exact input newtype. A primitive integer result may widen within
@@ -122,7 +122,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
 
     pub(super) fn summary_plan<K: Value, S: Value, A: Value>(
         &self,
-    ) -> Result<(Plan<'static>, Reducer, ValueSchema), Error> {
+    ) -> Result<(Plan<'a>, Reducer, ValueSchema), Error> {
         let request = &self.request.groups;
         let order = request.order.unwrap_or_default();
         if !matches!(
@@ -147,7 +147,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         &self,
         group: Option<&TypeSchema>,
         operation: Operation,
-    ) -> Result<(Plan<'static>, Reducer), Error> {
+    ) -> Result<(Plan<'a>, Reducer), Error> {
         let mut plan = self.aggregate_plan(group, group.is_some())?;
         let state = NumericAggregate::admit(E::SCHEMA, R::definition(), operation)?;
         plan.selected |= 1 << state.position;

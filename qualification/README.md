@@ -15,7 +15,7 @@ Storage 0.80 records codec bounds in the map header. Raw DB probes use the physi
 The CLI and standalone qualification endpoints exchange positional Postcard in private
 fixture frames. Admission checks the method and direction before copying the body. The
 frame is capped at 64 KiB and each method decodes exactly one value of its declared fixture type. Rebuild the CLI and its fixture together. The
-mixed-lifecycle application's Canic mounts and their clients use Canic's Wire protocol.
+mixed-lifecycle application's Canic mounts and their clients use IC Wire 0.34.1 through Canic.
 The archived-console test speaks the old format only to its v0.33.1 artifact.
 The frozen IcyDB comparison
 retains its separate transitive Wire 0.22.4 selection.
@@ -29,6 +29,19 @@ Probe schemas are synthetic examples of generic database invariants. Names such
 as users and mappings in existing fixtures do not prescribe product entities or
 establish application compatibility. The private Toko GitHub repository is a
 separate tier-2 coverage target; the obsolete local checkout is not evidence.
+
+## Predicate admission after 0.42.0
+
+The records canister with `query-measurements` linked at **984,868 bytes**, down 6,751 bytes from 991,619. Its Wasm code section fell from 933,063 to 926,411 bytes. Both builds used `make m2-sort-costs-artifact`, the same entity roster and the same working qualification lockfile. The baseline used the engine at `v0.42.0` (`8542d0f`).
+
+| Matched PocketIC calls | Median instruction change | Instruction range | Median charged cycle change | Charged cycle range |
+| --- | ---: | ---: | ---: | ---: |
+| Sorting, 54 calls | −0.20% | −2.34% to +0.54% | −0.11% | −1.16% to +0.25% |
+| Filtering and membership, 16 calls | +0.14% | −0.50% to +1.26% | Unmeasured | Unmeasured |
+
+Results, refusals and reported work counters matched in every pair. Before upgrade, the 512-row descending top-one query with minimum amount 20 fell from 6,957,856 to 6,794,765 instructions. Late-hit membership existence rose from 496,839 to 503,089 instructions with the same five candidates and one row fetch. The sort loop encodes a direct field from the decoded row slot and reads a nested field from its validated parent span.
+
+Run the sorting and filter tests described in the next section with each build's measurement artifact. Pair calls in execution order so repeated queries on opposite sides of the upgrade remain distinct observations.
 
 ## Console selector cleanup after 0.41.0
 
@@ -141,7 +154,7 @@ node -e 'const m = new WebAssembly.Module(require("node:fs").readFileSync(proces
 | Native database fixture | `testing::Fixture` supplies vector-backed memory to the product's native `Database`. On Wasm that handle requires IC stable memory. |
 | ULID issuance | IC time, canister identity/version and the management entropy call come from Platform on Wasm. Native issuance needs the system clock and OS entropy. Both call the same generator. |
 | Fixture ingress, traps, time and measurements | Platform type-checks fixture dispatch on native and Wasm. A measured request requires the installed IC instruction meter; the native decoder reports that the meter is unavailable. Installed dispatch supplies the instruction meter to measured handlers and captures message time for retained console jobs. Native tests call database operations directly, supply fixed job timestamps and panic on traps. Its private handlers have no generated IC entrypoints on native, which accounts for the target-specific dead-code lint expectation. |
-| Mixed-lifecycle endpoints | Canic 0.281.0 type-checks the mounted inspection, query and write handlers and their caller guard on native builds. PocketIC supplies the caller and instruction meter during installed execution. |
+| Mixed-lifecycle endpoints | Canic 0.282.0 type-checks the mounted inspection, query and write handlers and their caller guard on native builds. PocketIC supplies the caller and instruction meter during installed execution. |
 | Frozen comparison fixture | The legacy actor macro supplies its own native test watchdog stub. The qualification shim supplies the watchdog in the other configurations. |
 
 ## External simulator ownership (0.19)
@@ -564,7 +577,7 @@ used `retained-host,fluent-shapes,entities-32` for artifact sizing only.
 | Ordinary writes | Journaled writes with follow-up work in the measured host | Synchronous bounded final-state batches, preparation before mutation, IC message rollback; no ordinary-write WAL |
 | Durable schema authority | Accepted schema snapshots and runtime binding/admission | Compiled contract admitted against a minimal manifest; explicit versioned maintenance, no runtime DDL or online activation |
 | Endpoints | Generated actor wiring and facade surfaces | Canic owns product endpoints/guards; standalone library use remains possible. Canic owns remote inspection and application listing endpoints; IC DB CLI query demos run locally |
-| Codec boundary | Owned codec/runtime plus a product `ic-wire` dependency | IC DB owns the durable codec. Canic adapters own endpoint framing and inspection for the CLI and qualification. |
+| Codec boundary | Owned codec/runtime plus a product `ic-wire` dependency | IC DB owns the durable codec. Canic adapters own Wire framing for mounted endpoints. The standalone CLI fixture uses bounded Postcard. |
 
 Structural findings are from the frozen
 [workspace manifest](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/Cargo.toml),

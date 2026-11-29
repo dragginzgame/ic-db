@@ -764,10 +764,7 @@ async fn session(
     )
     .await?
     .map_err(|e| format!("decimal fixture setup failed: {e}"))?;
-    if !matches!(
-        cli.command,
-        Some(Command::Schema { json: true, .. } | Command::Entities { json: true })
-    ) {
+    if !cli.command.as_ref().is_some_and(Command::emits_json) {
         println!("IC DB — LOCAL M1 FIXTURE (fresh temporary database; discarded on exit)");
     }
     let interactive = cli.command.is_none()
@@ -775,10 +772,7 @@ async fn session(
             || std::env::var_os("IC_DB_TERMINAL_INPUT").as_deref()
                 == Some(std::ffi::OsStr::new("1")));
     let execute = async |command: Command| -> Result<(), String> {
-        let json = matches!(
-            command,
-            Command::Schema { json: true, .. } | Command::Entities { json: true }
-        );
+        let json = command.emits_json();
         let mut statistics = Vec::new();
         let mut calls = FixtureCalls {
             pic,
@@ -860,5 +854,14 @@ async fn session(
                 }
             }
         }
+    }
+}
+
+impl Command {
+    fn emits_json(&self) -> bool {
+        matches!(
+            self,
+            Self::Schema { json: true, .. } | Self::Entities { json: true }
+        )
     }
 }

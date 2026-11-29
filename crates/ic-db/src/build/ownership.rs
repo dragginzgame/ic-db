@@ -99,16 +99,18 @@ impl Registry {
                 } = *declaration;
                 include(store.strip_prefix(&subtree).unwrap());
                 let store_path = qualified(store);
-                let code = self
-                    .assembly(source, target, Some(store), |path| {
-                        include(path);
-                        writeln!(assembly,
+                let schema = self
+                    .select_schema(source, Some(store))
+                    .map_err(|e| Error::Ownership(format!("{store}: {e}")))?;
+                for path in &schema.paths {
+                    include(path);
+                    writeln!(assembly,
                         "const _: () = {{ fn member<E: ::ic_db::Entity<Store = {store_path}>>() {{}}
                          let _ = member::<{target}::{path}>; }};"
                     )
-                        .unwrap();
-                    })
-                    .map_err(|e| Error::Ownership(format!("{store}: {e}")))?;
+                    .unwrap();
+                }
+                let code = schema.emit(target, "pub ");
                 writeln!(assembly, "impl {store_path} {{ {code} }}").unwrap();
                 writeln!(assembly,
                     "const _: () = {{ fn owner<S: ::ic_db::Store<Canister = {canister_path}>>() {{}}

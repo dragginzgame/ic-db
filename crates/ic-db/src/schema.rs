@@ -246,13 +246,13 @@ impl EntitySchema {
     }
 
     pub(crate) fn index_field(&self, name: &str) -> Option<crate::ValueSchema> {
-        let (parent, member) = crate::member::resolve_field(self, name).ok()?;
-        let field = &self.fields[parent];
-        let leaf = member.map_or(field, |m| m.field());
+        let resolved = crate::member::ResolvedField::resolve(self, name).ok()?;
+        let field = &self.fields[resolved.position];
+        let leaf = resolved.member.map_or(field, |m| m.field());
 
         Some(crate::ValueSchema {
             value: leaf.value,
-            optional: field.optional || leaf.optional,
+            optional: resolved.optional(self),
         })
     }
 

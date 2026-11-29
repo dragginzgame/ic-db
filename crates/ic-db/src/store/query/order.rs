@@ -35,8 +35,7 @@ fn automatic_prefix<'a>(
 
 #[derive(Clone, Copy)]
 pub(super) struct SortField {
-    pub position: usize,
-    pub member: Option<crate::member::RecordMember>,
+    pub field: super::ResolvedField,
     pub descending: bool,
 }
 
@@ -62,8 +61,7 @@ pub(super) fn select<'a>(
     // Plan admission bounds the order to four fields. Indexed paths allocate no
     // additional sort metadata; materialize it only for the complete fallback.
     let mut positions = [SortField {
-        position: 0,
-        member: None,
+        field: super::ResolvedField::direct(0),
         descending: false,
     }; 4];
     if let Some(order) = &request.order {
@@ -78,16 +76,15 @@ pub(super) fn select<'a>(
             },
         ) in order.iter().enumerate()
         {
-            let (position, member) = crate::member::resolve_field(entity, name)?;
-            if (member.is_none() && !key::supports(entity.fields[position].value))
+            let field = super::ResolvedField::resolve(entity, name)?;
+            if (field.member.is_none() && !key::supports(entity.fields[field.position].value))
                 || order[..i].iter().any(|term| term.field == name)
                 || (name == entity.primary_key && i + 1 != order.len())
             {
                 return Err(Error::InvalidQuery);
             }
             positions[i] = SortField {
-                position,
-                member,
+                field,
                 descending: direction == SortDirection::Descending,
             };
         }
@@ -194,10 +191,9 @@ pub(super) fn select<'a>(
         }
     }
     let primary = entity.primary_position().ok_or(Error::InvalidQuery)?;
-    if varying.last().map(|field| field.position) != Some(primary) {
+    if varying.last().map(|order| order.field.position) != Some(primary) {
         varying.push(SortField {
-            position: primary,
-            member: None,
+            field: super::ResolvedField::direct(primary),
             descending: false,
         });
     }

@@ -355,7 +355,7 @@ impl Field {
         quote!(if #invalid { return Err(::ic_db::Error::Limit); })
     }
 
-    pub fn encode(&self, ident: &syn::Ident) -> TokenStream {
+    fn encode(&self, ident: &syn::Ident) -> TokenStream {
         self.encode_with(&quote!(&self.#ident))
     }
 
@@ -377,7 +377,7 @@ impl Field {
         }
     }
 
-    pub fn decode(&self, ident: &syn::Ident) -> TokenStream {
+    fn decode(&self, ident: &syn::Ident) -> TokenStream {
         let value = self.read_value();
 
         quote!(#ident: #value,)
@@ -651,4 +651,12 @@ impl Kind {
                 | Self::Scalar(Scalar::Subaccount)
         )
     }
+}
+
+pub(super) fn codecs<'a>(
+    fields: impl Iterator<Item = (&'a Field, &'a syn::Ident)>,
+) -> (Vec<TokenStream>, Vec<TokenStream>) {
+    fields
+        .map(|(field, id)| (field.encode(id), field.decode(id)))
+        .unzip()
 }

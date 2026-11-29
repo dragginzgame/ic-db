@@ -142,7 +142,7 @@ impl Registry {
             )));
         }
         self.prepare(source, target)?;
-        let code = self.assembly(source, target, None, |_| {})?;
+        let code = self.select_schema(source, None)?.emit(target, "");
         self.sealed = true;
         Ok(code)
     }
@@ -165,13 +165,7 @@ impl Registry {
         Ok(())
     }
 
-    fn assembly(
-        &self,
-        source: &str,
-        target: &str,
-        store: Option<&str>,
-        mut member: impl FnMut(&str),
-    ) -> Result<String, Error> {
+    fn select_schema(&self, source: &str, store: Option<&str>) -> Result<SelectedSchema, Error> {
         let prefix = format!("{source}::");
         let mut selected: Vec<_> = self
             .nodes
@@ -218,7 +212,20 @@ impl Registry {
             },
         )
         .map_err(|error| reference_error.unwrap_or(Error::Schema(error)))?;
-        let visibility = if store.is_some() { "pub " } else { "" };
+        Ok(SelectedSchema {
+            paths: selected.into_iter().map(|(path, _)| path).collect(),
+            fingerprint: schema.fingerprint(),
+        })
+    }
+}
+
+struct SelectedSchema {
+    paths: Vec<&'static str>,
+    fingerprint: [u8; 32],
+}
+
+impl SelectedSchema {
+    fn emit(&self, target: &str, visibility: &str) -> String {
         let mut code = String::from(
             "// Generated from the validated host schema; do not edit.\n\
             /// Obtain this root’s validated executable schema.\n",
@@ -229,8 +236,7 @@ impl Registry {
             ::std::thread_local! { static SCHEMA: ::ic_db::Schema = {\n\
             let schema = ::ic_db::Schema::new(&[\n",
         );
-        for (path, _) in selected {
-            member(path);
+        for path in &self.paths {
             // Paths came from module_path!/stringify! in compiled declarations.
             writeln!(code, "<{target}::{path} as ::ic_db::Entity>::SCHEMA,").unwrap();
         }
@@ -238,11 +244,11 @@ impl Registry {
         writeln!(
             code,
             "assert_eq!(schema.fingerprint(), {:?}, \"host/target schema mismatch\");",
-            schema.fingerprint()
+            self.fingerprint
         )
         .unwrap();
         code.push_str("schema\n}; }\nSCHEMA.with(::std::clone::Clone::clone)\n}\n");
-        Ok(code)
+        code
     }
 }
 

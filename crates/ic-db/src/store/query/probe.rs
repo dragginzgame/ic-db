@@ -106,32 +106,26 @@ fn point_members<'a>(
         Some(_) => return None,
     };
     let field = entity.fields[position].name;
-    let (seed_index, (seed, literals)) =
-        plan.clauses()
-            .zip(request.clauses())
-            .enumerate()
-            .find(|(_, (clause, _))| {
-                clause.len() > 1
-                    && clause.iter().all(|term| {
-                        term.position == position
-                            && term.comparison == Comparison::Eq
-                            && matches!(term.operand, TermOperand::Literal { .. })
-                    })
-            })?;
+    let (seed_index, seed) = plan.clauses().enumerate().find(|(_, clause)| {
+        clause.len() > 1
+            && clause.iter().all(|term| {
+                term.field.member.is_none()
+                    && term.field.position == position
+                    && term.comparison == Comparison::Eq
+                    && matches!(term.operand, TermOperand::Literal { .. })
+            })
+    })?;
     let fixed = super::order::transferred_equality(entity, request, field);
     let mut members: Vec<Candidate<'_, '_, '_>> = Vec::new();
-    for (term, predicate) in seed.iter().zip(literals) {
-        let TermOperand::Literal { bytes, absent } = &term.operand else {
-            return None;
-        };
-        let super::QueryOperand::Literal(value) = &predicate.operand else {
+    for term in seed {
+        let TermOperand::Literal { bytes, value } = &term.operand else {
             return None;
         };
         if fixed.is_some_and(|fixed| !super::equal_values(fixed, *value)) {
             continue;
         }
         let key = bytes.as_slice();
-        if *absent {
+        if *value == crate::IndexValue::Absent {
             // An admitted present-only index has no physical key for absence.
             plan.index.filter(|index| index.present_only)?;
             continue;
@@ -169,13 +163,14 @@ fn point_members<'a>(
             let mut needs_row = false;
             for (predicate, term) in clause.iter().zip(terms) {
                 // Same-field literal bounds already have the candidate's key framing.
-                let result = if term.position == position
+                let result = if term.field.member.is_none()
+                    && term.field.position == position
                     && term.comparison.is_relational()
-                    && let TermOperand::Literal { bytes, absent } = &term.operand
+                    && let TermOperand::Literal { bytes, value } = &term.operand
                 {
                     Some(term.comparison.accepts(
                         Some(candidate.key),
-                        (!absent).then_some(bytes.as_slice()),
+                        (*value != crate::IndexValue::Absent).then_some(bytes.as_slice()),
                         entity.fields[position].optional,
                     ))
                 } else {

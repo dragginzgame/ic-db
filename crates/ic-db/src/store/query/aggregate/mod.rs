@@ -744,7 +744,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
 
     fn select_aggregate_row_path(
         &self,
-        plan: &mut Plan<'static>,
+        plan: &mut Plan<'a>,
         probe: Option<MemberProbe>,
     ) -> Result<(), Error> {
         if plan.index.is_none() {
@@ -823,7 +823,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     fn group_count_plan<K: Value>(
         &self,
         input: CountInput<'_>,
-    ) -> Result<(Plan<'static>, Reducer), Error> {
+    ) -> Result<(Plan<'a>, Reducer), Error> {
         let mut plan = self.aggregate_plan(Some(K::definition()), true)?;
         let reducer = if let CountInput::Distinct(record) = input {
             let operand = admit_projection(E::SCHEMA, record)?;
@@ -893,7 +893,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         Ok((groups, page))
     }
 
-    fn count_plan(&self, output: Option<&TypeSchema>) -> Result<Plan<'static>, Error> {
+    fn count_plan(&self, output: Option<&TypeSchema>) -> Result<Plan<'a>, Error> {
         self.request
             .aggregate_plan(&self.db, E::SCHEMA, output, PlanOutput::ImmediateCount)
     }
@@ -902,7 +902,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         &self,
         output: Option<&TypeSchema>,
         group_output: bool,
-    ) -> Result<Plan<'static>, Error> {
+    ) -> Result<Plan<'a>, Error> {
         self.request.aggregate_plan(
             &self.db,
             E::SCHEMA,
@@ -914,7 +914,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     }
 }
 
-impl super::Request<'_> {
+impl<'a> super::Request<'a> {
     // Only a plain, bounded request can use entity metadata before planning.
     // Match every request field so new builder options require an explicit decision.
     fn is_plain_count(&self) -> bool {
@@ -957,7 +957,7 @@ impl super::Request<'_> {
         entity: &'static EntitySchema,
         output: Option<&TypeSchema>,
         kind: PlanOutput,
-    ) -> Result<Plan<'static>, Error> {
+    ) -> Result<Plan<'a>, Error> {
         if self.cursor.is_some()
             || self.distinct
             || ((self.order.is_some() || self.descending)
@@ -1095,6 +1095,8 @@ pub(super) enum Extremum {
     Max,
 }
 
+type Winner = (Vec<u8>, Vec<u8>);
+
 #[derive(Clone)]
 pub(super) enum Reducer {
     Keys(u8),
@@ -1111,7 +1113,7 @@ pub(super) enum Reducer {
     Extremum {
         position: usize,
         kind: Extremum,
-        selected: Option<(Vec<u8>, Vec<u8>)>,
+        selected: Option<Winner>,
     },
 }
 impl Reducer {

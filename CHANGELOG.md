@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.42.1] - Unreleased
+
+### 🔄 Changed
+
+- Canic-mounted qualification endpoints now use IC Wire 0.34.1.
+- Qualification uses Canic 0.282.0. Its endpoint dependency graph drops the registry copies of IC DB and its macros at 0.40.0.
+- Query execution reads typed operands from the admitted predicate. The records measurement canister shrank by 6,751 bytes. [Matched query costs](qualification/README.md#predicate-admission-after-0420)
+
 ## [0.42.0] - 2026-11-29
 
 ### ⚠️ Breaking

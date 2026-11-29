@@ -481,44 +481,49 @@ fn select_groups<'a, E: Entity>(
         let Some(value) = value else {
             continue;
         };
-        if value.len() > 64 {
-            return Err(message(Error::InvalidOperand));
+        let (measure, threshold) = group_threshold(select, value)?;
+        query = match measure {
+            Some(measure) => query.filter_summary(measure, comparison, threshold),
+            None => query.filter_groups(comparison, threshold),
+        };
+    }
+    if let Some(order) = group_order {
+        query = query.order_groups(order);
+    }
+
+    Ok(query)
+}
+
+fn group_threshold<'a>(
+    select: &str,
+    value: &'a str,
+) -> Result<(Option<SummaryMeasure>, ic_db::IndexValue<'a>), String> {
+    use ic_db::IndexValue;
+    fn parse<T: std::str::FromStr>(value: &str) -> Result<T, String> {
+        value.parse().map_err(|_| message(Error::InvalidOperand))
+    }
+    if value.len() > 64 {
+        return Err(message(Error::InvalidOperand));
+    }
+    let (measure, value) = match select {
+        "category,summary:amount" | "zone,summary:value" | "zone,summary:maybe" => {
+            let (name, threshold) = value
+                .split_once(':')
+                .ok_or("summary bound requires count:VALUE, sum:VALUE or avg:VALUE")?;
+            (Some(summary_measure(name)?), threshold)
         }
-        query = match select {
-            "category,summary:amount" | "zone,summary:value" | "zone,summary:maybe" => {
-                let (name, threshold) = value
-                    .split_once(':')
-                    .ok_or("summary bound requires count:VALUE, sum:VALUE or avg:VALUE")?;
-                let measure = summary_measure(name)?;
-                let invalid = |_| message(Error::InvalidOperand);
-                let operand = match measure {
-                    SummaryMeasure::Count => {
-                        ic_db::IndexValue::Nat64(threshold.parse().map_err(invalid)?)
-                    }
-                    SummaryMeasure::Sum if select == "category,summary:amount" => {
-                        ic_db::IndexValue::Nat128(threshold.parse().map_err(invalid)?)
-                    }
-                    SummaryMeasure::Sum | SummaryMeasure::Average => ic_db::IndexValue::Decimal(
-                        threshold
-                            .parse()
-                            .map_err(|_| message(Error::InvalidOperand))?,
-                    ),
-                };
-                query.filter_summary(measure, comparison, operand)
-            }
-            "entry_id,min:note" | "entry_id,max:note" => query.filter_groups(comparison, value),
-            "category,sum:amount" | "entry_id,sum:priority" => query.filter_groups(
-                comparison,
-                value
-                    .parse::<u128>()
-                    .map_err(|_| message(Error::InvalidOperand))?,
-            ),
-            "entry_id,sum:score" => query.filter_groups(
-                comparison,
-                value
-                    .parse::<i128>()
-                    .map_err(|_| message(Error::InvalidOperand))?,
-            ),
+        _ => (None, value),
+    };
+    let operand = match (select, measure) {
+        (_, Some(SummaryMeasure::Count)) => IndexValue::Nat64(parse(value)?),
+        ("category,summary:amount", Some(SummaryMeasure::Sum))
+        | ("category,sum:amount" | "entry_id,sum:priority", None) => {
+            IndexValue::Nat128(parse(value)?)
+        }
+        ("entry_id,sum:score", None) => IndexValue::Int128(parse(value)?),
+        ("entry_id,min:note" | "entry_id,max:note", None) => value.into(),
+        (_, Some(SummaryMeasure::Sum | SummaryMeasure::Average))
+        | (
             "zone,sum:value"
             | "zone,sum:maybe"
             | "zone,avg:value"
@@ -527,25 +532,12 @@ fn select_groups<'a, E: Entity>(
             | "zone,max:value"
             | "zone,min:maybe"
             | "zone,max:maybe"
-            | "category,avg:amount" => query.filter_groups(
-                comparison,
-                value
-                    .parse::<ic_db::Decimal>()
-                    .map_err(|_| message(Error::InvalidOperand))?,
-            ),
-            _ => query.filter_groups(
-                comparison,
-                value
-                    .parse::<u64>()
-                    .map_err(|_| message(Error::InvalidOperand))?,
-            ),
-        };
-    }
-    if let Some(order) = group_order {
-        query = query.order_groups(order);
-    }
-
-    Ok(query)
+            | "category,avg:amount",
+            None,
+        ) => IndexValue::Decimal(parse(value)?),
+        (_, None) => IndexValue::Nat64(parse(value)?),
+    };
+    Ok((measure, operand))
 }
 
 ///

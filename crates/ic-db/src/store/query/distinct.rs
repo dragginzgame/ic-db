@@ -141,7 +141,7 @@ pub(super) fn admit(
         let mut remaining = varying;
         let mut prefix_len = 0;
         while remaining != 0 {
-            let field = order.get(prefix_len).ok_or(Error::InvalidQuery)?;
+            let field = order.get(prefix_len).ok_or(Error::InvalidQuery)?.field;
             let parent = entity.fields[field.position].name;
             let covered = if let Some(member) = field.member {
                 equal_peers(entity, request, |source| {

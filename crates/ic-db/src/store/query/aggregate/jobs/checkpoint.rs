@@ -19,8 +19,11 @@ impl Accumulator<'_> {
             // Threshold evaluation is synchronous-only and has no admitted durable payload.
             Self::Until(_) => Err(Error::InvalidQuery),
             Self::Groups(groups) => groups.restore(entity, record),
-            Self::Scalar(reducer @ Reducer::Extremum { .. }) => {
-                reducer.restore_extremum(entity, record.count, &record.state)
+            Self::Scalar(Reducer::Extremum {
+                position, selected, ..
+            }) => {
+                *selected = restore_winner(&entity.fields[*position], record.count, &record.state)?;
+                Ok(())
             }
             Self::Scalar(Reducer::Distinct {
                 mask,
@@ -68,42 +71,32 @@ impl Accumulator<'_> {
         })
     }
 }
-impl Reducer {
-    fn restore_extremum(
-        &mut self,
-        entity: &EntitySchema,
-        count: u64,
-        bytes: &[u8],
-    ) -> Result<(), Error> {
-        let Self::Extremum {
-            position, selected, ..
-        } = self
-        else {
-            return Err(Error::InvalidQuery);
-        };
-        *selected = match count {
-            0 if bytes.is_empty() => None,
-            1 => {
-                let field = &entity.fields[*position];
-                let mut reader = Decoder::new(bytes)?;
-                if field.optional && !reader.boolean()? {
-                    return Err(Error::Corrupt);
-                }
-                let value = IndexValue::read(&mut reader, field.value)?;
-                reader.finish()?;
-                let key = value.component(field.optional);
-                if key.len() > MAX_COMPARISON_KEY {
-                    return Err(Error::Corrupt);
-                }
-
-                Some((key, bytes.to_vec()))
+fn restore_winner(
+    field: &crate::FieldSchema,
+    count: u64,
+    bytes: &[u8],
+) -> Result<Option<super::super::Winner>, Error> {
+    Ok(match count {
+        0 if bytes.is_empty() => None,
+        1 => {
+            let mut reader = Decoder::new(bytes)?;
+            if field.optional && !reader.boolean()? {
+                return Err(Error::Corrupt);
             }
-            _ => return Err(Error::Corrupt),
-        };
+            let value = IndexValue::read(&mut reader, field.value)?;
+            reader.finish()?;
+            let key = value.component(field.optional);
+            if key.len() > MAX_COMPARISON_KEY {
+                return Err(Error::Corrupt);
+            }
 
-        Ok(())
-    }
+            Some((key, bytes.to_vec()))
+        }
+        _ => return Err(Error::Corrupt),
+    })
+}
 
+impl Reducer {
     fn restore_group(
         &mut self,
         reader: &mut Decoder<'_>,
@@ -127,7 +120,9 @@ impl Reducer {
 
                 Ok(seen.len() as u64)
             }
-            Self::Extremum { position, .. } => {
+            Self::Extremum {
+                position, selected, ..
+            } => {
                 let present = reader.boolean()?;
                 if !present && !entity.fields[*position].optional {
                     return Err(Error::Corrupt);
@@ -138,7 +133,7 @@ impl Reducer {
                     &[]
                 };
                 let count = u64::from(present);
-                self.restore_extremum(entity, count, winner)?;
+                *selected = restore_winner(&entity.fields[*position], count, winner)?;
 
                 Ok(count)
             }
