@@ -399,7 +399,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// # Panics
     /// Supplier corruption traps without repair.
     pub fn min<R: Value>(self) -> Result<Aggregate<Option<R>>, Error> {
-        observe!(query, { self.extremum(false) })
+        observe!(query, { self.extremum(Extremum::Min) })
     }
 
     /// Maximum present value, with the same types, bounds and empty-input behavior
@@ -409,22 +409,19 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// # Panics
     /// Supplier corruption traps without repair.
     pub fn max<R: Value>(self) -> Result<Aggregate<Option<R>>, Error> {
-        observe!(query, { self.extremum(true) })
+        observe!(query, { self.extremum(Extremum::Max) })
     }
 
-    fn extremum<R: Value>(self, maximum: bool) -> Result<Aggregate<Option<R>>, Error> {
-        let (plan, reducer) = self.extremum_plan::<R>(maximum)?;
+    fn extremum<R: Value>(self, kind: Extremum) -> Result<Aggregate<Option<R>>, Error> {
+        let (plan, reducer) = self.extremum_plan::<R>(kind)?;
 
         self.scalar_value(plan, reducer)
     }
 
-    fn extremum_plan<R: Value>(&self, maximum: bool) -> Result<(Plan<'a>, Reducer), Error> {
+    fn extremum_plan<R: Value>(&self, kind: Extremum) -> Result<(Plan<'a>, Reducer), Error> {
         let plan = self.aggregate_plan(Some(R::definition()), false)?;
-        let reducer = Reducer::extremum(
-            E::SCHEMA,
-            plan.projection.ok_or(Error::InvalidQuery)?,
-            maximum,
-        )?;
+        let reducer =
+            Reducer::extremum(E::SCHEMA, plan.projection.ok_or(Error::InvalidQuery)?, kind)?;
 
         Ok((plan, reducer))
     }
@@ -458,7 +455,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// # Panics
     /// Supplier corruption traps without repair.
     pub fn group_min<K: Value, R: Value>(self) -> Result<Aggregate<Vec<GroupValue<K, R>>>, Error> {
-        observe!(query, { self.group_extrema(false) })
+        observe!(query, { self.group_extrema(Extremum::Min) })
     }
 
     /// Maximum present operand per group, with the contract of [`Self::group_min`].
@@ -467,25 +464,25 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// # Panics
     /// Supplier corruption traps without repair.
     pub fn group_max<K: Value, R: Value>(self) -> Result<Aggregate<Vec<GroupValue<K, R>>>, Error> {
-        observe!(query, { self.group_extrema(true) })
+        observe!(query, { self.group_extrema(Extremum::Max) })
     }
 
     fn group_extrema<K: Value, R: Value>(
         self,
-        maximum: bool,
+        kind: Extremum,
     ) -> Result<Aggregate<Vec<GroupValue<K, R>>>, Error> {
-        let (plan, initial) = self.group_extremum_plan::<K, R>(maximum)?;
+        let (plan, initial) = self.group_extremum_plan::<K, R>(kind)?;
 
         self.group_values(plan, initial)
     }
 
     fn group_extremum_plan<K: Value, R: Value>(
         &self,
-        maximum: bool,
+        kind: Extremum,
     ) -> Result<(Plan<'a>, Reducer), Error> {
         let mut plan = self.aggregate_plan(Some(K::definition()), true)?;
         let operand = admit_projection(E::SCHEMA, R::definition())?;
-        let initial = Reducer::extremum(E::SCHEMA, operand, maximum)?;
+        let initial = Reducer::extremum(E::SCHEMA, operand, kind)?;
         plan.selected |= operand;
 
         Ok((plan, initial))
@@ -1092,6 +1089,12 @@ impl Accumulator<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Extremum {
+    Min,
+    Max,
+}
+
 #[derive(Clone)]
 pub(super) enum Reducer {
     Keys(u8),
@@ -1107,7 +1110,7 @@ pub(super) enum Reducer {
     },
     Extremum {
         position: usize,
-        maximum: bool,
+        kind: Extremum,
         selected: Option<(Vec<u8>, Vec<u8>)>,
     },
 }
@@ -1120,7 +1123,7 @@ impl Reducer {
         }
     }
 
-    fn extremum(entity: &EntitySchema, mask: u32, maximum: bool) -> Result<Self, Error> {
+    fn extremum(entity: &EntitySchema, mask: u32, kind: Extremum) -> Result<Self, Error> {
         if mask.count_ones() != 1 {
             return Err(Error::InvalidQuery);
         }
@@ -1131,7 +1134,7 @@ impl Reducer {
 
         Ok(Self::Extremum {
             position,
-            maximum,
+            kind,
             selected: None,
         })
     }
@@ -1192,7 +1195,7 @@ impl Reducer {
             }
             Self::Extremum {
                 position,
-                maximum,
+                kind,
                 selected,
             } => {
                 let value = values[*position];
@@ -1205,7 +1208,7 @@ impl Reducer {
                     return Err(Error::Limit);
                 }
                 if selected.as_ref().is_none_or(|(old, _)| {
-                    if *maximum {
+                    if matches!(kind, Extremum::Max) {
                         scratch.as_slice() > old.as_slice()
                     } else {
                         scratch.as_slice() < old.as_slice()

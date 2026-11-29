@@ -137,6 +137,10 @@ impl DatabaseSession {
         self.0.try_borrow().map_err(|_| Error::BorrowConflict)
     }
 
+    fn query_source(&self) -> crate::store::QuerySource<'static, ic_storage::DefaultMemoryImpl> {
+        crate::store::QuerySource::Session(self.0.clone())
+    }
+
     fn write(&self) -> Result<RefMut<'_, Database>, Error> {
         self.0.try_borrow_mut().map_err(|_| Error::BorrowConflict)
     }
@@ -147,7 +151,7 @@ impl DatabaseSession {
     /// only its predicate and cursor inputs.
     #[must_use]
     pub fn query<'a, E: Entity>(&self) -> Query<'a, E> {
-        Query::from_session(self.0.clone())
+        Query::new(self.query_source())
     }
 
     /// Read an owned entity by primary key, releasing the borrow before returning.
@@ -163,7 +167,7 @@ impl DatabaseSession {
         &self,
         keys: &[impl Copy + Into<crate::Id<E>>],
     ) -> crate::GetMany<'static, E> {
-        crate::GetMany::from_session(self.0.clone(), keys)
+        crate::GetMany::new(self.query_source(), keys)
     }
 
     /// Look up an owned row using a generated unique key, such as

@@ -15,6 +15,7 @@ use ic_storage::{
 pub use maintenance::{
     CopyStatus, CopyStep, Maintenance, RetiredSource, SchemaCopy, SchemaTransition,
 };
+pub(crate) use query::QuerySource;
 pub use query::{
     Aggregate, AggregateJobs, Column, Comparison, GetMany, GroupCount, GroupCursor, GroupOrder,
     GroupPage, GroupSummaries, GroupSummary, GroupSummaryPage, GroupValue, JobHandle, JobOutcome,

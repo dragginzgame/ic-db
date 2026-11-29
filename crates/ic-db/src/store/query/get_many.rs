@@ -3,7 +3,6 @@
 use super::{Database, Projection, QuerySource, SelectColumns, Selection};
 use crate::{Entity, EntitySchema, Error, Id, IndexValue, PrimaryKey, primary::RowKey};
 use ic_storage::{DefaultMemoryImpl, Memory};
-use std::{cell::RefCell, rc::Rc};
 
 /// A bulk lookup that reads whole rows by default. Call `select` for individual columns.
 #[must_use = "call fetch to execute the lookup"]
@@ -35,20 +34,13 @@ impl<M: Memory> Database<M> {
 }
 
 impl<'a, E: Entity, M: Memory> GetMany<'a, E, M> {
-    fn new(db: QuerySource<'a, M>, keys: &[impl Copy + Into<Id<E>>]) -> Self {
+    pub(crate) fn new(db: QuerySource<'a, M>, keys: &[impl Copy + Into<Id<E>>]) -> Self {
         let keys = if keys.len() <= u32::BITS as usize {
             Ok(keys.iter().map(|&key| key.into().key()).collect())
         } else {
             Err(Error::Limit)
         };
         Self { db, keys }
-    }
-
-    pub(crate) fn from_session(
-        db: Rc<RefCell<Database<M>>>,
-        keys: &[impl Copy + Into<Id<E>>],
-    ) -> Self {
-        Self::new(QuerySource::Session(db), keys)
     }
 
     /// Read the entity at each supplied key. Unknown keys yield `None`.

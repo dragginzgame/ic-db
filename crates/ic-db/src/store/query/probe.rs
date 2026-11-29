@@ -14,6 +14,17 @@ pub(super) enum MemberProbe {
     ValidateRows,
 }
 
+struct Candidate<'a, 'r, 'v> {
+    key: &'a [u8],
+    value: &'r crate::IndexValue<'v>,
+    needs_row: bool,
+}
+
+struct ProbeKey<'a> {
+    components: [&'a [u8]; 3],
+    needs_row: bool,
+}
+
 pub(super) fn probe_members<M: Memory>(
     source: &super::QuerySource<'_, M>,
     entity: &EntitySchema,
@@ -29,7 +40,11 @@ pub(super) fn probe_members<M: Memory>(
     let mut count = 0;
     let mut examined = 0;
     let mut fetched = 0;
-    for (components, needs_row) in members {
+    for ProbeKey {
+        components,
+        needs_row,
+    } in members
+    {
         examined += 1;
         let key = crate::store_key::StoreKey::new(components.concat())?;
         if needs_row || mode == MemberProbe::ValidateRows {
@@ -72,7 +87,7 @@ fn point_members<'a>(
     plan: &'a Plan<'_>,
     request: &Request<'_>,
     allow_row_checks: bool,
-) -> Option<impl ExactSizeIterator<Item = ([&'a [u8]; 3], bool)>> {
+) -> Option<impl ExactSizeIterator<Item = ProbeKey<'a>>> {
     if plan.terms.len() < 2 {
         return None;
     }
@@ -104,7 +119,7 @@ fn point_members<'a>(
                     })
             })?;
     let fixed = super::order::transferred_equality(entity, request, field);
-    let mut members = Vec::new();
+    let mut members: Vec<Candidate<'_, '_, '_>> = Vec::new();
     for (term, predicate) in seed.iter().zip(literals) {
         let TermOperand::Literal { bytes, absent } = &term.operand else {
             return None;
@@ -128,18 +143,25 @@ fn point_members<'a>(
             continue;
         }
         // Keep physical key order so existence stops at the same first candidate as a scan.
-        if let Err(at) = members.binary_search_by_key(&key, |&(existing, _, _)| existing) {
-            members.insert(at, (key, value, false));
+        if let Err(at) = members.binary_search_by_key(&key, |candidate| candidate.key) {
+            members.insert(
+                at,
+                Candidate {
+                    key,
+                    value,
+                    needs_row: false,
+                },
+            );
         }
     }
     for (i, (clause, terms)) in request.clauses().zip(plan.clauses()).enumerate() {
         if i == seed_index {
             continue;
         }
-        members.retain_mut(|(key, value, unresolved)| {
+        members.retain_mut(|candidate| {
             let lookup = |name: &str| {
                 if name == field {
-                    Some(**value)
+                    Some(*candidate.value)
                 } else {
                     super::order::fixed_prefix_value(entity, request, plan, name)
                 }
@@ -152,7 +174,7 @@ fn point_members<'a>(
                     && let TermOperand::Literal { bytes, absent } = &term.operand
                 {
                     Some(term.comparison.accepts(
-                        Some(key),
+                        Some(candidate.key),
                         (!absent).then_some(bytes.as_slice()),
                         entity.fields[position].optional,
                     ))
@@ -166,14 +188,14 @@ fn point_members<'a>(
                 }
             }
             // A later mandatory clause may still exclude a candidate that needs its row.
-            *unresolved |= needs_row;
+            candidate.needs_row |= needs_row;
             needs_row
         });
     }
     if members.len() > request.work {
         return None;
     }
-    if members.iter().any(|(_, _, unresolved)| *unresolved) {
+    if members.iter().any(|candidate| candidate.needs_row) {
         if !allow_row_checks {
             return None;
         }
@@ -183,8 +205,11 @@ fn point_members<'a>(
             members.clear();
         }
     }
-    Some(members.into_iter().map(move |(key, _, unresolved)| {
-        let suffix = if repeat_owner { key } else { &[] };
-        ([plan.prefix.as_slice(), key, suffix], unresolved)
+    Some(members.into_iter().map(move |candidate| {
+        let suffix = if repeat_owner { candidate.key } else { &[] };
+        ProbeKey {
+            components: [plan.prefix.as_slice(), candidate.key, suffix],
+            needs_row: candidate.needs_row,
+        }
     }))
 }

@@ -1226,6 +1226,29 @@ canister `C`. The host can mount the roster once with `CanisterSession::<Hub>::t
 Its callback receives each declared store and returns the corresponding admitted
 `DatabaseSession`. Propagate attachment failure as a lifecycle trap during installation.
 
+### Mount an application-owned schema on host leases
+
+The application and its schema crate select the same IC DB version. The host admits stable keys and
+grants an exclusive IC Storage lease for each key. On install it also supplies a fresh nonzero
+16-byte incarnation for each store. Both sides must agree on the IC Storage lease type.
+With a Canic host, allocation grants and incarnation policy belong in the host.
+
+Call `CanisterSession::<Hub>::try_attach` from the application. For each descriptor, request
+the lease for `store.key` and evaluate `(store.schema)()`. On install, pass the lease, schema and
+incarnation to `Database::create`. On upgrade, pass the lease and schema to `Database::open`.
+Wrap each admitted database in `DatabaseSession::new` and retain the returned canister session
+only after the full roster succeeds. Propagate a missing lease or schema refusal. A lifecycle
+trap rolls back earlier creates in the same IC message.
+
+Run the [application mount example](qualification/experiments/schema-owner/consumer/examples/application_mount/main.rs)
+from the repository root. It inserts an audit event, drops the session, and reads it back by
+both primary key and unique revision index after reopening. The [fixture host](qualification/experiments/schema-owner/consumer/examples/application_mount/host.rs)
+uses IC Storage directly.
+
+```sh
+cargo run --locked --manifest-path qualification/Cargo.toml -p ic-db-schema-owner-consumer --example application_mount
+```
+
 Application operations then take one canister session:
 
 ```rust

@@ -92,6 +92,84 @@ pub struct GroupBounds {
     pub group_max: Option<String>,
 }
 
+/// Actions in the fixed local migration demonstration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "u8")]
+pub enum MigrationAction {
+    /// Seed the source database.
+    Seed,
+    /// Freeze ordinary source access.
+    Freeze,
+    /// Copy a bounded batch.
+    Copy,
+    /// Validate the target.
+    Validate,
+    /// Publish the validated target.
+    Publish,
+    /// Clean up the retired source.
+    Cleanup,
+    /// Read the published target.
+    ReadTarget,
+    /// Read the source.
+    ReadSource,
+    /// Refuse an unknown fixture action without touching backing.
+    Unknown,
+}
+
+// The fixture takes one raw byte, including invalid actions above the Postcard
+// single-byte varint range. Preserve its ordinary error reply for those callers.
+impl From<u8> for MigrationAction {
+    fn from(value: u8) -> Self {
+        [
+            Self::Seed,
+            Self::Freeze,
+            Self::Copy,
+            Self::Validate,
+            Self::Publish,
+            Self::Cleanup,
+            Self::ReadTarget,
+            Self::ReadSource,
+        ]
+        .get(usize::from(value))
+        .copied()
+        .unwrap_or(Self::Unknown)
+    }
+}
+
+/// Ordering accepted by the local fixture for completed groups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "console", derive(clap::ValueEnum))]
+pub enum FixtureGroupOrder {
+    /// The `key` ordering.
+    Key,
+    /// The `key-desc` ordering.
+    KeyDesc,
+    /// The `first` ordering.
+    First,
+    /// The `asc` ordering.
+    Asc,
+    /// The `desc` ordering.
+    Desc,
+    /// The `count:asc` ordering.
+    #[cfg_attr(feature = "console", value(name = "count:asc"))]
+    CountAsc,
+    /// The `count:desc` ordering.
+    #[cfg_attr(feature = "console", value(name = "count:desc"))]
+    CountDesc,
+    /// The `sum:asc` ordering.
+    #[cfg_attr(feature = "console", value(name = "sum:asc"))]
+    SumAsc,
+    /// The `sum:desc` ordering.
+    #[cfg_attr(feature = "console", value(name = "sum:desc"))]
+    SumDesc,
+    /// The `avg:asc` ordering.
+    #[cfg_attr(feature = "console", value(name = "avg:asc"))]
+    AvgAsc,
+    /// The `avg:desc` ordering.
+    #[cfg_attr(feature = "console", value(name = "avg:desc"))]
+    AvgDesc,
+}
+
 /// Options carried together by the query endpoint.
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
 pub struct QueryOptions {
@@ -100,7 +178,7 @@ pub struct QueryOptions {
     /// Lower and upper group bounds.
     pub group_bounds: GroupBounds,
     /// Group ordering.
-    pub group_order: Option<String>,
+    pub group_order: Option<FixtureGroupOrder>,
     /// Row predicates.
     pub filters: RowFilters,
 }
@@ -307,7 +385,7 @@ pub struct RetainedSelection {
     /// Inclusive lower and upper group bounds.
     pub group_bounds: GroupBounds,
     /// Completed-group order.
-    pub group_order: Option<String>,
+    pub group_order: Option<FixtureGroupOrder>,
     /// Row predicates.
     pub filters: RowFilters,
     /// Input fields and overall descending flag.

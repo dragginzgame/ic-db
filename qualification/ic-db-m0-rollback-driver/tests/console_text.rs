@@ -1,6 +1,7 @@
 //! Console group selection uses the same typed semantics in both execution modes.
 
 use ic_db_m0_rollback_driver::instance;
+use ic_db_qualification_transport::FixtureGroupOrder;
 use ic_db_qualification_transport::{ByteBuf, ConsolePage, PayloadFilters, RowFilters};
 mod wire_frame;
 
@@ -63,7 +64,12 @@ async fn text_bounds_preserve_exact_values_and_retained_progress() {
                 128_u32,
                 4096_u32,
                 select,
-                (false, (lower, upper), Some("key"), RowFilters::default()),
+                (
+                    false,
+                    (lower, upper),
+                    Some(FixtureGroupOrder::Key),
+                    RowFilters::default(),
+                ),
             );
             let before = pic.get_stable_memory(canister).await;
             let reply = pic
@@ -88,7 +94,7 @@ async fn text_bounds_preserve_exact_values_and_retained_progress() {
                 (None::<u64>, None::<u64>, None::<u64>),
                 3_u32,
                 (lower, upper),
-                Some("key"),
+                Some(FixtureGroupOrder::Key),
                 RowFilters::default(),
                 (Vec::<String>::new(), false),
             );
@@ -230,7 +236,7 @@ async fn descending_group_keys_survive_upgrade_and_page_in_selected_order() {
             (
                 false,
                 (None::<String>, None::<String>),
-                Some("key-desc"),
+                Some(FixtureGroupOrder::KeyDesc),
                 RowFilters::default(),
             ),
         );
@@ -260,7 +266,7 @@ async fn descending_group_keys_survive_upgrade_and_page_in_selected_order() {
         (None::<u64>, None::<u64>, None::<u64>),
         2_u32,
         (None::<String>, None::<String>),
-        Some("key-desc"),
+        Some(FixtureGroupOrder::KeyDesc),
         RowFilters::default(),
         (Vec::<String>::new(), false),
     );
@@ -317,7 +323,7 @@ async fn descending_group_keys_survive_upgrade_and_page_in_selected_order() {
                 .await
                 .unwrap();
             let mut changed = selection.clone();
-            changed.5 = Some("key");
+            changed.5 = Some(FixtureGroupOrder::Key);
             let request = (&changed, &handle, sequence, 2_u32, 4096_u32, 1_u32, &cursor);
             let before = pic.get_stable_memory(canister).await;
             let reply = pic

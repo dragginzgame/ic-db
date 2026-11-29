@@ -1,6 +1,7 @@
 //! Retained filters, Decimal rounding and Blob results through the console across upgrades.
 
 use ic_db_qualification_transport::ByteBuf;
+use ic_db_qualification_transport::FixtureGroupOrder;
 mod wire_call;
 
 use ic_db_m0_rollback_driver::{instance, upgrade_stopped};
@@ -97,12 +98,12 @@ async fn distinct_keys_page_past_32_after_upgrade() {
         .unwrap();
     for (order, reverse_input) in [
         (None, false),
-        (Some("key-desc"), false),
-        (Some("first"), false),
-        (Some("first"), true),
+        (Some(FixtureGroupOrder::KeyDesc), false),
+        (Some(FixtureGroupOrder::First), false),
+        (Some(FixtureGroupOrder::First), true),
     ] {
         let selection = Selection {
-            group_order: order.map(str::to_owned),
+            group_order: order,
             order: if reverse_input {
                 (vec!["category".into()], true)
             } else {
@@ -144,7 +145,7 @@ async fn distinct_keys_page_past_32_after_upgrade() {
             .unwrap();
             sequence = step.sequence;
             if step.phase.label() == "Running" {
-                if order == Some("first") && sequence == 1 {
+                if order == Some(FixtureGroupOrder::First) && sequence == 1 {
                     upgrade_stopped(pic, canister, wasm.clone(), vec![], None)
                         .await
                         .unwrap();
@@ -179,9 +180,9 @@ async fn distinct_keys_page_past_32_after_upgrade() {
         if reverse_input {
             // IDs 80 through 41 encounter amount 0 first, then 39 down to 1.
             expected[1..].reverse();
-        } else if order == Some("first") {
+        } else if order == Some(FixtureGroupOrder::First) {
             expected.rotate_left(1); // First matched ID is 1; amount 0 first occurs at ID 40.
-        } else if order == Some("key-desc") {
+        } else if order == Some(FixtureGroupOrder::KeyDesc) {
             expected.reverse();
         }
         assert_eq!(output, expected);
@@ -317,7 +318,7 @@ async fn completed_distinct_single_key_page_cost_by_cardinality() {
     pic.add_cycles(canister, 3_000_000_000_000).await;
     pic.install_canister(canister, wasm, vec![], None).await;
     let selection = Selection {
-        group_order: Some("first".into()),
+        group_order: Some(FixtureGroupOrder::First),
         ..retained_selection("Entry", "distinct:amount")
     };
     let mut populated = 0;

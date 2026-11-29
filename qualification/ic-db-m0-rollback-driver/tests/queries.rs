@@ -1,6 +1,7 @@
 //! Fluent query pages remain bounded and resume across upgrades in real Wasm.
 
 use ic_db_m0_rollback_driver::instance;
+use ic_db_qualification_transport::FixtureGroupOrder;
 use ic_db_qualification_transport::{
     ByteBuf, ComparisonFilter, ConsolePage, FilterComparison, RowFilters,
 };
@@ -819,51 +820,52 @@ async fn sparse_fluent_pages_retry_and_reopen() {
         wire_frame::response::<Result<Page, u8>>(95, &reply)
     };
     let before = pic.get_stable_memory(canister).await;
-    let selected =
-        async |request: ConsoleRequest<'_>, group_min: Option<&str>, group_order: Option<&str>| {
-            let (
-                entity,
-                cursor,
-                limit,
-                min,
-                category,
-                entry_id,
-                order,
-                desc,
-                work,
-                bytes,
-                select,
+    let selected = async |request: ConsoleRequest<'_>,
+                          group_min: Option<&str>,
+                          group_order: Option<FixtureGroupOrder>| {
+        let (
+            entity,
+            cursor,
+            limit,
+            min,
+            category,
+            entry_id,
+            order,
+            desc,
+            work,
+            bytes,
+            select,
+            distinct,
+        ) = request;
+        let request = (
+            entity,
+            cursor,
+            limit,
+            (min, category, entry_id),
+            order,
+            desc,
+            work,
+            bytes,
+            select,
+            (
                 distinct,
-            ) = request;
-            let request = (
-                entity,
-                cursor,
-                limit,
-                (min, category, entry_id),
-                order,
-                desc,
-                work,
-                bytes,
-                select,
-                (
-                    distinct,
-                    (group_min, None::<&str>),
-                    group_order,
-                    RowFilters::default(),
-                ),
-            );
-            let reply = pic
-                .query_call(
-                    canister,
-                    canister,
-                    "query",
-                    wire_frame::request(3, &request),
-                )
-                .await
-                .unwrap();
+                (group_min, None::<&str>),
+                group_order,
+                RowFilters::default(),
+            ),
+        );
+        let reply = pic
+            .query_call(
+                canister,
+                canister,
+                "query",
+                wire_frame::request(3, &request),
+            )
+            .await
+            .unwrap();
 
-            wire_frame::response::<Result<ConsolePage, String>>(3, &reply)
-        };
+        wire_frame::response::<Result<ConsolePage, String>>(3, &reply)
+    };
     let console = async |request: ConsoleRequest<'_>| selected(request, None, None).await;
     let complete_distinct = async |limit, work, bytes, descending| {
         console((
@@ -945,9 +947,13 @@ async fn sparse_fluent_pages_retry_and_reopen() {
         "category,min:amount",
         false,
     );
-    let selected_groups = selected(ordered_request.clone(), Some("15"), Some("desc"))
-        .await
-        .unwrap();
+    let selected_groups = selected(
+        ordered_request.clone(),
+        Some("15"),
+        Some(FixtureGroupOrder::Desc),
+    )
+    .await
+    .unwrap();
     assert_eq!(selected_groups.page.rows, [vec!["0", "20"]]);
     assert_eq!(
         (selected_groups.examined, selected_groups.output_bytes),
@@ -967,13 +973,17 @@ async fn sparse_fluent_pages_retry_and_reopen() {
             .await
             .is_err()
     );
-    let ascending = selected(ordered_request.clone(), None, Some("asc"))
+    let ascending = selected(ordered_request.clone(), None, Some(FixtureGroupOrder::Asc))
         .await
         .unwrap();
     assert_eq!(ascending.page.rows, [vec!["1", "11"]]);
     let mut row_request = ordered_request.clone();
     row_request.10 = "full";
-    assert!(selected(row_request, None, Some("key")).await.is_err());
+    assert!(
+        selected(row_request, None, Some(FixtureGroupOrder::Key))
+            .await
+            .is_err()
+    );
     let distinct = async |cursor: Option<Vec<u8>>,
                           work: u32,
                           bytes: u32,
@@ -1139,12 +1149,16 @@ async fn sparse_fluent_pages_retry_and_reopen() {
         "category,sum:amount",
         false,
     );
-    let selected_sum = selected(sum_request.clone(), Some("100"), Some("desc"))
-        .await
-        .unwrap();
+    let selected_sum = selected(
+        sum_request.clone(),
+        Some("100"),
+        Some(FixtureGroupOrder::Desc),
+    )
+    .await
+    .unwrap();
     assert_eq!(selected_sum.page.rows, [vec!["0", "120"]]);
     assert_eq!(
-        selected(sum_request.clone(), None, Some("asc"))
+        selected(sum_request.clone(), None, Some(FixtureGroupOrder::Asc))
             .await
             .unwrap()
             .page
@@ -1359,7 +1373,7 @@ async fn sparse_fluent_pages_retry_and_reopen() {
         distinct_groups
     );
     assert_eq!(
-        selected(ordered_request, Some("15"), Some("desc"))
+        selected(ordered_request, Some("15"), Some(FixtureGroupOrder::Desc))
             .await
             .unwrap(),
         selected_groups
@@ -1369,7 +1383,7 @@ async fn sparse_fluent_pages_retry_and_reopen() {
         grouped_sum
     );
     assert_eq!(
-        selected(sum_request, Some("100"), Some("desc"))
+        selected(sum_request, Some("100"), Some(FixtureGroupOrder::Desc))
             .await
             .unwrap(),
         selected_sum
@@ -1562,7 +1576,9 @@ async fn decimal_aggregates_preserve_scale_rounding_and_upgrade_behavior() {
             (
                 false,
                 (minimum, None::<&str>),
-                select.starts_with("zone,").then_some("desc"),
+                select
+                    .starts_with("zone,")
+                    .then_some(FixtureGroupOrder::Desc),
                 RowFilters::default(),
             ),
         );

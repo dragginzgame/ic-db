@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.42.0] - Unreleased
+
+### ⚠️ Breaking
+
+- Rebuild the local console and its fixture together. Rust callers supplying a group order in a query or retained selection now pass `FixtureGroupOrder`. The CLI accepts the existing flag spellings.
+
+### 🔄 Changed
+
+- The console fixture compiles only the selectors supported by each entity. Its ordinary records Wasm shrank by 119,508 bytes. [Size and query measurements](qualification/README.md#console-selector-cleanup-after-0410)
+
+### 📚 Documentation
+
+- Added an executable application-owned mount example and regression coverage for indexed reopen, missing leases and incompatible schemas. [#38 Qualify application-owned schema attachment to host-provided storage leases](https://github.com/dragginzgame/ic-db/issues/38)
+
 ## [0.41.0] - 2026-11-29
 
 ### ⚠️ Breaking

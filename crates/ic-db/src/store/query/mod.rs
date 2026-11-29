@@ -794,7 +794,7 @@ pub(super) fn source_page<M: Memory>(
     execute(map, entity, &request, &plan, None)
 }
 
-enum QuerySource<'a, M: Memory> {
+pub(crate) enum QuerySource<'a, M: Memory> {
     Direct(&'a Database<M>),
     Session(Rc<RefCell<Database<M>>>),
 }
@@ -843,14 +843,10 @@ impl<M: Memory> Database<M> {
     }
 }
 impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
-    pub(crate) fn from_session(db: Rc<RefCell<Database<M>>>) -> Self {
-        Self::new(QuerySource::Session(db))
-    }
-
     // Keep construction, filter and order_by out of the caller. These builders
     // can share Wasm across entities since none of them reads E::SCHEMA.
     #[inline(never)]
-    fn new(db: QuerySource<'a, M>) -> Self {
+    pub(crate) fn new(db: QuerySource<'a, M>) -> Self {
         Self {
             db,
             request: Request::default(),

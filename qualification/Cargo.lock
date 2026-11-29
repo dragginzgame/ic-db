@@ -235,7 +235,7 @@ dependencies = [
  "ic-auth-wire",
  "ic-blob-storage",
  "ic-blob-storage-wire",
- "ic-db 0.40.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "ic-db 0.40.0",
  "ic-entropy 0.7.2",
  "ic-jobs",
  "ic-logging",
@@ -957,12 +957,15 @@ dependencies = [
 
 [[package]]
 name = "ic-db"
-version = "0.41.0"
+version = "0.40.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96aaeafe7785ac879fcbb93343fc4ffefee2a96aacd5b820dce2126688a396eb"
 dependencies = [
- "ctor",
  "ethnum",
  "getrandom 0.4.3",
- "ic-db-macros 0.41.0",
+ "ic-db-macros 0.40.0",
+ "ic-logging",
+ "ic-metrics",
  "ic-platform-runtime 0.23.29",
  "ic-platform-types 0.21.6",
  "ic-storage 0.80.6",
@@ -974,15 +977,12 @@ dependencies = [
 
 [[package]]
 name = "ic-db"
-version = "0.40.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96aaeafe7785ac879fcbb93343fc4ffefee2a96aacd5b820dce2126688a396eb"
+version = "0.41.0"
 dependencies = [
+ "ctor",
  "ethnum",
  "getrandom 0.4.3",
- "ic-db-macros 0.40.0 (registry+https://github.com/rust-lang/crates.io-index)",
- "ic-logging",
- "ic-metrics",
+ "ic-db-macros 0.41.0",
  "ic-platform-runtime 0.23.29",
  "ic-platform-types 0.21.6",
  "ic-storage 0.80.6",
@@ -1115,7 +1115,9 @@ dependencies = [
 
 [[package]]
 name = "ic-db-macros"
-version = "0.41.0"
+version = "0.40.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4dfd0381f499c62d2a68607b1d508a50623bc371e19a3588e01d4c492e8c7943"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1124,9 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "ic-db-macros"
-version = "0.40.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4dfd0381f499c62d2a68607b1d508a50623bc371e19a3588e01d4c492e8c7943"
+version = "0.41.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1163,6 +1163,7 @@ dependencies = [
  "ic-db-qualification-transport",
  "ic-db-schema-owner-producer",
  "ic-platform-runtime 0.23.29",
+ "ic-storage 0.80.6",
  "toko-tooling",
 ]
 

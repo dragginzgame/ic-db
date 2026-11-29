@@ -1,5 +1,6 @@
 //! Retained extrema over the synchronous comparator and shared job lifecycle.
 
+use super::super::Extremum;
 use super::{AggregateJobs, JobHandle, JobStep};
 use crate::{Entity, Error, GroupPage, GroupValue, Timestamp, Value, store::Query};
 use ic_storage::Memory;
@@ -21,7 +22,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         expires: Timestamp,
     ) -> Result<JobHandle, Error> {
         observe!(start, {
-            let admitted = self.group_extremum_plan::<K, R>(false)?;
+            let admitted = self.group_extremum_plan::<K, R>(Extremum::Min)?;
 
             self.start_group_value(jobs, now, expires, admitted)
         })
@@ -40,7 +41,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         expires: Timestamp,
     ) -> Result<JobHandle, Error> {
         observe!(start, {
-            let admitted = self.group_extremum_plan::<K, R>(true)?;
+            let admitted = self.group_extremum_plan::<K, R>(Extremum::Max)?;
 
             self.start_group_value(jobs, now, expires, admitted)
         })
@@ -64,7 +65,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         now: Timestamp,
     ) -> Result<JobStep<GroupPage<GroupValue<K, R>>>, Error> {
         observe!(resume, {
-            let admitted = self.group_extremum_plan::<K, R>(false)?;
+            let admitted = self.group_extremum_plan::<K, R>(Extremum::Min)?;
 
             self.resume_group_value(jobs, handle, sequence, now, admitted)
         })
@@ -84,7 +85,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         now: Timestamp,
     ) -> Result<JobStep<GroupPage<GroupValue<K, R>>>, Error> {
         observe!(resume, {
-            let admitted = self.group_extremum_plan::<K, R>(true)?;
+            let admitted = self.group_extremum_plan::<K, R>(Extremum::Max)?;
 
             self.resume_group_value(jobs, handle, sequence, now, admitted)
         })
@@ -105,7 +106,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         expires: Timestamp,
     ) -> Result<JobHandle, Error> {
         observe!(start, {
-            let admitted = self.extremum_plan::<R>(false)?;
+            let admitted = self.extremum_plan::<R>(Extremum::Min)?;
             self.start_value(jobs, now, expires, admitted)
         })
     }
@@ -123,7 +124,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         expires: Timestamp,
     ) -> Result<JobHandle, Error> {
         observe!(start, {
-            let admitted = self.extremum_plan::<R>(true)?;
+            let admitted = self.extremum_plan::<R>(Extremum::Max)?;
             self.start_value(jobs, now, expires, admitted)
         })
     }
@@ -147,7 +148,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         now: Timestamp,
     ) -> Result<JobStep<Option<R>>, Error> {
         observe!(resume, {
-            let admitted = self.extremum_plan::<R>(false)?;
+            let admitted = self.extremum_plan::<R>(Extremum::Min)?;
 
             self.resume_value(jobs, handle, sequence, now, admitted)
         })
@@ -166,7 +167,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         now: Timestamp,
     ) -> Result<JobStep<Option<R>>, Error> {
         observe!(resume, {
-            let admitted = self.extremum_plan::<R>(true)?;
+            let admitted = self.extremum_plan::<R>(Extremum::Max)?;
 
             self.resume_value(jobs, handle, sequence, now, admitted)
         })

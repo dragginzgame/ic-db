@@ -42,7 +42,7 @@ pub fn empty(bytes: &[u8]) -> Result<(), &'static str> {
 
 pub use ic_db_cli::{
     ComparisonFilter, ConsolePage, DisplayPage, EntityFilters, EntityView, FieldRange, FieldView,
-    FilterComparison, GroupBounds, IndexView, PayloadFilters, QueryOptions, QueryRequest,
-    ReferenceView, RetainedPhase, RetainedProgress, RetainedResume, RetainedSelection, RowFilters,
-    SchemaResponse, Status, TypeMemberView, TypeView, lowercase_hex,
+    FilterComparison, FixtureGroupOrder, GroupBounds, IndexView, MigrationAction, PayloadFilters,
+    QueryOptions, QueryRequest, ReferenceView, RetainedPhase, RetainedProgress, RetainedResume,
+    RetainedSelection, RowFilters, SchemaResponse, Status, TypeMemberView, TypeView, lowercase_hex,
 };

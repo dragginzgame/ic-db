@@ -62,7 +62,7 @@ pub(super) fn filter<'a, E: Entity>(
     Ok(query)
 }
 
-pub(super) fn execute<E: Entity>(query: Query<'_, E>, select: &str) -> Result<Page, String> {
+pub(super) fn execute(query: Query<'_, BinaryObject>, select: &str) -> Result<Page, String> {
     match select {
         "payload" => query
             .fetch_as::<Payload>()

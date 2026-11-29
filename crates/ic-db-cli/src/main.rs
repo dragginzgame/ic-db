@@ -11,9 +11,9 @@ use clap::{CommandFactory, Parser, Subcommand};
 use ic_db_cli::fixture_codec::{self, Direction, MAX_BYTES};
 use ic_db_cli::host::instance;
 use ic_db_cli::{
-    ComparisonFilter, ConsolePage, DisplayPage, EntityFilters, EntityView, FieldRange, FieldView,
-    FilterComparison, GroupBounds, IndexView, PayloadFilters, QueryOptions, QueryRequest,
-    RetainedPhase, RetainedProgress, RowFilters, Status, TypeMemberView, TypeView, lowercase_hex,
+    ComparisonFilter, EntityFilters, EntityView, FieldRange, FieldView, FilterComparison,
+    FixtureGroupOrder, GroupBounds, IndexView, PayloadFilters, RowFilters, Status, TypeMemberView,
+    TypeView, lowercase_hex,
 };
 use ic_host_text::{bordered_table, escape};
 use ic_testkit::pocket_ic;
@@ -209,101 +209,119 @@ enum Command {
     #[command(
         after_help = "Runs bounded update calls against this temporary fixture, then cancels the job. No partial aggregate is presented as a result.\n--min and --category filter Entry rows; --entry-id filters Document rows. --group-min, --group-max, --group-order and --limit select completed groups. --limit never truncates input.\n--work bounds input candidates per call; --page-size bounds completed groups per response. The fixture and jobs are discarded on exit."
     )]
-    Aggregate {
-        #[arg(value_parser=["Entry", "Document", "DecimalRow", "BinaryObject"])]
-        entity: String,
-        /// Entry: distinct:amount pages distinct values with --page-size; --group-order first accepts --order-by and --desc;
-        /// count/count:amount, distinct-count:amount or distinct-count:category, and min/max/sum/avg:amount;
-        /// Entry supports category,summary:amount; DecimalRow supports zone,summary:value and zone,summary:maybe.
-        /// For single measures, prefix with category, for Entry groups. Document: count/count:note/count:priority,
-        /// distinct-count:note, min/max:note, min/max:priority, sum:priority/sum:score;
-        /// prefix with entry_id, for groups. DecimalRow: count, count/distinct-count/min/max/sum/avg
-        /// of :value or :maybe; prefix with zone, for groups. Unknown entity/selector pairs refuse.
-        /// BinaryObject: count/count:payload/count:optional, distinct-count:payload or :optional,
-        /// min/max:payload or :optional; payload/optional,count or ,count:optional.
-        /// Blob payload bounds filter input before accumulation.
-        /// DISTINCT counts include absence; count:optional counts only present values.
-        #[arg(long, default_value = "count")]
-        select: String,
-        #[command(flatten)]
-        filters: FilterArgs,
-        #[command(flatten)]
-        entity_filters: EntityFilters,
-        /// Maximum completed groups across all pages, not an input-row limit.
-        #[arg(long, default_value_t=32, value_parser=clap::value_parser!(u32).range(1..=32))]
-        limit: u32,
-        #[command(flatten)]
-        group_bounds: GroupBounds,
-        /// For grouped summaries use count:asc, sum:desc, avg:desc or the opposite direction.
-        /// Key/key-desc order group keys; asc/desc order aggregate values with ascending key ties.
-        #[arg(long, value_parser=["key", "key-desc", "first", "asc", "desc", "count:asc", "count:desc", "sum:asc", "sum:desc", "avg:asc", "avg:desc"])]
-        group_order: Option<String>,
-        #[command(flatten)]
-        order: OrderArgs,
-        #[arg(long, default_value_t=2, value_parser=clap::value_parser!(u32).range(1..=512))]
-        work: u32,
-        #[arg(long, default_value_t=2, value_parser=clap::value_parser!(u32).range(1..=32))]
-        page_size: u32,
-    },
+    Aggregate(AggregateArgs),
     /// Read one fluent page from a local fixture entity.
     #[command(
         after_help = "Order defaults to the primary key. --order-by prefers a complete ordered path; otherwise it scans all matches and retains the best requested rows (at most 32, 128 KiB retained buffers). --desc reverses every component.\nComplete sorting applies --limit after scanning; work exhaustion refuses. It has no cursor. Sorted DISTINCT requires an identity result or all varying projected fields first in --order-by (ignore fields fixed by a mandatory literal equality); the sorter keeps the best --limit distinct results. Duplicates consume scan work.\nUse the returned cursor with --after and the same entity, filters, order, projection and DISTINCT setting. An empty page may still continue.\n--limit counts returned rows; --work counts examined candidates, including duplicates.\n--select id works for all four query entities; id,amount and category work for Entry. Filters use the fields' exact declared types.\nCategory DISTINCT uses live pages with --order-by category even when individual rows in a category fail the filters. Without an explicit sort or an eligible live path, it collects one complete result in first-match order: at most 32 values, no --after, and no partial output when work, state, row or output bounds cannot fit.\n--select exists stops at the first validated match; false requires a proven end of input. --select count counts matching rows; category,count groups Entry rows. Aggregates must finish within --work, refuse --after, --distinct and input ordering, and never return partial aggregates. --limit selects completed groups, not input rows. Extrema return no rows when no present value exists."
     )]
-    Query {
-        #[arg(default_value="Entry", value_parser=["Entry", "Document", "DecimalRow", "BinaryObject"])]
-        entity: String,
-        #[command(flatten)]
-        filters: FilterArgs,
-        /// Opaque hexadecimal continuation from a previous page (not a row ID).
-        #[arg(long, value_name="CURSOR", value_parser=parse_cursor)]
-        after: Option<ic_db::QueryCursor>,
-        #[arg(long, default_value_t=3, value_parser=clap::value_parser!(u32).range(1..=32))]
-        limit: u32,
-        #[command(flatten)]
-        entity_filters: EntityFilters,
-        #[command(flatten)]
-        order: OrderArgs,
-        #[arg(long, default_value_t=128, value_parser=clap::value_parser!(u32).range(1..=512))]
-        work: u32,
-        /// full, id, id,amount, category, count, count:FIELD,
-        /// category,count or category,count:FIELD. Field counts exclude absence.
-        /// Entry supports distinct-count:amount or distinct-count:category, optionally grouped by category.
-        /// Document supports distinct-count:note, optionally grouped by entry_id. Distinct tuples include absence.
-        /// title or note projects a single Document text field.
-        /// exists for any entity: one boolean, stopping at the first match.
-        /// min:amount/max:amount for Entry; min:note/max:note and
-        /// min:priority/max:priority for Document. Extrema ignore absence.
-        /// sum:amount for Entry; sum:priority/sum:score for Document (128-bit results).
-        /// category,summary:amount and zone,summary:value or zone,summary:maybe return count, sum and average.
-        /// value/maybe project DecimalRow fields, optionally with --distinct.
-        /// DecimalRow supports count/distinct-count/min/max/sum:value or :maybe,
-        /// optionally grouped by zone. DISTINCT includes one absent value.
-        /// avg:amount/category,avg:amount for Entry; avg:value/avg:maybe with optional
-        /// zone, grouping for DecimalRow. Averages use Decimal scale 2, ties to even.
-        /// Prefix sums/extrema with category, for Entry or entry_id, for Document
-        /// to group results; all-absent groups display an absent value.
-        /// BinaryObject: payload/optional projections, min/max:payload or :optional,
-        /// distinct-count:payload or :optional; payload/optional,count or ,count:optional.
-        /// Blob output uses lowercase 0x-prefixed hex; absence displays as —.
-        /// DISTINCT counts include absence; count:optional counts only present values.
-        #[arg(long, default_value = "full")]
-        select: String,
-        /// Deduplicate projections using live indexed pages or a bounded complete result.
-        #[arg(long)]
-        distinct: bool,
-        #[command(flatten)]
-        group_bounds: GroupBounds,
-        /// For grouped summaries use count:asc, sum:desc, avg:desc or the opposite direction.
-        /// Key/key-desc order group keys; asc/desc order aggregate values with ascending key ties.
-        #[arg(long, value_parser=["key", "key-desc", "asc", "desc", "count:asc", "count:desc", "sum:asc", "sum:desc", "avg:asc", "avg:desc"])]
-        group_order: Option<String>,
-    },
+    Query(QueryArgs),
     /// Display command help.
     Help,
     /// Leave the console.
     #[command(alias = "exit")]
     Quit,
 }
+#[derive(clap::Args, Debug)]
+struct AggregateArgs {
+    #[arg(value_parser=["Entry", "Document", "DecimalRow", "BinaryObject"])]
+    entity: String,
+    /// Entry: distinct:amount pages distinct values with --page-size; --group-order first accepts --order-by and --desc;
+    /// count/count:amount, distinct-count:amount or distinct-count:category, and min/max/sum/avg:amount;
+    /// Entry supports category,summary:amount; DecimalRow supports zone,summary:value and zone,summary:maybe.
+    /// For single measures, prefix with category, for Entry groups. Document: count/count:note/count:priority,
+    /// distinct-count:note, min/max:note, min/max:priority, sum:priority/sum:score;
+    /// prefix with entry_id, for groups. DecimalRow: count, count/distinct-count/min/max/sum/avg
+    /// of :value or :maybe; prefix with zone, for groups. Unknown entity/selector pairs refuse.
+    /// BinaryObject: count/count:payload/count:optional, distinct-count:payload or :optional,
+    /// min/max:payload or :optional; payload/optional,count or ,count:optional.
+    /// Blob payload bounds filter input before accumulation.
+    /// DISTINCT counts include absence; count:optional counts only present values.
+    #[arg(long, default_value = "count")]
+    select: String,
+    #[command(flatten)]
+    filters: FilterArgs,
+    #[command(flatten)]
+    entity_filters: EntityFilters,
+    /// Maximum completed groups across all pages, not an input-row limit.
+    #[arg(long, default_value_t=32, value_parser=clap::value_parser!(u32).range(1..=32))]
+    limit: u32,
+    #[command(flatten)]
+    group_bounds: GroupBounds,
+    /// For grouped summaries use count:asc, sum:desc, avg:desc or the opposite direction.
+    /// Key/key-desc order group keys; asc/desc order aggregate values with ascending key ties.
+    #[arg(long, value_enum)]
+    group_order: Option<FixtureGroupOrder>,
+    #[command(flatten)]
+    order: OrderArgs,
+    #[arg(long, default_value_t=2, value_parser=clap::value_parser!(u32).range(1..=512))]
+    work: u32,
+    #[arg(long, default_value_t=2, value_parser=clap::value_parser!(u32).range(1..=32))]
+    page_size: u32,
+}
+
+#[derive(clap::Args, Debug)]
+struct QueryArgs {
+    #[arg(default_value="Entry", value_parser=["Entry", "Document", "DecimalRow", "BinaryObject"])]
+    entity: String,
+    #[command(flatten)]
+    filters: FilterArgs,
+    /// Opaque hexadecimal continuation from a previous page (not a row ID).
+    #[arg(long, value_name="CURSOR", value_parser=parse_cursor)]
+    after: Option<ic_db::QueryCursor>,
+    #[arg(long, default_value_t=3, value_parser=clap::value_parser!(u32).range(1..=32))]
+    limit: u32,
+    #[command(flatten)]
+    entity_filters: EntityFilters,
+    #[command(flatten)]
+    order: OrderArgs,
+    #[arg(long, default_value_t=128, value_parser=clap::value_parser!(u32).range(1..=512))]
+    work: u32,
+    /// full, id, id,amount, category, count, count:FIELD,
+    /// category,count or category,count:FIELD. Field counts exclude absence.
+    /// Entry supports distinct-count:amount or distinct-count:category, optionally grouped by category.
+    /// Document supports distinct-count:note, optionally grouped by entry_id. Distinct tuples include absence.
+    /// title or note projects a single Document text field.
+    /// exists for any entity: one boolean, stopping at the first match.
+    /// min:amount/max:amount for Entry; min:note/max:note and
+    /// min:priority/max:priority for Document. Extrema ignore absence.
+    /// sum:amount for Entry; sum:priority/sum:score for Document (128-bit results).
+    /// category,summary:amount and zone,summary:value or zone,summary:maybe return count, sum and average.
+    /// value/maybe project DecimalRow fields, optionally with --distinct.
+    /// DecimalRow supports count/distinct-count/min/max/sum:value or :maybe,
+    /// optionally grouped by zone. DISTINCT includes one absent value.
+    /// avg:amount/category,avg:amount for Entry; avg:value/avg:maybe with optional
+    /// zone, grouping for DecimalRow. Averages use Decimal scale 2, ties to even.
+    /// Prefix sums/extrema with category, for Entry or entry_id, for Document
+    /// to group results; all-absent groups display an absent value.
+    /// BinaryObject: payload/optional projections, min/max:payload or :optional,
+    /// distinct-count:payload or :optional; payload/optional,count or ,count:optional.
+    /// Blob output uses lowercase 0x-prefixed hex; absence displays as —.
+    /// DISTINCT counts include absence; count:optional counts only present values.
+    #[arg(long, default_value = "full")]
+    select: String,
+    /// Deduplicate projections using live indexed pages or a bounded complete result.
+    #[arg(long)]
+    distinct: bool,
+    #[command(flatten)]
+    group_bounds: GroupBounds,
+    /// For grouped summaries use count:asc, sum:desc, avg:desc or the opposite direction.
+    /// Key/key-desc order group keys; asc/desc order aggregate values with ascending key ties.
+    #[arg(long, value_parser = query_group_orders())]
+    group_order: Option<FixtureGroupOrder>,
+}
+
+fn query_group_orders() -> impl clap::builder::TypedValueParser<Value = FixtureGroupOrder> {
+    use clap::{
+        ValueEnum,
+        builder::{PossibleValuesParser, TypedValueParser},
+    };
+    let values = FixtureGroupOrder::value_variants()
+        .iter()
+        .filter(|order| **order != FixtureGroupOrder::First)
+        .filter_map(ValueEnum::to_possible_value);
+    PossibleValuesParser::new(values).try_map(|name| FixtureGroupOrder::from_str(&name, false))
+}
+
 #[derive(clap::Args, Debug)]
 struct OrderArgs {
     /// Comma-separated fields with optional :asc or :desc; primary key breaks ties.
@@ -767,116 +785,7 @@ async fn session(
             canister,
             statistics: Some(&mut statistics),
         };
-        let outcome = async {
-        match command {
-            Command::Help => help(),
-            Command::Quit => {}
-            Command::MigrationDemo => commands::migration(&mut calls, &wasm).await?,
-            Command::Aggregate {
-                entity,
-                select,
-                filters,
-                entity_filters,
-                limit,
-                group_bounds,
-                group_order,
-                order,
-                work,
-                page_size,
-            } => {
-                let selection = ic_db_cli::RetainedSelection {
-                    entity,
-                    select,
-                    entity_filters,
-                    limit,
-                    group_bounds,
-                    group_order,
-                    filters: filters.into_filters()?,
-                    order: (order.order_by, order.desc),
-                };
-                let handle = calls.framed::<Result<Vec<u8>, String>>(CallKind::Update, "aggregate_start", 120, &selection).await??;
-                println!("\n{} — {}", selection.entity, selection.select);
-                let mut request = ic_db_cli::RetainedResume { selection, handle, sequence: 0, work, bytes: FIXTURE_OUTPUT_BYTES, page_size, after: None };
-                let run = async {
-                    // At most six rows per entity and two groups. A finite host bound
-                    // prevents transport/progress regressions from looping forever.
-                    for call in 1..=32 {
-                        let result: Result<RetainedProgress, String> = calls.framed(CallKind::Update, "aggregate_resume", 121,
-                            &request).await?;
-                        let RetainedProgress { sequence: saved, phase, examined, input_bytes, output_bytes } = result?;
-                        let label = phase.label();
-                        println!("Call {call}: {label}; sequence {saved}; {examined} examined; {input_bytes} input bytes; {output_bytes} output bytes.");
-                        request.sequence = saved;
-
-                        match phase {
-                            RetainedPhase::Running => {},
-                            RetainedPhase::Complete(DisplayPage { columns, rows, next }) => {
-                                println!("{}", bordered_table(&columns, &rows));
-                                if next.is_none() { return Ok(()); }
-                                request.after = next;
-                            }
-                            RetainedPhase::Expired | RetainedPhase::Invalidated => return Err(format!("aggregate {label}")),
-                        }
-                    }
-
-                    Err("aggregate exceeded the fixture's 32-call bound".into())
-                }.await;
-                // Cleanup also runs after an output/resource refusal. No automatic
-                // restart, lost cursor, or client-side aggregation is hidden here.
-                let cleanup = calls.framed::<Result<(), String>>(CallKind::Update, "aggregate_cancel", 122, &request.handle)
-                    .await.and_then(|result| result);
-
-                match (run, cleanup) {
-                    (Ok(()), Ok(())) => {}
-                    (Err(error), Ok(())) | (Ok(()), Err(error)) => return Err(error),
-                    (Err(error), Err(cleanup)) => {
-                        return Err(format!("{error}; cleanup: {cleanup}"));
-                    }
-                }
-            }
-            Command::Count { entity } => commands::count(&mut calls, &entity).await?,
-            Command::Schema { entity, json } => commands::schema(&mut calls, entity, json).await?,
-            Command::Entities { json } => commands::entities(&mut calls, json).await?,
-            Command::Status => print_status(calls.framed(CallKind::Query, "inspect", 1, &()).await?),
-            Command::Query {
-                entity,
-                filters,
-                after,
-                limit,
-                entity_filters,
-                order: OrderArgs { order_by, desc },
-                work,
-                select,
-                distinct,
-                group_bounds,
-                group_order,
-            } => {
-                let request = QueryRequest {
-                    entity, cursor: after.map(|cursor| cursor.to_bytes()), limit, entity_filters,
-                    order: order_by, descending: desc, work, bytes: FIXTURE_OUTPUT_BYTES, select,
-                    options: QueryOptions { distinct, group_bounds, group_order, filters: filters.into_filters()? },
-                };
-                let result: Result<ConsolePage, String> =
-                    calls.framed(CallKind::Query, "query", 3, &request).await?;
-                let ConsolePage { page: DisplayPage { columns, rows, next }, examined, fetched, output_bytes: bytes } = result?;
-                let count = rows.len();
-                println!("\n{}\n{}", request.entity, bordered_table(&columns, &rows));
-                let noun = if count == 1 { "row" } else { "rows" };
-                println!(
-                    "{count} {noun}; {examined} examined; {fetched} fetched; {bytes} encoded bytes."
-                );
-                println!(
-                    "Next cursor: {}",
-                    next.map_or_else(
-                        || "none".into(),
-                        |c| lowercase_hex(&c, "")
-                    )
-                );
-            }
-        }
-
-        Ok(())
-        }.await;
+        let outcome = commands::execute(&mut calls, command, &wasm).await;
         for line in statistics {
             if json || outcome.is_err() {
                 eprintln!("{line}");

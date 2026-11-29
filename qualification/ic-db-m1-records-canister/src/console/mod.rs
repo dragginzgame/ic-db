@@ -99,7 +99,6 @@ fn measured_query(
 )]
 fn query(request: QueryRequest) -> Result<Page, String> {
     let parsed = ParsedQuery {
-        group_order: parse_group_order(request.options.group_order.as_deref())?,
         cursor: crate::queries::decode_cursor(request.cursor.as_deref()).map_err(message)?,
         order: parse_order(&request.order)?,
         request: &request,
@@ -119,6 +118,7 @@ fn query(request: QueryRequest) -> Result<Page, String> {
                     r.amount.to_string(),
                 ]
             },
+            entry_selection,
         ),
         "Document" => parsed.execute(
             document_query(&db, entity_filters)?,
@@ -144,6 +144,7 @@ fn query(request: QueryRequest) -> Result<Page, String> {
                     optional(r.priority),
                 ]
             },
+            document_selection,
         ),
         "DecimalRow" => parsed.execute(
             decimal_query(&db, entity_filters)?,
@@ -156,6 +157,7 @@ fn query(request: QueryRequest) -> Result<Page, String> {
                     optional(r.maybe),
                 ]
             },
+            decimal_selection,
         ),
         "BinaryObject" => parsed.execute(
             blob::query(&db, entity_filters)?,
@@ -167,6 +169,7 @@ fn query(request: QueryRequest) -> Result<Page, String> {
                     blob::optional_hex(r.optional),
                 ]
             },
+            blob::execute,
         ),
         _ => Err(
             "query supports Entry, Document, DecimalRow and BinaryObject in this fixture".into(),
@@ -404,23 +407,20 @@ fn summary_measure(name: &str) -> Result<SummaryMeasure, String> {
     }
 }
 
-fn parse_group_order(order: Option<&str>) -> Result<Option<GroupOrder>, String> {
+fn group_order(order: crate::transport::FixtureGroupOrder) -> GroupOrder {
+    use crate::transport::FixtureGroupOrder as F;
     match order {
-        None => Ok(None),
-        Some("key") => Ok(Some(GroupOrder::Key)),
-        Some("first") => Ok(Some(GroupOrder::FirstOccurrence)),
-        Some("key-desc") => Ok(Some(GroupOrder::KeyDescending)),
-        Some("asc") => Ok(Some(GroupOrder::AggregateAscending)),
-        Some("desc") => Ok(Some(GroupOrder::AggregateDescending)),
-        Some(value) if let Some((measure, direction)) = value.split_once(':') => {
-            let direction =
-                parse_direction(direction).ok_or("summary order direction must be asc or desc")?;
-            Ok(Some(GroupOrder::Summary(
-                summary_measure(measure)?,
-                direction,
-            )))
-        }
-        _ => Err("unsupported group order".into()),
+        F::Key => GroupOrder::Key,
+        F::KeyDesc => GroupOrder::KeyDescending,
+        F::First => GroupOrder::FirstOccurrence,
+        F::Asc => GroupOrder::AggregateAscending,
+        F::Desc => GroupOrder::AggregateDescending,
+        F::CountAsc => GroupOrder::Summary(SummaryMeasure::Count, SortDirection::Ascending),
+        F::CountDesc => GroupOrder::Summary(SummaryMeasure::Count, SortDirection::Descending),
+        F::SumAsc => GroupOrder::Summary(SummaryMeasure::Sum, SortDirection::Ascending),
+        F::SumDesc => GroupOrder::Summary(SummaryMeasure::Sum, SortDirection::Descending),
+        F::AvgAsc => GroupOrder::Summary(SummaryMeasure::Average, SortDirection::Ascending),
+        F::AvgDesc => GroupOrder::Summary(SummaryMeasure::Average, SortDirection::Descending),
     }
 }
 
@@ -556,7 +556,6 @@ struct ParsedQuery<'a> {
     request: &'a QueryRequest,
     cursor: Option<QueryCursor>,
     order: Vec<(&'a str, SortDirection)>,
-    group_order: Option<GroupOrder>,
 }
 
 impl ParsedQuery<'_> {
@@ -565,6 +564,7 @@ impl ParsedQuery<'_> {
         query: Query<'a, E>,
         columns: &[&str],
         render: fn(E) -> Vec<String>,
+        selection: fn(Query<'a, E>, &str) -> Result<Page, String>,
     ) -> Result<Page, String> {
         let request = self.request;
         let options = &request.options;
@@ -578,18 +578,30 @@ impl ParsedQuery<'_> {
             query = query.distinct();
         }
         let select = request.select.as_str();
-        let query = select_groups(query, select, &options.group_bounds, self.group_order)?;
+        let query = select_groups(
+            query,
+            select,
+            &options.group_bounds,
+            options.group_order.map(group_order),
+        )?;
 
-        render_selection(query, select, columns, render)
+        match select {
+            "exists" => query.exists().map(|r| display_scalar(r, "exists")),
+            "count" => query.count().map(|r| display_scalar(r, "count")),
+            s if s.starts_with("count:") => query
+                .count_field(&s[6..])
+                .map(|r| display_scalar(r, "count")),
+            "full" => query.fetch().map(|p| display(p, columns, render)),
+            "id" => query
+                .fetch_as::<IdOnly>()
+                .map(|p| display(p, &["id"], |r| vec![r.id.to_string()])),
+            _ => return selection(query, select),
+        }
+        .map_err(message)
     }
 }
 
-fn render_selection<E: Entity>(
-    query: Query<'_, E>,
-    select: &str,
-    columns: &[&str],
-    render: fn(E) -> Vec<String>,
-) -> Result<Page, String> {
+fn entry_selection(query: Query<'_, Entry>, select: &str) -> Result<Page, String> {
     match select {
         "avg:amount" => query
             .avg::<AverageAmount>()
@@ -597,12 +609,6 @@ fn render_selection<E: Entity>(
         "category,summary:amount" => query
             .group_summary::<CategoryOnly, TotalAmount, AverageAmount>()
             .map(|r| display_summary(r, "category", entry_summary_row)),
-        "zone,summary:value" => query
-            .group_summary::<ZoneOnly, TotalDecimal, TotalDecimal>()
-            .map(|r| display_summary(r, "zone", decimal_summary_row)),
-        "zone,summary:maybe" => query
-            .group_summary::<ZoneOnly, OptionalDecimal, OptionalDecimal>()
-            .map(|r| display_summary(r, "zone", optional_summary_row)),
         "category,avg:amount" => query.group_avg::<CategoryOnly, AverageAmount>().map(|r| {
             display_group_values(
                 r,
@@ -619,6 +625,54 @@ fn render_selection<E: Entity>(
                 |v| v.amount.to_string(),
             )
         }),
+        "sum:amount" => query
+            .sum::<TotalAmount>()
+            .map(|r| display_value(r, "amount", |r| r.amount.to_string())),
+        "category,min:amount" | "category,max:amount" => grouped_extremum(
+            query,
+            select == "category,max:amount",
+            &["category", "amount"],
+            |k: CategoryOnly| k.category.to_string(),
+            |r: AmountOnly| r.amount.to_string(),
+        ),
+        "min:amount" | "max:amount" => {
+            extremum(query, select == "max:amount", "amount", |r: AmountOnly| {
+                r.amount.to_string()
+            })
+        }
+        "distinct-count:category" => query
+            .count_distinct::<CategoryOnly>()
+            .map(|r| display_scalar(r, "count")),
+        "distinct-count:amount" => query
+            .count_distinct::<AmountOnly>()
+            .map(|r| display_scalar(r, "count")),
+        "category,distinct-count:amount" => query
+            .group_count_distinct::<CategoryOnly, AmountOnly>()
+            .map(|r| display_groups(r, "category", |k| k.category.to_string())),
+        "category,distinct-count:category" => query
+            .group_count_distinct::<CategoryOnly, CategoryOnly>()
+            .map(|r| display_groups(r, "category", |k| k.category.to_string())),
+        "category,count" => query
+            .group_count::<CategoryOnly>()
+            .map(|r| display_groups(r, "category", |k| k.category.to_string())),
+        s if s.starts_with("category,count:") => query
+            .group_count_field::<CategoryOnly>(&s[15..])
+            .map(|r| display_groups(r, "category", |k| k.category.to_string())),
+        "id,amount" => query.fetch_as::<Summary>().map(|p| {
+            display(p, &["id", "amount"], |r| {
+                vec![r.id.to_string(), r.amount.to_string()]
+            })
+        }),
+        "category" => query
+            .fetch_as::<CategoryOnly>()
+            .map(|p| display(p, &["category"], |r| vec![r.category.to_string()])),
+        _ => return Err("unsupported projection or aggregate".into()),
+    }
+    .map_err(message)
+}
+
+fn document_selection(query: Query<'_, Document>, select: &str) -> Result<Page, String> {
+    match select {
         "entry_id,sum:priority" => query.group_sum::<EntryIdOnly, TotalPriority>().map(|r| {
             display_group_values(
                 r,
@@ -635,22 +689,12 @@ fn render_selection<E: Entity>(
                 |v| v.score.to_string(),
             )
         }),
-        "sum:amount" => query
-            .sum::<TotalAmount>()
-            .map(|r| display_value(r, "amount", |r| r.amount.to_string())),
         "sum:priority" => query
             .sum::<TotalPriority>()
             .map(|r| display_value(r, "priority", |r| optional(r.priority))),
         "sum:score" => query
             .sum::<TotalScore>()
             .map(|r| display_value(r, "score", |r| r.score.to_string())),
-        "category,min:amount" | "category,max:amount" => grouped_extremum(
-            query,
-            select == "category,max:amount",
-            &["category", "amount"],
-            |k: CategoryOnly| k.category.to_string(),
-            |r: AmountOnly| r.amount.to_string(),
-        ),
         "entry_id,min:note" | "entry_id,max:note" => grouped_extremum(
             query,
             select == "entry_id,max:note",
@@ -665,11 +709,6 @@ fn render_selection<E: Entity>(
             |k: EntryIdOnly| k.entry_id.to_string(),
             |r: PriorityOnly| optional(r.priority),
         ),
-        "min:amount" | "max:amount" => {
-            extremum(query, select == "max:amount", "amount", |r: AmountOnly| {
-                r.amount.to_string()
-            })
-        }
         "min:note" | "max:note" => extremum(query, select == "max:note", "note", |r: NoteOnly| {
             optional(r.note)
         }),
@@ -679,6 +718,31 @@ fn render_selection<E: Entity>(
             "priority",
             |r: PriorityOnly| optional(r.priority),
         ),
+        "distinct-count:note" => query
+            .count_distinct::<NoteOnly>()
+            .map(|r| display_scalar(r, "count")),
+        "entry_id,distinct-count:note" => query
+            .group_count_distinct::<EntryIdOnly, NoteOnly>()
+            .map(|r| display_groups(r, "entry_id", |k| k.entry_id.to_string())),
+        "title" => query
+            .fetch_as::<TitleOnly>()
+            .map(|p| display(p, &["title"], |r| vec![r.title])),
+        "note" => query
+            .fetch_as::<NoteOnly>()
+            .map(|p| display(p, &["note"], |r| vec![r.note.unwrap_or_else(|| "—".into())])),
+        _ => return Err("unsupported projection or aggregate".into()),
+    }
+    .map_err(message)
+}
+
+fn decimal_selection(query: Query<'_, DecimalRow>, select: &str) -> Result<Page, String> {
+    match select {
+        "zone,summary:value" => query
+            .group_summary::<ZoneOnly, TotalDecimal, TotalDecimal>()
+            .map(|r| display_summary(r, "zone", decimal_summary_row)),
+        "zone,summary:maybe" => query
+            .group_summary::<ZoneOnly, OptionalDecimal, OptionalDecimal>()
+            .map(|r| display_summary(r, "zone", optional_summary_row)),
         "zone,count" => query
             .group_count::<ZoneOnly>()
             .map(|r| display_groups(r, "zone", |k| k.zone.to_string())),
@@ -700,74 +764,25 @@ fn render_selection<E: Entity>(
         "zone,count:maybe" => query
             .group_count_field::<ZoneOnly>("maybe")
             .map(|r| display_groups(r, "zone", |k| k.zone.to_string())),
-        "exists" => query.exists().map(|r| display_scalar(r, "exists")),
-        "count" => query.count().map(|r| display_scalar(r, "count")),
-        "distinct-count:category" => query
-            .count_distinct::<CategoryOnly>()
-            .map(|r| display_scalar(r, "count")),
-        "distinct-count:amount" => query
-            .count_distinct::<AmountOnly>()
-            .map(|r| display_scalar(r, "count")),
-        "distinct-count:note" => query
-            .count_distinct::<NoteOnly>()
-            .map(|r| display_scalar(r, "count")),
-        "category,distinct-count:amount" => query
-            .group_count_distinct::<CategoryOnly, AmountOnly>()
-            .map(|r| display_groups(r, "category", |k| k.category.to_string())),
-        "category,distinct-count:category" => query
-            .group_count_distinct::<CategoryOnly, CategoryOnly>()
-            .map(|r| display_groups(r, "category", |k| k.category.to_string())),
-        "entry_id,distinct-count:note" => query
-            .group_count_distinct::<EntryIdOnly, NoteOnly>()
-            .map(|r| display_groups(r, "entry_id", |k| k.entry_id.to_string())),
-        "category,count" => query
-            .group_count::<CategoryOnly>()
-            .map(|r| display_groups(r, "category", |k| k.category.to_string())),
-        s if s.starts_with("count:") => query
-            .count_field(&s[6..])
-            .map(|r| display_scalar(r, "count")),
-        s if s.starts_with("category,count:") => query
-            .group_count_field::<CategoryOnly>(&s[15..])
-            .map(|r| display_groups(r, "category", |k| k.category.to_string())),
-        "full" => query.fetch().map(|p| display(p, columns, render)),
-        "id" => query
-            .fetch_as::<IdOnly>()
-            .map(|p| display(p, &["id"], |r| vec![r.id.to_string()])),
-        "title" => query
-            .fetch_as::<TitleOnly>()
-            .map(|p| display(p, &["title"], |r| vec![r.title])),
-        "note" => query
-            .fetch_as::<NoteOnly>()
-            .map(|p| display(p, &["note"], |r| vec![r.note.unwrap_or_else(|| "—".into())])),
-        "id,amount" => query.fetch_as::<Summary>().map(|p| {
-            display(p, &["id", "amount"], |r| {
-                vec![r.id.to_string(), r.amount.to_string()]
-            })
-        }),
-        "category" => query
-            .fetch_as::<CategoryOnly>()
-            .map(|p| display(p, &["category"], |r| vec![r.category.to_string()])),
         "value" => query
             .fetch_as::<TotalDecimal>()
             .map(|p| display(p, &["value"], |r| vec![r.value.to_string()])),
         "maybe" => query
             .fetch_as::<OptionalDecimal>()
             .map(|p| display(p, &["maybe"], |r| vec![optional(r.maybe)])),
-        _ => {
-            if let Some((op, grouped, field)) = DecimalOperation::parse(select) {
-                match field {
-                    "value" => op.execute(query, grouped, "value", |r: TotalDecimal| {
-                        r.value.to_string()
-                    }),
-                    "maybe" => op.execute(query, grouped, "maybe", |r: OptionalDecimal| {
-                        optional(r.maybe)
-                    }),
-                    _ => return blob::execute(query, select),
-                }
-            } else {
-                return blob::execute(query, select);
+        _ => match DecimalOperation::parse(select) {
+            Some((op, grouped, "value")) => {
+                op.execute(query, grouped, "value", |r: TotalDecimal| {
+                    r.value.to_string()
+                })
             }
-        }
+            Some((op, grouped, "maybe")) => {
+                op.execute(query, grouped, "maybe", |r: OptionalDecimal| {
+                    optional(r.maybe)
+                })
+            }
+            _ => return Err("unsupported projection or aggregate".into()),
+        },
     }
     .map_err(message)
 }

@@ -1,5 +1,6 @@
 //! Fixed local demonstration; product manifests own all migration progress.
 
+use crate::transport::MigrationAction;
 use crate::{
     handles::{Database, RetiredSource, SchemaCopy},
     runtime,
@@ -21,7 +22,7 @@ use ic_storage::StableKey;
     max_bytes = 65_536,
     on_error = crate::transport::endpoint_error
 )]
-fn migration_demo(action: u8) -> Result<Reply, String> {
+fn migration_demo(action: MigrationAction) -> Result<Reply, String> {
     run(action).map_err(|error| error.to_string())
 }
 
@@ -76,11 +77,9 @@ fn transform(row: Before, _: &[u8]) -> Result<After, Error> {
     })
 }
 
-// Private fixed command numbers, not a schema language or a general admin API:
-// seed, freeze, copy, validate, publish, cleanup, target read, source read.
 type Reply = (bool, Vec<Vec<String>>);
 
-fn run(action: u8) -> Result<Reply, Error> {
+fn run(action: MigrationAction) -> Result<Reply, Error> {
     let host = runtime();
     let source_schema = Schema::new(&[Before::SCHEMA])?;
     let target_schema = Schema::new(&[After::SCHEMA])?;
@@ -104,7 +103,7 @@ fn run(action: u8) -> Result<Reply, Error> {
         )
     };
     let complete = match action {
-        0 => {
+        MigrationAction::Seed => {
             let mut db = Database::create(source(), source_schema, [20; 16])?;
             let mut batch = Batch::new();
             for id in 1..=6 {
@@ -117,26 +116,28 @@ fn run(action: u8) -> Result<Reply, Error> {
 
             return source_rows(&db);
         }
-        1 => {
+        MigrationAction::Freeze => {
             Database::open(source(), source_schema.clone())?
                 .begin_maintenance(&transition)?
                 .begin_copy(target(), source_schema, target_schema, [21; 16])?;
 
             true
         }
-        2 => {
+        MigrationAction::Copy => {
             let step = resume()?.copy_next::<Before, After>(2, 4096, transform)?;
 
             return Ok((step.complete, vec![vec![step.rows.to_string()]]));
         }
-        3 => resume()?.validate_next(2)?,
-        4 => {
+        MigrationAction::Validate => resume()?.validate_next(2)?,
+        MigrationAction::Publish => {
             resume()?.publish()?;
 
             true
         }
-        5 => RetiredSource::resume(source(), &transition, [20; 16], [21; 16])?.cleanup_step(2)?,
-        6 => {
+        MigrationAction::Cleanup => {
+            RetiredSource::resume(source(), &transition, [20; 16], [21; 16])?.cleanup_step(2)?
+        }
+        MigrationAction::ReadTarget => {
             let db = Database::open(target(), target_schema)?;
             // Read through the rebuilt index, not a client-side sort or filter.
             let rows = db.index_prefix::<After>("label", &["migrated".into()], 32)?;
@@ -148,8 +149,10 @@ fn run(action: u8) -> Result<Reply, Error> {
                     .collect(),
             ));
         }
-        7 => return source_rows(&Database::open(source(), source_schema)?),
-        _ => return Err(Error::InvalidTransition),
+        MigrationAction::ReadSource => {
+            return source_rows(&Database::open(source(), source_schema)?);
+        }
+        MigrationAction::Unknown => return Err(Error::InvalidTransition),
     };
 
     Ok((complete, vec![]))

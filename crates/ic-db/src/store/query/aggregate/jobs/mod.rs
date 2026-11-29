@@ -484,10 +484,14 @@ fn binding(plan: &Plan<'_>, reducer: &Reducer) -> Result<[u8; 32], Error> {
             hash.update(bytes);
         }
         // New payload identities; existing count/sum/average bindings stay stable.
-        Reducer::Extremum {
-            position, maximum, ..
-        } => {
-            hash.update([if *maximum { 4 } else { 3 }, *position as u8]);
+        Reducer::Extremum { position, kind, .. } => {
+            hash.update([
+                match kind {
+                    super::Extremum::Min => 3,
+                    super::Extremum::Max => 4,
+                },
+                *position as u8,
+            ]);
         }
         _ => return Err(Error::InvalidQuery),
     }

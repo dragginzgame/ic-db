@@ -30,6 +30,35 @@ as users and mappings in existing fixtures do not prescribe product entities or
 establish application compatibility. The private Toko GitHub repository is a
 separate tier-2 coverage target; the obsolete local checkout is not evidence.
 
+## Console selector cleanup after 0.41.0
+
+Entity-specific dispatch keeps Entry, Document, DecimalRow and BinaryObject selectors in their own handlers. The host owns presentation, pagination and cancellation. The fixture sends group ordering as an enum. The database still owns query admission, membership probes, extrema and retained-job identity. The durable row and checkpoint encodings are unchanged.
+
+The baseline was `v0.41.0` (`cc546265`). Both builds used the same working qualification lockfile, Rust 1.100.0, `wasm32-unknown-unknown`, and the qualification release profile (size optimization, fat LTO, one codegen unit). Sizes are linked, uncompressed bytes before any external optimizer. Each artifact pair was built at the same path.
+
+| Canister and features | Wasm before | Wasm after | Change | Code section before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Records, default | 1,070,708 | 951,200 | −119,508 (−11.16%) | 1,014,412 → 895,158 |
+| Records, `query-measurements` | 1,111,206 | 991,619 | −119,587 (−10.76%) | 1,052,364 → 933,063 |
+| Records, `retained-console` | 1,279,954 | 1,162,797 | −117,157 (−9.15%) | 1,220,023 → 1,103,093 |
+| Separate benchmark host, `query-matrix` | 410,923 | 410,923 | 0 | 383,767 → 383,767 |
+
+The savings apply to hosts linking this console dispatcher. The separate benchmark host provides a control for a consumer of the fluent query API. This experiment used a fixed entity roster.
+
+**Installed query costs.** PocketIC ran the same sequences on each build. All 16 filter cases matched exactly in handler instructions, results, examined candidates and fetched rows. Early-hit membership count used 434,161 instructions on both builds with five probes and zero row fetches. Late-hit existence used 496,839 on both with five probes and one row fetch. This suite reports instructions only.
+
+Across 54 paired sorting calls, including refusals and calls after upgrade, the median per-call change was −0.11% in handler instructions and −0.01% in charged update cycles. Instruction changes ranged from −1.50% to +1.09%. Cycle changes ranged from −0.50% to +0.53%. Result and work counters agreed in every pair. Selected calls show both directions.
+
+| Sorting call | Instructions before → after | Charged cycles before → after |
+| --- | ---: | ---: |
+| Six rows, descending amount, top two | 331,298 → 331,090 | 7,451,758 → 7,451,301 |
+| Six rows, mixed-direction order, top three | 353,308 → 351,892 | 7,512,676 → 7,511,070 |
+| 512 rows before upgrade, minimum amount 20, descending top one | 6,882,750 → 6,957,856 | 14,003,583 → 14,078,337 |
+
+**Rust LOC.** `toko-cloc -d 1` counted 93,604 → 93,742 across both workspaces (+138). Application/library code grew by 133 lines, comprising +24 in `ic-db` and +109 in `ic-db-cli`. Named probe fields, typed fixture commands and moving the nested async handlers into formatted functions account for the growth. The test category grew by five lines overall, including a 22-line reduction in the records canister. Bench code stayed at 352 lines.
+
+To repeat the comparison, build `make m1-records-artifact m2-sort-costs-artifact m2-cli-artifact` at each revision. Build `ic-db-records-benchmark-canister` with `--features query-matrix` under the same release profile for the control. Use the measured records artifact for the PocketIC driver’s `sorting_reads_complete_input_and_refuses_partial_results_across_upgrade` test with `IC_DB_QUERY_COSTS=1` and its ignored `measured_membership_and_empty_text_return_expected_counts` test. Pair output rows in execution order to retain the pre- and post-upgrade distinction.
+
 ## Indexed scans of validated owners
 
 Toko's Weighted Review ranks scored tokens within each type and merges their

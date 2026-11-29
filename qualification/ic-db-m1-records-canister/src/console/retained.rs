@@ -4,7 +4,7 @@ use super::{
     AmountOnly, AverageAmount, CategoryOnly, EntryIdOnly, NoteOnly, OptionalDecimal, PriorityOnly,
     TotalAmount, TotalDecimal, TotalPriority, TotalScore, ZoneOnly,
     blob::{self, Optional, Payload},
-    decimal_query, document_query, entry_query, optional, parse_group_order, select_groups,
+    decimal_query, document_query, entry_query, optional, select_groups,
 };
 use crate::{
     aggregate_store::open_jobs,
@@ -224,55 +224,18 @@ enum RetainedQuery<'a> {
 
 impl<'a> RetainedQuery<'a> {
     fn build(db: &'a crate::handles::Database, selection: &'a Selection) -> Result<Self, String> {
+        macro_rules! configured_entity {
+            ($entity:ident, $selector:ident, $query:path) => {{
+                let selector = $selector::parse(&selection.select).map_err(|e| e.to_string())?;
+                let query = $query(db, &selection.entity_filters)?;
+                Self::$entity(selector, configured(query, selection, selector.paging())?)
+            }};
+        }
         Ok(match selection.entity.as_str() {
-            "Entry" => {
-                let selector =
-                    EntrySelector::parse(&selection.select).map_err(|e| e.to_string())?;
-                Self::Entry(
-                    selector,
-                    configured(
-                        entry_query(db, &selection.entity_filters)?,
-                        selection,
-                        selector.paging(),
-                    )?,
-                )
-            }
-            "Document" => {
-                let selector =
-                    DocumentSelector::parse(&selection.select).map_err(|e| e.to_string())?;
-                Self::Document(
-                    selector,
-                    configured(
-                        document_query(db, &selection.entity_filters)?,
-                        selection,
-                        selector.paging(),
-                    )?,
-                )
-            }
-            "DecimalRow" => {
-                let selector =
-                    DecimalRowSelector::parse(&selection.select).map_err(|e| e.to_string())?;
-                Self::DecimalRow(
-                    selector,
-                    configured(
-                        decimal_query(db, &selection.entity_filters)?,
-                        selection,
-                        selector.paging(),
-                    )?,
-                )
-            }
-            "BinaryObject" => {
-                let selector =
-                    BinaryObjectSelector::parse(&selection.select).map_err(|e| e.to_string())?;
-                Self::BinaryObject(
-                    selector,
-                    configured(
-                        blob::query(db, &selection.entity_filters)?,
-                        selection,
-                        selector.paging(),
-                    )?,
-                )
-            }
+            "Entry" => configured_entity!(Entry, EntrySelector, entry_query),
+            "Document" => configured_entity!(Document, DocumentSelector, document_query),
+            "DecimalRow" => configured_entity!(DecimalRow, DecimalRowSelector, decimal_query),
+            "BinaryObject" => configured_entity!(BinaryObject, BinaryObjectSelector, blob::query),
             _ => return Err(Error::InvalidQuery.to_string()),
         })
     }
@@ -303,7 +266,7 @@ fn configured<'a, E: Entity>(
         query.limit(*limit as usize),
         select,
         group_bounds,
-        parse_group_order(group_order.as_deref())?,
+        group_order.map(super::group_order),
     )
 }
 

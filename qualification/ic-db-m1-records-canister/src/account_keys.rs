@@ -30,13 +30,7 @@ fn account_keys_write(
             peer,
             rank,
         };
-        match mode {
-            0 => batch.insert(&row),
-            1 => batch.replace(&row),
-            2 => batch.delete::<AccountKey>(row.id),
-            _ => panic!("invalid fixture mode"),
-        }
-        .unwrap();
+        queue(&mut batch, mode, &row);
     }
     for (id, peer, rank) in subs {
         let row = SubaccountKey {
@@ -44,13 +38,7 @@ fn account_keys_write(
             peer: peer.map(account),
             rank,
         };
-        match mode {
-            0 => batch.insert(&row),
-            1 => batch.replace(&row),
-            2 => batch.delete::<SubaccountKey>(row.id),
-            _ => panic!("invalid fixture mode"),
-        }
-        .unwrap();
+        queue(&mut batch, mode, &row);
     }
     match db.commit(batch) {
         Ok(()) => {}
@@ -65,6 +53,16 @@ fn account_keys_write(
     }
 
     Ok(())
+}
+
+fn queue<E: ic_db::Entity>(batch: &mut Batch, mode: u8, row: &E) {
+    match mode {
+        0 => batch.insert(row),
+        1 => batch.replace(row),
+        2 => batch.delete::<E>(ic_db::Id::from_key(row.key())),
+        _ => panic!("invalid fixture mode"),
+    }
+    .unwrap();
 }
 
 // account_keys_page

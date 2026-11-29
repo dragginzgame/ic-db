@@ -1,11 +1,11 @@
-use super::{Command, FilterArgs, charged_cycles, parse_console_line};
+use super::{AggregateArgs, Command, FilterArgs, QueryArgs, charged_cycles, parse_console_line};
 use ic_db_cli::fixture_codec;
 
 #[test]
 fn unknown_comparison_is_rejected_while_building_the_request() {
     for flag in ["--compare", "--text", "--length"] {
         let cli = parse_console_line(&format!("query Document {flag} title bogus 1")).unwrap();
-        let Some(Command::Query { filters, .. }) = cli.command else {
+        let Some(Command::Query(QueryArgs { filters, .. })) = cli.command else {
             unreachable!()
         };
 
@@ -60,7 +60,7 @@ fn blob_literals_are_exact_bounded_bytes() {
         let cli =
             parse_console_line(&format!("query BinaryObject --payload-min {literal}")).unwrap();
         assert!(
-            matches!(cli.command, Some(Command::Query {filters: FilterArgs {payload_min:Some(value),..},..}) if value.0==expected)
+            matches!(cli.command, Some(Command::Query(QueryArgs {filters: FilterArgs {payload_min:Some(value),..},..})) if value.0==expected)
         );
     }
     let max = format!("0x{}", "ff".repeat(1024));
@@ -82,18 +82,19 @@ fn blob_literals_are_exact_bounded_bytes() {
     assert!(parse_console_line("aggregate BinaryObject --select min:payload").is_ok());
     let cli =
         parse_console_line("aggregate BinaryObject --payload-min 0x --payload-max 0xFF").unwrap();
-    assert!(matches!(cli.command, Some(Command::Aggregate {
+    assert!(
+        matches!(cli.command, Some(Command::Aggregate(AggregateArgs {
         filters: FilterArgs { payload_min: Some(lower), payload_max: Some(upper), .. }, ..
-    }) if lower.0.is_empty() && upper.0 == [255]));
+    })) if lower.0.is_empty() && upper.0 == [255])
+    );
     for command in ["query", "aggregate"] {
         let cli = parse_console_line(&format!(
             "{command} BinaryObject --payload-prefix 0x00 --payload-suffix 0xfF80"
         ))
         .unwrap();
         let suffix = match cli.command.unwrap() {
-            Command::Query { filters, .. } | Command::Aggregate { filters, .. } => {
-                filters.payload_suffix.unwrap()
-            }
+            Command::Query(QueryArgs { filters, .. })
+            | Command::Aggregate(AggregateArgs { filters, .. }) => filters.payload_suffix.unwrap(),
             _ => panic!("wrong command"),
         };
         assert_eq!(suffix.0, [255, 128]);
@@ -108,9 +109,8 @@ fn blob_literals_are_exact_bounded_bytes() {
         let cli =
             parse_console_line(&format!("{command} BinaryObject --payload-prefix 0x00fF")).unwrap();
         let prefix = match cli.command.unwrap() {
-            Command::Query { filters, .. } | Command::Aggregate { filters, .. } => {
-                filters.payload_prefix.unwrap()
-            }
+            Command::Query(QueryArgs { filters, .. })
+            | Command::Aggregate(AggregateArgs { filters, .. }) => filters.payload_prefix.unwrap(),
             _ => panic!("wrong command"),
         };
         assert_eq!(prefix.0, [0, 255]);
@@ -144,7 +144,8 @@ fn console_quotes_preserve_exact_fluent_operands() {
             .unwrap();
 
             match cli.command.unwrap() {
-                Command::Query { group_bounds, .. } | Command::Aggregate { group_bounds, .. } => {
+                Command::Query(QueryArgs { group_bounds, .. })
+                | Command::Aggregate(AggregateArgs { group_bounds, .. }) => {
                     assert_eq!(group_bounds.group_min.as_deref(), Some(expected));
                 }
                 _ => panic!("wrong fluent command"),

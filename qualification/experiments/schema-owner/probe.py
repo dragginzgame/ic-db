@@ -217,7 +217,8 @@ with tempfile.TemporaryDirectory(prefix="schema-owner-") as temp:
     prepare(root, width_probe=sys.argv[1:2] == ["--store-width"])
     if sys.argv[1:] == ["--admission"]:
         subprocess.run(["cargo", "test", "--locked", "-p", "ic-db-schema-owner-producer",
-                        "-p", "ic-db-local-schema-test", "--test", "admission", "--test", "schema_build"],
+                        "-p", "ic-db-local-schema-test", "-p", PACKAGE, "--test", "admission",
+                        "--test", "schema_build", "--example", "application_mount"],
                        cwd=root, env=dict(os.environ, CARGO_TARGET_DIR=str(root / "target")), check=True)
     elif len(sys.argv) == 3 and sys.argv[1] == "--store-width":
         store_width(root, int(sys.argv[2]))
