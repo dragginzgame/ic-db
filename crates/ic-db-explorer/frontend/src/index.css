@@ -183,3 +183,8 @@ select,
   color: var(--text-1);
   border: 1px solid var(--rule);
 }
+
+.schema-link {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}

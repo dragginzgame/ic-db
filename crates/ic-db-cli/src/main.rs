@@ -12,8 +12,8 @@ use ic_db_cli::fixture_codec::{self, Direction, MAX_BYTES};
 use ic_db_cli::host::instance;
 use ic_db_cli::{
     ComparisonFilter, EntityFilters, EntityView, FieldRange, FieldView, FilterComparison,
-    FixtureGroupOrder, GroupBounds, IndexView, PayloadFilters, RowFilters, Status, TypeMemberView,
-    TypeView, lowercase_hex,
+    FixtureGroupOrder, GroupBounds, IndexView, PayloadFilters, QueryOptions, QueryRequest,
+    RetainedSelection, RowFilters, Status, TypeMemberView, TypeView, lowercase_hex,
 };
 use ic_host_text::{bordered_table, escape};
 use ic_testkit::pocket_ic;
@@ -137,12 +137,11 @@ impl FixtureCalls<'_> {
     name = "db",
     about = "Inspect schemas and query a local IC DB fixture",
     styles = help_styles(),
-    color = help_color(),
-    disable_help_subcommand = true
+    color = help_color()
 )]
-struct Cli {
+struct CliArgs {
     #[command(subcommand)]
-    command: Option<Command>,
+    command: Option<InputCommand>,
 }
 
 fn help_styles() -> clap::builder::Styles {
@@ -167,16 +166,16 @@ fn help_color() -> clap::ColorChoice {
     }
 }
 
-fn parse_console_line(line: &str) -> Result<Cli, clap::Error> {
+fn parse_console_line(line: &str) -> Result<Option<Action>, clap::Error> {
     // Only split argument words: no shell execution, expansion or SQL parsing.
     let words = shlex::split(line.trim_end_matches(['\r', '\n'])).ok_or_else(|| {
-        Cli::command().error(
+        CliArgs::command().error(
             clap::error::ErrorKind::InvalidValue,
             "unterminated quote or trailing escape",
         )
     })?;
 
-    Cli::try_parse_from(std::iter::once("db".to_owned()).chain(words))
+    CliArgs::try_parse_from(std::iter::once("db".to_owned()).chain(words))?.admit()
 }
 
 #[derive(Subcommand)]
@@ -230,6 +229,14 @@ enum Command {
         after_help = "Creates a separate six-row Item fixture, widens amount from Nat64 to Nat128 and adds an indexed label.\nCopies two rows per call, upgrades the local canister, resumes, validates, publishes and cleans the retired source.\nRuns once per console session. All data is temporary; this does not connect to or migrate a deployed database."
     )]
     MigrationDemo,
+    /// Leave the console.
+    Quit,
+}
+#[derive(Subcommand)]
+#[command(mut_subcommands = |command| command.display_order(0))]
+enum InputCommand {
+    #[command(flatten)]
+    Local(Command),
     /// Run a retained aggregate, displaying progress and each completed result page.
     #[command(
         after_help = "Runs bounded update calls against this temporary fixture, then cancels the job. No partial aggregate is presented as a result.\n--min and --category filter Entry rows; --entry-id filters Document rows. --group-min, --group-max, --group-order and --limit select completed groups. --limit never truncates input.\n--work bounds input candidates per call; --page-size bounds completed groups per response. The fixture and jobs are discarded on exit."
@@ -240,14 +247,73 @@ enum Command {
         after_help = "Order defaults to the primary key. --order-by prefers a complete ordered path; otherwise it scans all matches and retains the best requested rows (at most 32, 128 KiB retained buffers). --desc reverses every component.\nComplete sorting applies --limit after scanning; work exhaustion refuses. It has no cursor. Sorted DISTINCT requires an identity result or all varying projected fields first in --order-by (ignore fields fixed by a mandatory literal equality); the sorter keeps the best --limit distinct results. Duplicates consume scan work.\nUse the returned cursor with --after and the same entity, filters, order, projection and DISTINCT setting. An empty page may still continue.\n--limit counts returned rows; --work counts examined candidates, including duplicates.\n--select id works for all four query entities; id,amount and category work for Entry. Filters use the fields' exact declared types.\nCategory DISTINCT uses live pages with --order-by category even when individual rows in a category fail the filters. Without an explicit sort or an eligible live path, it collects one complete result in first-match order: at most 32 values, no --after, and no partial output when work, state, row or output bounds cannot fit.\n--select exists stops at the first validated match; false requires a proven end of input. --select count counts matching rows; category,count groups Entry rows. Aggregates must finish within --work, refuse --after, --distinct and input ordering, and never return partial aggregates. --limit selects completed groups, not input rows. Extrema return no rows when no present value exists."
     )]
     Query(QueryArgs),
-    /// Display command help.
-    Help,
-    /// Leave the console.
-    Quit,
 }
+
+enum Action {
+    Local(Command),
+    Query(QueryRequest),
+    Aggregate {
+        selection: RetainedSelection,
+        work: u32,
+        page_size: u32,
+    },
+}
+
+impl CliArgs {
+    fn admit(self) -> Result<Option<Action>, clap::Error> {
+        self.command
+            .map(InputCommand::into_action)
+            .transpose()
+            .map_err(|message| {
+                Self::command().error(clap::error::ErrorKind::ValueValidation, message)
+            })
+    }
+}
+
+impl InputCommand {
+    fn into_action(self) -> Result<Action, String> {
+        Ok(match self {
+            Self::Local(command) => Action::Local(command),
+            Self::Query(args) => Action::Query(QueryRequest {
+                entity: args.entity,
+                cursor: args.after.map(|cursor| cursor.0),
+                limit: args.limit,
+                entity_filters: args.entity_filters,
+                order: args.order.order_by,
+                descending: args.order.desc,
+                work: args.work,
+                bytes: FIXTURE_OUTPUT_BYTES,
+                select: args.select,
+                options: QueryOptions {
+                    distinct: args.distinct,
+                    group_bounds: args.group_bounds,
+                    group_order: args.group_order,
+                    filters: args.filters.into_filters()?,
+                },
+            }),
+            Self::Aggregate(args) => Action::Aggregate {
+                work: args.work,
+                page_size: args.page_size,
+                selection: RetainedSelection {
+                    entity: args.entity,
+                    select: args.select,
+                    entity_filters: args.entity_filters,
+                    limit: args.limit,
+                    group_bounds: args.group_bounds,
+                    group_order: args.group_order,
+                    filters: args.filters.into_filters()?,
+                    order: (args.order.order_by, args.order.desc),
+                },
+            },
+        })
+    }
+}
+
+const QUERY_ENTITIES: [&str; 4] = ["Entry", "Document", "DecimalRow", "BinaryObject"];
+
 #[derive(clap::Args, Debug)]
 struct AggregateArgs {
-    #[arg(value_parser=["Entry", "Document", "DecimalRow", "BinaryObject"])]
+    #[arg(value_parser=QUERY_ENTITIES)]
     entity: String,
     /// Entry: distinct:amount pages distinct values with --page-size; --group-order first accepts --order-by and --desc;
     /// count/count:amount, distinct-count:amount or distinct-count:category, and min/max/sum/avg:amount;
@@ -285,7 +351,7 @@ struct AggregateArgs {
 
 #[derive(clap::Args, Debug)]
 struct QueryArgs {
-    #[arg(default_value="Entry", value_parser=["Entry", "Document", "DecimalRow", "BinaryObject"])]
+    #[arg(default_value="Entry", value_parser=QUERY_ENTITIES)]
     entity: String,
     #[command(flatten)]
     filters: FilterArgs,
@@ -506,10 +572,6 @@ fn hex_bytes(digits: &str, max_bytes: usize) -> Option<Vec<u8>> {
         .collect()
 }
 
-fn help() {
-    Cli::command().print_help().unwrap();
-    println!();
-}
 fn print_schema_json(
     fingerprint: [u8; 32],
     entities: &[EntityView],
@@ -689,12 +751,12 @@ fn print_status(
 }
 
 fn main() -> Result<(), String> {
-    let cli = Cli::parse();
-    if let Some(Command::Explorer {
+    let command = CliArgs::parse().admit().unwrap_or_else(|e| e.exit());
+    if let Some(Action::Local(Command::Explorer {
         package,
         no_open,
         json,
-    }) = cli.command
+    })) = command
     {
         let mut cargo = std::process::Command::new("cargo");
         cargo.args(["run", "--quiet", "--example", "db-explorer"]);
@@ -717,12 +779,7 @@ fn main() -> Result<(), String> {
             Err(format!("db-explorer example exited with {status}"))
         };
     }
-    if matches!(cli.command, Some(Command::Help)) {
-        help();
-
-        return Ok(());
-    }
-    if matches!(cli.command, Some(Command::Quit)) {
+    if matches!(command, Some(Action::Local(Command::Quit))) {
         return Ok(());
     }
     if std::env::var_os("IC_TESTKIT_POCKET_IC_URL").is_none() {
@@ -738,7 +795,7 @@ fn main() -> Result<(), String> {
             .arg(runner)
             .arg(std::env::current_exe().map_err(|e| e.to_string())?)
             .args(std::env::args_os().skip(1));
-        let interactive = io::stdin().is_terminal() && cli.command.is_none();
+        let interactive = io::stdin().is_terminal() && command.is_none();
         let mut editor = interactive
             .then(rustyline::DefaultEditor::new)
             .transpose()
@@ -771,10 +828,10 @@ fn main() -> Result<(), String> {
 
     tokio::runtime::Runtime::new()
         .map_err(|e| e.to_string())?
-        .block_on(run(cli))
+        .block_on(run(command))
 }
 
-async fn run(cli: Cli) -> Result<(), String> {
+async fn run(command: Option<Action>) -> Result<(), String> {
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let prefix = executable
         .parent()
@@ -784,14 +841,14 @@ async fn run(cli: Cli) -> Result<(), String> {
     let wasm = std::fs::read(&fixture)
         .map_err(|e| format!("{}: {e}; reinstall with make db", fixture.display()))?;
     let owned = instance().await?;
-    let outcome = session(cli, &owned, wasm).await;
+    let outcome = session(command, &owned, wasm).await;
     owned.drop().await;
 
     outcome
 }
 
 async fn session(
-    cli: Cli,
+    command: Option<Action>,
     pic: &pocket_ic::nonblocking::PocketIc,
     wasm: Vec<u8>,
 ) -> Result<(), String> {
@@ -818,14 +875,14 @@ async fn session(
     )
     .await?
     .map_err(|e| format!("decimal fixture setup failed: {e}"))?;
-    if !cli.command.as_ref().is_some_and(Command::emits_json) {
+    if !command.as_ref().is_some_and(Action::emits_json) {
         println!("IC DB — LOCAL M1 FIXTURE (fresh temporary database; discarded on exit)");
     }
-    let interactive = cli.command.is_none()
+    let interactive = command.is_none()
         && (io::stdin().is_terminal()
             || std::env::var_os("IC_DB_TERMINAL_INPUT").as_deref()
                 == Some(std::ffi::OsStr::new("1")));
-    let execute = async |command: Command| -> Result<(), String> {
+    let execute = async |command: Action| -> Result<(), String> {
         let json = command.emits_json();
         let mut statistics = Vec::new();
         let mut calls = FixtureCalls {
@@ -845,7 +902,7 @@ async fn session(
         outcome
     };
 
-    if let Some(command) = cli.command {
+    if let Some(command) = command {
         execute(command).await
     } else {
         let mut editor = io::stdin()
@@ -886,12 +943,8 @@ async fn session(
 
             // Clap owns the same grammar and validation as argv.
             match parse_console_line(&line) {
-                Ok(Cli {
-                    command: Some(Command::Quit),
-                }) => break Ok(()),
-                Ok(Cli {
-                    command: Some(command),
-                }) => {
+                Ok(Some(Action::Local(Command::Quit))) => break Ok(()),
+                Ok(Some(command)) => {
                     if let Err(error) = execute(command).await {
                         eprintln!("{error}");
                         if !interactive {
@@ -899,7 +952,7 @@ async fn session(
                         }
                     }
                 }
-                Ok(Cli { command: None }) => {}
+                Ok(None) => {}
                 Err(error) => {
                     error.print().map_err(|e| e.to_string())?;
                     if error.use_stderr() && !interactive {
@@ -911,11 +964,11 @@ async fn session(
     }
 }
 
-impl Command {
+impl Action {
     fn emits_json(&self) -> bool {
         matches!(
             self,
-            Self::Schema { json: true, .. } | Self::Entities { json: true }
+            Self::Local(Command::Schema { json: true, .. } | Command::Entities { json: true })
         )
     }
 }

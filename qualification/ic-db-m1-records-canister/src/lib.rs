@@ -226,7 +226,7 @@ fn describe(db: &Database, selected: Option<&str>, status: Status) -> SchemaResp
     let entities = description
         .entities
         .iter()
-        .map(|entity| inspection::entity_view(db.schema(), entity))
+        .map(|entity| inspection::entity_view(db.schema(), entity, entity.fields.iter()))
         .collect();
     let types = description
         .types

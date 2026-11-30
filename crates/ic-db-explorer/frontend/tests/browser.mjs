@@ -50,17 +50,38 @@ try {
   await first.filter({ hasText: /^3$/ }).waitFor();
   await page.getByRole("button", { name: /^Document / }).click();
   await records.getByText("First document", { exact: true }).waitFor();
+  const entryLink = page
+    .getByRole("region", { name: "Relations" })
+    .getByRole("link", { name: "Entry.id", exact: true });
+  await entryLink.click();
+  await page.getByRole("heading", { name: "Entry", exact: true }).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("entity"), "Entry");
+  await page
+    .getByRole("link", { name: "Document.entry_id", exact: true })
+    .click();
+  await entryLink.waitFor();
+  await page.goBack();
+  await page.getByRole("heading", { name: "Relations" }).waitFor();
+  await page.goForward();
+  await entryLink.waitFor();
+  await page.reload();
+  await entryLink.waitFor();
   await records.getByLabel("Include Entry").check();
   await records.getByRole("columnheader", { name: "entry.amount" }).waitFor();
   assert.deepEqual(
     await records.locator("tbody tr td:last-child").allTextContents(),
     ["11", "11"],
   );
-  await records.getByRole("button", { name: "Open Entry 1" }).first().click();
+  await records.getByRole("link", { name: "Entry 1" }).first().click();
   await page
     .getByRole("region", { name: "Entry 1", exact: true })
     .getByText("Category 1 · Amount 11")
     .waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("lookup"), "1");
+  await page.reload();
+  await page.getByText("Category 1 · Amount 11").waitFor();
+  await page.goBack();
+  await records.getByRole("link", { name: "Entry 1" }).first().waitFor();
   const docs = base + "/api/records-store/documents";
   const firstChild = await (
     await page.request.get(docs + "?take=1&entry_id=1")
@@ -96,6 +117,21 @@ try {
   await records.getByText(String(2n ** 128n - 1n), { exact: true }).waitFor();
   await page.getByRole("button", { name: /^EnvelopeRow / }).click();
   await records.getByText("Group 1", { exact: true }).waitFor();
+  await page.getByRole("button", { name: /^TimeRow / }).click();
+  await records
+    .getByRole("cell", { name: "2 s", exact: true })
+    .first()
+    .waitFor();
+  await records
+    .getByRole("cell", { name: "2023-11-15T22:13:20.000Z", exact: true })
+    .first()
+    .waitFor();
+  await page
+    .getByText("Nonnegative elapsed time · 1 ms precision · 8 bytes", {
+      exact: true,
+    })
+    .first()
+    .waitFor();
   const schema = await (await page.request.get(base + "/api/schema")).json();
   let recordCount = 0;
   for (const entity of schema.entities) {

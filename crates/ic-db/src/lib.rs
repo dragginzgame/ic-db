@@ -184,6 +184,8 @@ pub struct CompiledStore {
     pub key: &'static str,
     /// Obtain the admitted schema for this allocation.
     pub schema: fn() -> Schema,
+    /// Canonical field indices in declaration order for each entity in schema order.
+    pub field_order: &'static [&'static [u8]],
 }
 
 /// Owned binary bytes. The database codec enforces authored limits and row bounds.
@@ -361,6 +363,8 @@ pub trait Entity: Sized {
     fn declaration_path() -> &'static str;
     /// This executable's compiled entity contract.
     const SCHEMA: &'static EntitySchema;
+    /// Indices into the canonical fields in the order written in the declaration.
+    const FIELD_ORDER: &'static [u8];
     /// Read the application's primary key without encoding or inspecting indexes.
     fn key(&self) -> Self::Key;
 

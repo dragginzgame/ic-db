@@ -14,11 +14,13 @@ Use the repository’s Rust toolchain, Wasm target, Node.js 22.12 or later, and 
 
 From the application's Cargo workspace, run `db explorer -p my-schema`. From the schema package itself, run `db explorer`. A browser opens on a loopback URL and the store selector lists each canister and stable store key. The server reads compiled declarations only. Use `--no-open` to print the URL or `--json` to write the catalog to standard output and exit.
 
-The one-time integration belongs to the schema owner. Add `ic-db-explorer` as a **dev-dependency** with `default-features = false` and put the following host example in `examples/db-explorer.rs`. Install the command with `cargo install ic-db-cli --version 0.43.1 --locked`. The schema launcher uses IC DB 0.43 and is available with this dev-dependency.
+Select an entity to give it a URL you can reopen while the local server is running. In its schema, select a reference such as `Entry.id` to open the target entity. The **Relations** table lists each referencing field, its target key and its lookup index. Select a linked entity to follow the relation in either direction. In the seeded records fixture, selecting an Entry in a Document row opens that record by primary key. Browser Back and Forward retrace entity and store selections.
+
+The one-time integration belongs to the schema owner. Add `ic-db-explorer` as a **dev-dependency** with `default-features = false` and put the following host example in `examples/db-explorer.rs`. Install the command with `cargo install ic-db-cli --version 0.44.0 --locked`. The schema launcher uses IC DB 0.44 and is available with this dev-dependency.
 
 ```toml
 [dev-dependencies]
-ic-db-explorer = { version = "0.1.2", default-features = false }
+ic-db-explorer = { version = "0.2.0", default-features = false }
 ```
 
 ```rust

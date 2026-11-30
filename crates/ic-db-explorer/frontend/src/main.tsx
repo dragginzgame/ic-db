@@ -4,11 +4,34 @@ import type { Entity, Field, Page, Schema } from "./api/types";
 import { Pane } from "./components/Pane";
 import { TableList } from "./components/TableList";
 import "./index.css";
+import { EntityLink, navigate, selectionUrl, useSelection } from "./navigation";
 
 import { records, read, cursorHex } from "./api/records";
 import { RelatedRecords, type Relation } from "./components/RelatedRecords";
 
-function Fields({ fields, primary }: { fields: Field[]; primary?: string }) {
+// Fixture pages carry exact millisecond counts as decimal strings.
+function displayCell(value: string, type?: string) {
+  if (type === "Timestamp" && /^-?\d+$/.test(value)) {
+    const instant = new Date(Number(value));
+    return Number.isNaN(instant.getTime())
+      ? `${value} ms since Unix epoch`
+      : instant.toISOString();
+  }
+  if (type === "Duration" && /^\d+$/.test(value)) {
+    return value.endsWith("000") ? `${value.slice(0, -3)} s` : `${value} ms`;
+  }
+  return value;
+}
+
+function Fields({
+  fields,
+  primary,
+  store,
+}: {
+  fields: Field[];
+  primary?: string;
+  store: string;
+}) {
   return (
     <table>
       <thead>
@@ -27,13 +50,23 @@ function Fields({ fields, primary }: { fields: Field[]; primary?: string }) {
               {field.optional ? "?" : ""}
             </td>
             <td>
-              {[
-                field.name === primary && "Primary key",
-                field.info,
-                field.reference?.target,
-              ]
+              {[field.name === primary && "Primary key", field.info]
                 .filter(Boolean)
                 .join(" · ")}
+              {field.reference && (
+                <>
+                  {(field.name === primary || field.info) && " · "}
+                  <EntityLink
+                    store={store}
+                    entity={field.reference.target.slice(
+                      0,
+                      field.reference.target.lastIndexOf("."),
+                    )}
+                  >
+                    {field.reference.target}
+                  </EntityLink>
+                </>
+              )}
             </td>
           </tr>
         ))}
@@ -127,6 +160,9 @@ function EntityTables({ entity, store }: { entity: Entity; store: string }) {
   }
   const columnOrder = new Map(
     page?.columns.map((name, index) => [name, index]),
+  );
+  const fieldTypes = new Map(
+    entity.fields.map((field) => [field.name, field.type]),
   );
   const rank = (field: Field) => columnOrder.get(field.name) ?? Infinity;
   const orderedFields = [...entity.fields].sort((a, b) => rank(a) - rank(b));
@@ -246,14 +282,13 @@ function EntityTables({ entity, store }: { entity: Entity; store: string }) {
                       {row.map((cell, j) => (
                         <td key={j}>
                           {documents && page.columns[j] === "entry_id" ? (
-                            <button
-                              aria-label={`Open Entry ${cell}`}
-                              onClick={() =>
-                                setRelation({ kind: "Entry", id: cell })
-                              }
+                            <EntityLink
+                              store={store}
+                              entity="Entry"
+                              lookup={cell}
                             >
-                              {cell}
-                            </button>
+                              Entry {cell}
+                            </EntityLink>
                           ) : cell.length > 32 ? (
                             <details className="record-value" key={cell}>
                               <summary>
@@ -261,7 +296,7 @@ function EntityTables({ entity, store }: { entity: Entity; store: string }) {
                               </summary>
                             </details>
                           ) : (
-                            cell
+                            displayCell(cell, fieldTypes.get(page.columns[j]))
                           )}
                         </td>
                       ))}
@@ -299,16 +334,25 @@ function EntityTables({ entity, store }: { entity: Entity; store: string }) {
       <section aria-label="Schema">
         <h2>Schema</h2>
         <div className="scroll">
-          <Fields fields={orderedFields} primary={entity.primary_key} />
+          <Fields
+            store={store}
+            fields={orderedFields}
+            primary={entity.primary_key}
+          />
         </div>
       </section>
     </>
   );
 }
 
-function StoreView({ store }: { store: string }) {
+function StoreView({
+  store,
+  selected,
+}: {
+  store: string;
+  selected: string | null;
+}) {
   const [schema, setSchema] = useState<Schema | null>(null);
-  const [selected, select] = useState("Entry");
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
@@ -318,18 +362,36 @@ function StoreView({ store }: { store: string }) {
     )
       .then((data) => {
         setSchema(data);
-        select(
-          data.entities.find((entity) => entity.name === "Entry")?.name ??
-            data.entities[0]?.name ??
-            "",
-        );
       })
       .catch((e) => {
         if (!controller.signal.aborted) setError(e.message);
       });
     return () => controller.abort();
   }, [store]);
-  const entity = schema?.entities.find((item) => item.name === selected);
+  const entity =
+    schema?.entities.find((item) => item.name === selected) ??
+    schema?.entities.find((item) => item.name === "Entry") ??
+    schema?.entities[0];
+  const relations =
+    schema?.entities.flatMap((source) =>
+      source.fields.flatMap((field) => {
+        if (!field.reference) return [];
+        const target = field.reference.target;
+        const targetEntity = target.slice(0, target.lastIndexOf("."));
+        if (source.name !== entity?.name && targetEntity !== entity?.name)
+          return [];
+        return [
+          {
+            source: source.name,
+            field: field.name,
+            targetEntity,
+            target,
+            index: field.reference.index,
+          },
+        ];
+      }),
+    ) ?? [];
+  const lookup = useSelection().get("lookup");
   return (
     <>
       {error ? (
@@ -342,8 +404,8 @@ function StoreView({ store }: { store: string }) {
             <Pane title="Entities">
               <TableList
                 entities={schema.entities}
-                selected={selected}
-                onSelect={select}
+                selected={entity?.name ?? ""}
+                onSelect={(name) => navigate(selectionUrl(store, name))}
               />
             </Pane>
           </aside>
@@ -356,11 +418,20 @@ function StoreView({ store }: { store: string }) {
                     <h2>Schema</h2>
                     <div className="scroll">
                       <Fields
+                        store={store}
                         fields={entity.fields}
                         primary={entity.primary_key}
                       />
                     </div>
                   </section>
+                ) : store === "RecordsStore" &&
+                  selected === "Entry" &&
+                  lookup !== null ? (
+                  <RelatedRecords
+                    key={lookup}
+                    relation={{ kind: "Entry", id: lookup }}
+                    close={() => navigate(selectionUrl(store, entity.name))}
+                  />
                 ) : (
                   <EntityTables
                     key={entity.name}
@@ -369,6 +440,46 @@ function StoreView({ store }: { store: string }) {
                   />
                 )}
 
+                {relations.length > 0 && (
+                  <section aria-label="Relations">
+                    <h2>Relations</h2>
+                    <div className="scroll">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Referencing field</th>
+                            <th>Target key</th>
+                            <th>Lookup index</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {relations.map((ref) => (
+                            <tr key={ref.source + "." + ref.field}>
+                              <td>
+                                {ref.source === entity.name ? (
+                                  ref.source + "." + ref.field
+                                ) : (
+                                  <EntityLink store={store} entity={ref.source}>
+                                    {ref.source}.{ref.field}
+                                  </EntityLink>
+                                )}
+                              </td>
+                              <td>
+                                <EntityLink
+                                  store={store}
+                                  entity={ref.targetEntity}
+                                >
+                                  {ref.target}
+                                </EntityLink>
+                              </td>
+                              <td>{ref.index}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                )}
                 {entity.indexes.length > 0 && (
                   <section>
                     <h2>Indexes</h2>
@@ -395,7 +506,7 @@ function StoreView({ store }: { store: string }) {
                     <h3>
                       {type.name} · {type.kind}
                     </h3>
-                    <Fields fields={type.members} />
+                    <Fields store={store} fields={type.members} />
                   </section>
                 ))}
               </details>
@@ -409,16 +520,15 @@ function StoreView({ store }: { store: string }) {
 
 function App() {
   const [stores, setStores] = useState<string[]>([]);
-  const [store, choose] = useState("");
+  const selection = useSelection();
+  const requested = selection.get("store");
+  const store = requested && stores.includes(requested) ? requested : stores[0];
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
     read<string[]>("/api/stores", controller.signal)
       .then((available) => {
-        const requested =
-          new URLSearchParams(location.search).get("store") ?? "";
         setStores(available);
-        choose(available.includes(requested) ? requested : available[0]);
       })
       .catch((e) => {
         if (!controller.signal.aborted) setError(e.message);
@@ -435,12 +545,7 @@ function App() {
             <select
               aria-label="Store"
               value={store}
-              onChange={(e) => {
-                choose(e.target.value);
-                const url = new URL(location.href);
-                url.searchParams.set("store", e.target.value);
-                window.history.replaceState(null, "", url);
-              }}
+              onChange={(e) => navigate(selectionUrl(e.target.value))}
             >
               {stores.map((name) => (
                 <option key={name}>{name}</option>
@@ -452,7 +557,11 @@ function App() {
       {error ? (
         <p role="alert">{error}</p>
       ) : store ? (
-        <StoreView key={store} store={store} />
+        <StoreView
+          key={store}
+          store={store}
+          selected={selection.get("entity")}
+        />
       ) : (
         <p role="status">Reading stores…</p>
       )}

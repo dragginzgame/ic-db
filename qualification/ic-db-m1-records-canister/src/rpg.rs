@@ -110,7 +110,7 @@ fn rpg_browse(
             inventory_weights => format!("{:?}", r.inventory_weights),
             portrait => console::hex(&r.portrait),
             last_rest_at => r.last_rest_at.to_string(),
-            respawn_cooldown => format!("{} ms", r.respawn_cooldown.as_millis()),
+            respawn_cooldown => r.respawn_cooldown.as_millis().to_string(),
             created_at => r.created_at.to_string(),
             updated_at => r.updated_at.to_string(),
         ),

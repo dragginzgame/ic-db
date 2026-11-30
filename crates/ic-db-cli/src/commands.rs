@@ -1,12 +1,12 @@
 //! Local fixture commands using typed fixture replies.
 
 use super::{
-    AggregateArgs, CallKind, Command, FIXTURE_OUTPUT_BYTES, FixtureCalls, QueryArgs, help,
-    print_schema, print_schema_json, print_status,
+    Action, CallKind, Command, FIXTURE_OUTPUT_BYTES, FixtureCalls, print_schema, print_schema_json,
+    print_status,
 };
 use ic_db_cli::{
-    ConsolePage, DisplayPage, QueryOptions, QueryRequest, RetainedPhase, RetainedProgress,
-    RetainedSelection, lowercase_hex,
+    ConsolePage, DisplayPage, QueryRequest, RetainedPhase, RetainedProgress, RetainedSelection,
+    lowercase_hex,
 };
 use ic_host_text::{bordered_table, escape};
 
@@ -139,45 +139,33 @@ async fn migration(calls: &mut FixtureCalls<'_>, wasm: &[u8]) -> Result<(), Stri
 
 pub(super) async fn execute(
     calls: &mut FixtureCalls<'_>,
-    command: Command,
+    command: Action,
     wasm: &[u8],
 ) -> Result<(), String> {
     match command {
-        Command::Explorer { .. } => {
+        Action::Local(Command::Explorer { .. }) => {
             return Err("Run db explorer from the application checkout in your shell".into());
         }
-        Command::Help => help(),
-        Command::Quit => {}
-        Command::MigrationDemo => migration(calls, wasm).await?,
-        Command::Aggregate(args) => aggregate(calls, args).await?,
-        Command::Count { entity } => count(calls, &entity).await?,
-        Command::Schema { entity, json } => schema(calls, entity, json).await?,
-        Command::Entities { json } => entities(calls, json).await?,
-        Command::Status => print_status(calls.framed(CallKind::Query, "inspect", 1, &()).await?),
-        Command::Query(args) => query(calls, args).await?,
+        Action::Local(Command::Quit) => {}
+        Action::Local(Command::MigrationDemo) => migration(calls, wasm).await?,
+        Action::Aggregate {
+            selection,
+            work,
+            page_size,
+        } => aggregate(calls, selection, work, page_size).await?,
+        Action::Local(Command::Count { entity }) => count(calls, &entity).await?,
+        Action::Local(Command::Schema { entity, json }) => schema(calls, entity, json).await?,
+        Action::Local(Command::Entities { json }) => entities(calls, json).await?,
+        Action::Local(Command::Status) => {
+            print_status(calls.framed(CallKind::Query, "inspect", 1, &()).await?)
+        }
+        Action::Query(request) => query(calls, request).await?,
     }
 
     Ok(())
 }
 
-async fn query(calls: &mut FixtureCalls<'_>, args: QueryArgs) -> Result<(), String> {
-    let request = QueryRequest {
-        entity: args.entity,
-        cursor: args.after.map(|cursor| cursor.0),
-        limit: args.limit,
-        entity_filters: args.entity_filters,
-        order: args.order.order_by,
-        descending: args.order.desc,
-        work: args.work,
-        bytes: FIXTURE_OUTPUT_BYTES,
-        select: args.select,
-        options: QueryOptions {
-            distinct: args.distinct,
-            group_bounds: args.group_bounds,
-            group_order: args.group_order,
-            filters: args.filters.into_filters()?,
-        },
-    };
+async fn query(calls: &mut FixtureCalls<'_>, request: QueryRequest) -> Result<(), String> {
     let ConsolePage {
         page: DisplayPage {
             columns,
@@ -201,17 +189,12 @@ async fn query(calls: &mut FixtureCalls<'_>, args: QueryArgs) -> Result<(), Stri
     Ok(())
 }
 
-async fn aggregate(calls: &mut FixtureCalls<'_>, args: AggregateArgs) -> Result<(), String> {
-    let selection = RetainedSelection {
-        entity: args.entity,
-        select: args.select,
-        entity_filters: args.entity_filters,
-        limit: args.limit,
-        group_bounds: args.group_bounds,
-        group_order: args.group_order,
-        filters: args.filters.into_filters()?,
-        order: (args.order.order_by, args.order.desc),
-    };
+async fn aggregate(
+    calls: &mut FixtureCalls<'_>,
+    selection: RetainedSelection,
+    work: u32,
+    page_size: u32,
+) -> Result<(), String> {
     let handle = calls
         .fallible::<Vec<u8>>(CallKind::Update, "aggregate_start", 120, &selection)
         .await?;
@@ -220,9 +203,9 @@ async fn aggregate(calls: &mut FixtureCalls<'_>, args: AggregateArgs) -> Result<
         selection,
         handle,
         sequence: 0,
-        work: args.work,
+        work,
         bytes: FIXTURE_OUTPUT_BYTES,
-        page_size: args.page_size,
+        page_size,
         after: None,
     };
     let run = resume(calls, &mut request).await;

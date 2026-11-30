@@ -76,7 +76,8 @@ pub const fn handle(name: &str) -> u32 {
     value
 }
 
-/// Stored value semantics supported by this increment.
+/// The stored type of a schema field. More field types may be added in future releases.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum FieldType {
     /// An ordered bounded list of scalars or named values.

@@ -15,19 +15,20 @@ export function RelatedRecords({
   }>();
   const [history, setHistory] = useState<(string | null)[]>([null]);
   const [error, setError] = useState("");
+  const { kind, id } = relation;
   const after = history[history.length - 1];
   useEffect(() => {
     const controller = new AbortController();
     const signal = controller.signal;
     const request =
-      relation.kind === "Entry"
-        ? records.entry.findUnique(relation.id, signal).then((e) => ({
+      kind === "Entry"
+        ? records.entry.findUnique(id, signal).then((e) => ({
             lines: [`Category ${e.category} · Amount ${e.amount}`],
             next: null,
           }))
         : records.document
             .findMany({
-              where: { entry_id: relation.id },
+              where: { entry_id: id },
               after,
               take: 2,
               select: { title: true, score: true },
@@ -45,16 +46,13 @@ export function RelatedRecords({
         if (!signal.aborted) setError(e.message);
       });
     return () => controller.abort();
-  }, [relation, after]);
+  }, [kind, id, after]);
   function move(next: (string | null)[]) {
     setResult(undefined);
     setError("");
     setHistory(next);
   }
-  const title =
-    relation.kind === "Entry"
-      ? `Entry ${relation.id}`
-      : `Documents for Entry ${relation.id}`;
+  const title = kind === "Entry" ? `Entry ${id}` : `Documents for Entry ${id}`;
   return (
     <section aria-label={title}>
       <div className="section-line">
@@ -74,7 +72,7 @@ export function RelatedRecords({
       ) : (
         <p>No documents on this page.</p>
       )}
-      {relation.kind === "Documents" && (
+      {kind === "Documents" && (
         <div className="pager">
           <button
             disabled={history.length === 1}

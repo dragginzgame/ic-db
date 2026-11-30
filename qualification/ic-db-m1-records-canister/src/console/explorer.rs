@@ -12,6 +12,12 @@ macro_rules! cell {
     (debug, $v:expr) => {
         format!("{:?}", $v)
     };
+    (duration, $v:expr) => {
+        $v.as_millis().to_string()
+    };
+    (maybe_duration, $v:expr) => {
+        super::optional($v.map(ic_db::Duration::as_millis))
+    };
     (maybe_text, $v:expr) => {
         super::optional($v)
     };
@@ -72,7 +78,7 @@ fn browse((entity, after): (String, Option<Vec<u8>>)) -> Result<Page, String> {
         AccountRow { id: text, maybe: maybe_debug, sub: debug, value: debug, zone: text },
         UlidRow { id: text, maybe: maybe_text, value: text, zone: text },
         DateRow { id: text, maybe: maybe_text, value: text, zone: text },
-        TimeRow { delay: maybe_debug, duration: debug, id: text, maybe: maybe_text, timestamp: text, zone: text },
+        TimeRow { delay: maybe_duration, duration: duration, id: text, maybe: maybe_text, timestamp: text, zone: text },
         DecimalRow { id: text, maybe: maybe_text, value: text, zone: text },
         KeyRow { id: text, owner: maybe_text, value: text },
         Numbered { id: text, target: maybe_text },

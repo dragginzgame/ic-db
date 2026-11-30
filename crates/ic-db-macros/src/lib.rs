@@ -569,6 +569,11 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     let mut ordered: Vec<_> = named_fields().collect();
     ordered.sort_by_key(|(field, _)| &field.name);
     let ordered_ids: Vec<_> = ordered.iter().map(|(_, id)| id).collect();
+    let declaration_order = authored.iter().map(|field| {
+        ordered
+            .binary_search_by_key(&&field.name, |(field, _)| &field.name)
+            .expect("authored field in canonical order") as u8
+    });
     let columns = quote::format_ident!("__IcDb{}Columns", name);
     let column_types = ordered.iter().map(|(field, _)| field.rust_type());
     let column_positions = (0..ordered.len()).map(|position| position as u8);
@@ -668,6 +673,7 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
         impl #name { #(#field_constants)* }
 
         impl ::ic_db::Entity for #name {
+            const FIELD_ORDER: &'static [u8] = &[#(#declaration_order),*];
             type Store = #store;
             type Key = #key_type;
             fn declaration_path() -> &'static str { #(#reference_checks)* concat!(module_path!(), "::", stringify!(#name)) }

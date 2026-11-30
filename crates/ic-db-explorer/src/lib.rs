@@ -40,7 +40,13 @@ fn catalog(canisters: &[(&str, &[CompiledStore])]) -> Result<Stores, Box<dyn Err
                 entities: description
                     .entities
                     .iter()
-                    .map(|e| inspection::entity_view(&schema, e))
+                    .enumerate()
+                    .map(|(index, entity)| {
+                        let fields = store.field_order[index]
+                            .iter()
+                            .map(|&slot| &entity.fields[usize::from(slot)]);
+                        inspection::entity_view(&schema, entity, fields)
+                    })
                     .collect(),
                 types: description
                     .types

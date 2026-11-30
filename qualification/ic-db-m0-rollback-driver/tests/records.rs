@@ -214,7 +214,7 @@ async fn product_records_and_message_boundary() {
         "updated".into(),
         "Timestamp".into(),
         false,
-        "8 bytes; Unix milliseconds; managed updated_at".into(),
+        "Milliseconds since Unix epoch · 8 bytes; managed updated_at".into(),
         None,
     )));
     assert!(entity("DefaultRow").2.contains(&(

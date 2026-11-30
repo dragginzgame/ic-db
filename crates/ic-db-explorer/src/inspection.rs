@@ -3,10 +3,12 @@
 use crate::transport::{EntityView, FieldView, IndexView, ReferenceView, TypeMemberView, TypeView};
 use ic_db::{EntitySchema, FieldType, Schema, TypeBody, TypeSchema};
 
-pub(super) fn entity_view(schema: &Schema, entity: &EntitySchema) -> EntityView {
-    let fields = entity
-        .fields
-        .iter()
+pub(super) fn entity_view<'a>(
+    schema: &Schema,
+    entity: &EntitySchema,
+    fields: impl Iterator<Item = &'a ic_db::FieldSchema>,
+) -> EntityView {
+    let fields = fields
         .map(|field| {
             let (kind, mut info) = type_view(field.value);
             if let Some(default) = field.default {
@@ -167,13 +169,16 @@ fn type_view(value: FieldType) -> (String, String) {
         FieldType::Principal => ("Principal".into(), "max 29 bytes".into()),
         FieldType::Subaccount => ("Subaccount".into(), "32 bytes".into()),
         FieldType::Date => ("Date".into(), "4 bytes; days; 0000–9999".into()),
-        FieldType::Timestamp => ("Timestamp".into(), "8 bytes; Unix milliseconds".into()),
+        FieldType::Timestamp => (
+            "Timestamp".into(),
+            "Milliseconds since Unix epoch · 8 bytes".into(),
+        ),
         FieldType::Decimal { scale } => {
             ("Decimal".into(), format!("17 bytes; scale {scale}; exact"))
         }
         FieldType::Duration => (
             "Duration".into(),
-            "8 bytes; nonnegative milliseconds".into(),
+            "Nonnegative elapsed time · 1 ms precision · 8 bytes".into(),
         ),
         FieldType::Ulid => ("Ulid".into(), "16 bytes".into()),
         FieldType::Account => (

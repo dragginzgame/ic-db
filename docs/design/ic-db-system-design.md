@@ -4361,6 +4361,10 @@ little-endian row bytes. Ordered keys use sign-biased big-endian timestamp bytes
 and ordinary big-endian duration bytes. Every bit pattern is valid in its own
 type; neither integer coercion nor Timestamp/Duration interchange is admitted.
 Tags 24/25 bind these meanings without changing schemas that omit them.
+These tags permanently denote milliseconds. Any future finer-precision scalar
+requires a distinct schema type and tag. Existing fields keep their units, row
+and index encodings, and fingerprints. Changing an existing field to the new
+type requires an explicit schema transition.
 
 Retain IcyDB's negative-time correction: sub-millisecond timestamps and whole
 timestamp seconds use Euclidean division, so -1 microsecond becomes -1 millisecond,

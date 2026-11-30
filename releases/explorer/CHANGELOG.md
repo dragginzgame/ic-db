@@ -1,5 +1,17 @@
 # IC DB Explorer changelog
 
+## [0.2.0] - Unreleased
+
+### 🔄 Changed
+
+- Schema-owner examples now use IC DB 0.44 store rosters. Entity fields appear in declaration order in the browser and JSON export, followed by generated timestamps.
+- Show timestamps as UTC dates and durations in seconds or milliseconds. Schema details identify the stored precision.
+
+### ✨ Added
+
+- Browse incoming and outgoing relations with their lookup indexes. Open the referenced Entry directly from a Document row.
+- Reopen a store, entity or supported record lookup by URL and retrace navigation with browser history.
+
 ## [0.1.2] - 2026-11-30
 
 ### ✨ Added

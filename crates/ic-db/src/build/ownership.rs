@@ -155,7 +155,13 @@ fn emit_rosters(
             let store_suffix = store.strip_prefix(subtree).unwrap();
             include(store_suffix);
             let store_path = format!("{target}::{store_suffix}");
+            let mut field_orders = String::new();
             for path in &schema.paths {
+                write!(
+                    field_orders,
+                    "<{target}::{path} as ::ic_db::Entity>::FIELD_ORDER,"
+                )
+                .unwrap();
                 include(path);
                 writeln!(
                     assembly,
@@ -182,7 +188,7 @@ fn emit_rosters(
             )
             .unwrap();
             writeln!(entries,
-                    "::ic_db::CompiledStore {{ key: <{store_path} as ::ic_db::Store>::KEY, schema: {store_path}::compiled }},"
+                    "::ic_db::CompiledStore {{ key: <{store_path} as ::ic_db::Store>::KEY, schema: {store_path}::compiled, field_order: &[{field_orders}] }},"
                 ).unwrap();
         }
         if entries.is_empty() {

@@ -1,18 +1,38 @@
-use super::{AggregateArgs, Command, FilterArgs, QueryArgs, charged_cycles, parse_console_line};
-use ic_db_cli::fixture_codec;
+use super::{Action, Command, charged_cycles, parse_console_line};
+use ic_db_cli::{PayloadFilters, fixture_codec};
 
 #[test]
-fn unknown_comparison_is_rejected_while_building_the_request() {
-    for flag in ["--compare", "--text", "--length"] {
-        let cli = parse_console_line(&format!("query Document {flag} title bogus 1")).unwrap();
-        let Some(Command::Query(QueryArgs { filters, .. })) = cli.command else {
-            unreachable!()
-        };
+fn compound_filter_errors_are_reported_at_command_admission() {
+    for command in ["query", "aggregate"] {
+        for (args, message) in [
+            ("--compare title bogus note", "unknown comparison"),
+            ("--text title bogus value", "unknown comparison"),
+            ("--length title bogus 1", "unknown comparison"),
+            ("--length title eq -x", "unexpected argument"),
+            ("--length title eq 4294967296", "unsigned 32-bit length"),
+            ("--bool published maybe", "true or false"),
+        ] {
+            let error = parse_console_line(&format!("{command} Document {args}"))
+                .err()
+                .unwrap();
+            assert!(error.to_string().contains(message), "{error}");
+        }
+    }
+}
 
-        assert_eq!(
-            filters.into_filters().unwrap_err(),
-            "unknown comparison 'bogus'"
-        );
+#[test]
+fn console_help_uses_claps_help_subcommand() {
+    for command in ["help", "help query", "help aggregate"] {
+        let error = parse_console_line(command).err().unwrap();
+        assert_eq!(error.kind(), clap::error::ErrorKind::DisplayHelp);
+    }
+}
+
+fn payload_filters(command: &str) -> PayloadFilters {
+    match parse_console_line(command).unwrap().unwrap() {
+        Action::Query(request) => request.options.filters.payload,
+        Action::Aggregate { selection, .. } => selection.filters.payload,
+        Action::Local(_) => panic!("expected a query or aggregate"),
     }
 }
 
@@ -57,10 +77,11 @@ fn blob_literals_are_exact_bounded_bytes() {
         ("0x00fF80", vec![0, 255, 128]),
         ("0x00", vec![0]),
     ] {
-        let cli =
-            parse_console_line(&format!("query BinaryObject --payload-min {literal}")).unwrap();
-        assert!(
-            matches!(cli.command, Some(Command::Query(QueryArgs {filters: FilterArgs {payload_min:Some(value),..},..})) if value.0==expected)
+        assert_eq!(
+            payload_filters(&format!("query BinaryObject --payload-min {literal}"))
+                .minimum
+                .unwrap(),
+            expected
         );
     }
     let max = format!("0x{}", "ff".repeat(1024));
@@ -80,24 +101,14 @@ fn blob_literals_are_exact_bounded_bytes() {
     }
     assert!(parse_console_line("count BinaryObject").is_ok());
     assert!(parse_console_line("aggregate BinaryObject --select min:payload").is_ok());
-    let cli =
-        parse_console_line("aggregate BinaryObject --payload-min 0x --payload-max 0xFF").unwrap();
-    assert!(
-        matches!(cli.command, Some(Command::Aggregate(AggregateArgs {
-        filters: FilterArgs { payload_min: Some(lower), payload_max: Some(upper), .. }, ..
-    })) if lower.0.is_empty() && upper.0 == [255])
-    );
+    let bounds = payload_filters("aggregate BinaryObject --payload-min 0x --payload-max 0xFF");
+    assert_eq!(bounds.minimum, Some(vec![]));
+    assert_eq!(bounds.maximum, Some(vec![255]));
     for command in ["query", "aggregate"] {
-        let cli = parse_console_line(&format!(
+        let filters = payload_filters(&format!(
             "{command} BinaryObject --payload-prefix 0x00 --payload-suffix 0xfF80"
-        ))
-        .unwrap();
-        let suffix = match cli.command.unwrap() {
-            Command::Query(QueryArgs { filters, .. })
-            | Command::Aggregate(AggregateArgs { filters, .. }) => filters.payload_suffix.unwrap(),
-            _ => panic!("wrong command"),
-        };
-        assert_eq!(suffix.0, [255, 128]);
+        ));
+        assert_eq!(filters.suffix.unwrap(), [255, 128]);
         for literal in ["0x0".to_owned(), format!("{max}00")] {
             assert!(
                 parse_console_line(&format!(
@@ -106,14 +117,12 @@ fn blob_literals_are_exact_bounded_bytes() {
                 .is_err()
             );
         }
-        let cli =
-            parse_console_line(&format!("{command} BinaryObject --payload-prefix 0x00fF")).unwrap();
-        let prefix = match cli.command.unwrap() {
-            Command::Query(QueryArgs { filters, .. })
-            | Command::Aggregate(AggregateArgs { filters, .. }) => filters.payload_prefix.unwrap(),
-            _ => panic!("wrong command"),
-        };
-        assert_eq!(prefix.0, [0, 255]);
+        assert_eq!(
+            payload_filters(&format!("{command} BinaryObject --payload-prefix 0x00fF"))
+                .prefix
+                .unwrap(),
+            [0, 255]
+        );
         assert!(
             parse_console_line(&format!("{command} BinaryObject --payload-prefix 0x0")).is_err()
         );
@@ -143,19 +152,16 @@ fn console_quotes_preserve_exact_fluent_operands() {
             ))
             .unwrap();
 
-            match cli.command.unwrap() {
-                Command::Query(QueryArgs { group_bounds, .. })
-                | Command::Aggregate(AggregateArgs { group_bounds, .. }) => {
-                    assert_eq!(group_bounds.group_min.as_deref(), Some(expected));
-                }
-                _ => panic!("wrong fluent command"),
-            }
+            let group_bounds = match cli.unwrap() {
+                Action::Query(request) => request.options.group_bounds,
+                Action::Aggregate { selection, .. } => selection.group_bounds,
+                Action::Local(_) => panic!("wrong fluent command"),
+            };
+            assert_eq!(group_bounds.group_min.as_deref(), Some(expected));
         }
     }
-    assert!(
-        matches!(parse_console_line("count 'Document'").unwrap().command,
-        Some(Command::Count { entity }) if entity == "Document")
-    );
+    assert!(matches!(parse_console_line("count 'Document'").unwrap(),
+        Some(Action::Local(Command::Count { entity })) if entity == "Document"));
 }
 
 #[test]

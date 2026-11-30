@@ -53,6 +53,25 @@ fn run_console(binary: &std::path::Path, commands: &str) -> String {
 }
 
 #[test]
+fn shell_help_and_filter_errors_precede_fixture_setup() {
+    let db = env!("CARGO_BIN_EXE_db");
+    for command in ["query", "aggregate"] {
+        let help = Command::new(db).args(["help", command]).output().unwrap();
+        assert!(help.status.success());
+        let flag = Command::new(db).args([command, "--help"]).output().unwrap();
+        assert!(flag.status.success());
+        assert_eq!(help.stdout, flag.stdout);
+        let invalid = Command::new(db)
+            .args([command, "Document", "--length", "title", "eq", "invalid"])
+            .env_remove("IC_TESTKIT_POCKET_IC_URL")
+            .output()
+            .unwrap();
+        assert_eq!(invalid.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&invalid.stderr).contains("--length requires"));
+    }
+}
+
+#[test]
 fn console_counts_use_entity_metadata() {
     // Admission/help must work without loading the adjacent fixture.
     for args in [
@@ -300,7 +319,7 @@ fn console_inspects_and_queries() {
             .any(|line| line.contains("KeyRow.id") && line.contains("(target, id)"))
     );
     assert!(stdout.contains("17 bytes; scale 2; exact"));
-    assert!(stdout.contains("Unix milliseconds"));
+    assert!(stdout.contains("Milliseconds since Unix epoch"));
     assert!(stdout.contains("Subaccount"));
     assert!(stdout.contains("Float32"));
     assert!(stdout.contains("Float64"));

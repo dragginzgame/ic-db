@@ -26,6 +26,10 @@ try {
   await page
     .getByRole("heading", { name: "AuditEvent", exact: true })
     .waitFor();
+  assert.deepEqual(
+    await page.getByRole("region", { name: "Schema", exact: true }).locator("tbody th").allTextContents(),
+    ["revision", "id"],
+  );
   await page.getByText("Primary key", { exact: true }).waitFor();
   await page.getByRole("heading", { name: "Indexes" }).waitFor();
   await page.getByText("Named types (1)").click();
@@ -38,6 +42,13 @@ try {
     await page.getByRole("region", { name: "Stored records" }).count(),
     0,
   );
+  await page.goBack();
+  await page.getByRole("heading", { name: "AuditEvent", exact: true }).waitFor();
+  assert.equal(await select.inputValue(), "Hub/probe.audit.v1");
+  await page.goForward();
+  await page.reload();
+  await page.getByRole("heading", { name: "ShardRecord", exact: true }).waitFor();
+  assert.equal(await select.inputValue(), "Shard/probe.shard.v1");
   assert.ok(!requests.some((path) => path.startsWith("/api/records")));
   for (const path of [
     "api/records?entity=Entry",

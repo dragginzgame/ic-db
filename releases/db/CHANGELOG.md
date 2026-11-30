@@ -1,5 +1,13 @@
 # IC DB changelog
 
+## [0.44.0] - Unreleased
+
+### 🔄 Changed
+
+- Generated entities and compiled store rosters expose declaration order for schema inspection. Handwritten `Entity` implementations must supply `FIELD_ORDER`, and manual `CompiledStore` literals must supply `field_order`.
+- `FieldType` is now non-exhaustive. Downstream matches must include a fallback arm for future field types.
+- Use `db help <command>` in the shell or `help <command>` in the console. Query and aggregate commands report malformed compound filters before starting the fixture.
+
 ## [0.43.1] - 2026-11-30
 
 ### ✨ Added
