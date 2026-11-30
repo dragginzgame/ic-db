@@ -14,7 +14,7 @@ Storage 0.80 records codec bounds in the map header. Raw DB probes use the physi
 The CLI and standalone qualification endpoints exchange positional Postcard in private
 fixture frames. Admission checks the method and direction before copying the body. The
 frame is capped at 64 KiB and each method decodes exactly one value of its declared fixture type. Rebuild the CLI and its fixture together. The
-mixed-lifecycle application's Canic mounts and their clients use IC Wire 0.34.1 through Canic.
+mixed-lifecycle application's Canic mounts and their clients use IC Wire 0.34.2 through Canic.
 The archived-console test speaks the old format only to its v0.33.1 artifact.
 
 With the named-struct worktree as the 0.275.0 control, the 0.276.0 adoption
@@ -245,7 +245,7 @@ node -e 'const m = new WebAssembly.Module(require("node:fs").readFileSync(proces
 | Native database fixture | `testing::Fixture` supplies vector-backed memory to the product's native `Database`. On Wasm that handle requires IC stable memory. |
 | ULID issuance | IC time, canister identity/version and the management entropy call come from Platform on Wasm. Native issuance needs the system clock and OS entropy. Both call the same generator. |
 | Fixture ingress, traps, time and measurements | Platform type-checks fixture dispatch on native and Wasm. A measured request requires the installed IC instruction meter; the native decoder reports that the meter is unavailable. Installed dispatch supplies the instruction meter to measured handlers and captures message time for retained console jobs. Native tests call database operations directly, supply fixed job timestamps and panic on traps. Its private handlers have no generated IC entrypoints on native, which accounts for the target-specific dead-code lint expectation. |
-| Mixed-lifecycle endpoints | Canic 0.285.0 type-checks the mounted inspection, query and write handlers and their caller guard on native builds. PocketIC supplies the caller and instruction meter during installed execution. |
+| Mixed-lifecycle endpoints | Canic 0.288.0 type-checks the mounted inspection, query and write handlers and their caller guard on native builds. PocketIC supplies the caller and instruction meter during installed execution. |
 
 ## External simulator ownership (0.19)
 

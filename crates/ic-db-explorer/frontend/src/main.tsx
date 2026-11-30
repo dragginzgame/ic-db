@@ -5,12 +5,8 @@ import { Pane } from "./components/Pane";
 import { TableList } from "./components/TableList";
 import "./index.css";
 
-async function read<T>(path: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch(path, { signal });
-  if (!response.ok)
-    throw new Error((await response.text()) || response.statusText);
-  return response.json();
-}
+import { records, read, cursorHex } from "./api/records";
+import { RelatedRecords, type Relation } from "./components/RelatedRecords";
 
 function Fields({ fields, primary }: { fields: Field[]; primary?: string }) {
   return (
@@ -62,6 +58,10 @@ function EntityTables({ entity, store }: { entity: Entity; store: string }) {
   const [page, setPage] = useState<Page | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const documents = store === "RecordsStore" && entity.name === "Document";
+  const entries = store === "RecordsStore" && entity.name === "Entry";
+  const [includeEntry, setIncludeEntry] = useState(false);
+  const [relation, setRelation] = useState<Relation | null>(null);
   const cursor = history[history.length - 1];
   useEffect(() => {
     const controller = new AbortController();
@@ -71,7 +71,43 @@ function EntityTables({ entity, store }: { entity: Entity; store: string }) {
       ...filter,
     });
     if (cursor !== null) params.set("after", cursor);
-    read<{ page: Page }>(`/api/records?${params}`, controller.signal)
+    const request = documents
+      ? records.document
+          .findMany({
+            take: 2,
+            after: cursor,
+            include: includeEntry
+              ? { entry: { select: { category: true, amount: true } } }
+              : undefined,
+            signal: controller.signal,
+          })
+          .then((result) => {
+            const fields = [
+              "id",
+              "entry_id",
+              "title",
+              "note",
+              "published",
+              "score",
+              "previous_score",
+              "priority",
+            ] as const;
+            return {
+              page: {
+                columns: [
+                  ...fields,
+                  ...(includeEntry ? ["entry.category", "entry.amount"] : []),
+                ],
+                rows: result.rows.map((row) => [
+                  ...fields.map((f) => String(row[f] ?? "—")),
+                  ...(row.entry ? [row.entry.category, row.entry.amount] : []),
+                ]),
+                next: result.next,
+              },
+            };
+          })
+      : read<{ page: Page }>(`/api/records?${params}`, controller.signal);
+    request
       .then((result) => {
         if (!controller.signal.aborted) {
           setPage(result.page);
@@ -82,10 +118,11 @@ function EntityTables({ entity, store }: { entity: Entity; store: string }) {
         if (!controller.signal.aborted) setError(e.message);
       });
     return () => controller.abort();
-  }, [store, entity.name, cursor, filter]);
+  }, [store, entity.name, cursor, filter, documents, includeEntry]);
   function changePage(next: (string | null)[]) {
     setError("");
     setLoading(true);
+    setRelation(null);
     setHistory(next);
   }
   const columnOrder = new Map(
@@ -109,19 +146,27 @@ function EntityTables({ entity, store }: { entity: Entity; store: string }) {
             <button
               disabled={loading || Boolean(error) || !page?.next}
               onClick={() => {
-                if (page?.next)
-                  changePage([
-                    ...history,
-                    page.next
-                      .map((n) => n.toString(16).padStart(2, "0"))
-                      .join(""),
-                  ]);
+                if (page?.next) changePage([...history, cursorHex(page.next)]);
               }}
             >
               Next
             </button>
           </div>
         </div>
+        {documents && (
+          <label>
+            <input
+              type="checkbox"
+              checked={includeEntry}
+              onChange={(e) => {
+                setLoading(true);
+                setError("");
+                setIncludeEntry(e.target.checked);
+              }}
+            />{" "}
+            Include Entry
+          </label>
+        )}
         {fields.length > 0 && (
           <form
             className="query"
@@ -192,6 +237,7 @@ function EntityTables({ entity, store }: { entity: Entity; store: string }) {
                     {page.columns.map((name) => (
                       <th key={name}>{name}</th>
                     ))}
+                    {entries && <th>Related records</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -199,7 +245,16 @@ function EntityTables({ entity, store }: { entity: Entity; store: string }) {
                     <tr key={i}>
                       {row.map((cell, j) => (
                         <td key={j}>
-                          {cell.length > 32 ? (
+                          {documents && page.columns[j] === "entry_id" ? (
+                            <button
+                              aria-label={`Open Entry ${cell}`}
+                              onClick={() =>
+                                setRelation({ kind: "Entry", id: cell })
+                              }
+                            >
+                              {cell}
+                            </button>
+                          ) : cell.length > 32 ? (
                             <details className="record-value" key={cell}>
                               <summary>
                                 <span>{cell}</span>
@@ -210,6 +265,21 @@ function EntityTables({ entity, store }: { entity: Entity; store: string }) {
                           )}
                         </td>
                       ))}
+                      {entries && (
+                        <td>
+                          <button
+                            aria-label={`Documents for Entry ${row[columnOrder.get("id")!]}`}
+                            onClick={() =>
+                              setRelation({
+                                kind: "Documents",
+                                id: row[columnOrder.get("id")!],
+                              })
+                            }
+                          >
+                            Documents
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -219,6 +289,13 @@ function EntityTables({ entity, store }: { entity: Entity; store: string }) {
           </>
         )}
       </section>
+      {relation && (
+        <RelatedRecords
+          key={relation.kind + relation.id}
+          relation={relation}
+          close={() => setRelation(null)}
+        />
+      )}
       <section aria-label="Schema">
         <h2>Schema</h2>
         <div className="scroll">

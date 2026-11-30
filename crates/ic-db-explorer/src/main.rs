@@ -1,4 +1,5 @@
 //! Read-only HTTP view of one command-scoped IC DB qualification fixture.
+mod relations;
 use axum::{
     Json, Router,
     extract::{Query, State},
@@ -80,13 +81,8 @@ struct PageRequest {
     after: Option<String>,
 }
 
-async fn records(
-    State(fixture): State<Fixture>,
-    Query(page): Query<PageRequest>,
-) -> Result<Json<ConsolePage>, Failure> {
-    let cursor = page
-        .after
-        .as_deref()
+fn decode_cursor(after: Option<&str>) -> Result<Option<Vec<u8>>, Failure> {
+    after
         .map(|hex| {
             if hex.is_empty() || hex.len() % 2 != 0 || !hex.is_ascii() || hex.len() > MAX_BYTES * 2
             {
@@ -100,7 +96,53 @@ async fn records(
                 })
                 .collect::<Result<Vec<_>, _>>()
         })
-        .transpose()?;
+        .transpose()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DocumentRequest {
+    entry_id: Option<u64>,
+    take: u8,
+    #[serde(default)]
+    include_entry: bool,
+    after: Option<String>,
+}
+
+async fn documents(
+    State(fixture): State<Fixture>,
+    Query(request): Query<DocumentRequest>,
+) -> Result<Json<relations::DocumentPage>, Failure> {
+    let query = relations::Documents {
+        entry_id: request.entry_id,
+        take: request.take,
+        include_entry: request.include_entry,
+        after: decode_cursor(request.after.as_deref())?,
+    };
+    fixture
+        .read::<Result<_, String>>("explorer_documents", 154, &query)
+        .await?
+        .map(Json)
+        .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))
+}
+
+async fn entry(
+    State(fixture): State<Fixture>,
+    axum::extract::Path(id): axum::extract::Path<u64>,
+) -> Result<Json<relations::EntryRow>, Failure> {
+    fixture
+        .read::<Result<Option<_>, String>>("explorer_entry", 155, &id)
+        .await?
+        .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))?
+        .map(Json)
+        .ok_or((StatusCode::NOT_FOUND, "Unknown entry".into()))
+}
+
+async fn records(
+    State(fixture): State<Fixture>,
+    Query(page): Query<PageRequest>,
+) -> Result<Json<ConsolePage>, Failure> {
+    let cursor = decode_cursor(page.after.as_deref())?;
     let filter = match (page.field, page.value) {
         (None, None) => None,
         (Some(field), Some(value)) if value.len() <= 64 => Some((field, value)),
@@ -177,7 +219,7 @@ async fn serve(
                 }),
             )
     };
-    let app = Router::new().route("/api/stores", get(stores)).route("/api/schema", get(schema)).route("/api/records", get(records))
+    let app = Router::new().route("/api/records-store/documents", get(documents)).route("/api/records-store/entries/{id}", get(entry)).route("/api/stores", get(stores)).route("/api/schema", get(schema)).route("/api/records", get(records))
         .with_state(fixture).merge(assets)
         .layer(axum::middleware::from_fn(|headers: HeaderMap, req: axum::extract::Request, next: axum::middleware::Next| async move {
             if headers.get("host").and_then(|h| h.to_str().ok()) != Some(ADDRESS) {

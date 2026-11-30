@@ -29,6 +29,8 @@ mod duration_costs;
 mod enum_collections;
 mod envelope;
 #[cfg(feature = "explorer")]
+mod explorer_relations;
+#[cfg(feature = "explorer")]
 mod explorer_seed;
 #[cfg(feature = "fault-injection")]
 mod faults;

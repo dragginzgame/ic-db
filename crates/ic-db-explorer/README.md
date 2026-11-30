@@ -26,6 +26,24 @@ Select an entity to see its fields, primary key, references and indexes. Open **
 
 Every entity in the fixture catalogue supports row browsing. Entities without stored rows show an empty Records panel. The browser sends only reads. The server owns setup and teardown of the temporary database. Connecting to other application canisters requires their own authorized browsing interface.
 
+## Follow Document and Entry relations
+
+In **RecordsStore → Document**, click an **entry_id** to open its entry, or check **Include Entry** to show the category and amount alongside every document. In **Entry**, click **Documents** on a row to browse its documents in score order. Each related list has its own page controls.
+
+The Explorer frontend uses its local TypeScript client for the same reads.
+
+```ts
+import { records } from "./api/records";
+
+const page = await records.document.findMany({
+  take: 20,
+  select: { title: true, score: true },
+  include: { entry: { select: { id: true, category: true } } },
+});
+```
+
+A page accepts 1–32 documents. Including entries performs one bulk lookup inside the same canister query. Use `where: { entry_id: "1" }` for the reverse lookup. The client applies field selections to the returned objects. It preserves optional fields as `null` and exposes 64-bit integers as decimal strings.
+
 ## RPG data
 
 Select **RpgStore** in the **Store** menu or [open the RPG store directly](http://127.0.0.1:4175/?store=RpgStore). **Character** contains 58 heroes from Dungeon Master (24), Bloodwych (16), and Baldur’s Gate II (18). Filter by exact name (try `Gothmog`) or class (`Wizard`), then click **Run query**. **Grid** contains the 400 cells of the original 20 × 20 map. Filter by terrain (try `ruins`). RPG query pages contain up to 12 results.

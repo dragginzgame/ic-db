@@ -18,11 +18,20 @@ try {
         .getByRole("region", { name: "Schema", exact: true })
         .locator("tbody th")
         .allTextContents(),
-      columns,
+      columns.filter((name) => name !== "Related records"),
     );
   }
   const first = records.locator("tbody tr:first-child td:first-child");
   await first.filter({ hasText: /^1$/ }).waitFor();
+  await records.getByRole("button", { name: "Documents for Entry 1" }).click();
+  const related = page.getByRole("region", { name: "Documents for Entry 1" });
+  await related.getByText(/First document/).waitFor();
+  await related.getByText(/Field report 1/).waitFor();
+  await related.getByRole("button", { name: "Next documents" }).click();
+  await related.getByText("No documents on this page.").waitFor();
+  await related.getByRole("button", { name: "Previous documents" }).click();
+  await related.getByText(/First document/).waitFor();
+  await related.getByRole("button", { name: "Close" }).click();
   for (const id of [3, 5]) {
     await page.getByRole("button", { name: "Next" }).click();
     await first.filter({ hasText: new RegExp(`^${id}$`) }).waitFor();
@@ -41,6 +50,46 @@ try {
   await first.filter({ hasText: /^3$/ }).waitFor();
   await page.getByRole("button", { name: /^Document / }).click();
   await records.getByText("First document", { exact: true }).waitFor();
+  await records.getByLabel("Include Entry").check();
+  await records.getByRole("columnheader", { name: "entry.amount" }).waitFor();
+  assert.deepEqual(
+    await records.locator("tbody tr td:last-child").allTextContents(),
+    ["11", "11"],
+  );
+  await records.getByRole("button", { name: "Open Entry 1" }).first().click();
+  await page
+    .getByRole("region", { name: "Entry 1", exact: true })
+    .getByText("Category 1 · Amount 11")
+    .waitFor();
+  const docs = base + "/api/records-store/documents";
+  const firstChild = await (
+    await page.request.get(docs + "?take=1&entry_id=1")
+  ).json();
+  assert.equal(firstChild.rows[0].title, "First document");
+  const after = Buffer.from(firstChild.next).toString("hex");
+  const secondChild = await (
+    await page.request.get(docs + "?take=1&entry_id=1&after=" + after)
+  ).json();
+  assert.equal(secondChild.rows[0].title, "Field report 1");
+  assert.equal(
+    (
+      await page.request.get(docs + "?take=1&entry_id=2&after=" + after)
+    ).status(),
+    422,
+  );
+  assert.equal((await page.request.get(docs + "?take=33")).status(), 422);
+  assert.equal(
+    (await page.request.get(docs + "?take=2&after=xx")).status(),
+    400,
+  );
+  assert.equal(
+    (
+      await page.request.get(
+        base + "/api/records-store/entries/18446744073709551615",
+      )
+    ).status(),
+    404,
+  );
   await page.getByRole("button", { name: /^IdentityRow / }).click();
   await records.getByText("2vxsx-fae", { exact: true }).waitFor();
   await page.getByRole("button", { name: /^WideNumbers / }).click();
