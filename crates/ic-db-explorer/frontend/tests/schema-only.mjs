@@ -49,6 +49,16 @@ try {
   await page.reload();
   await page.getByRole("heading", { name: "ShardRecord", exact: true }).waitFor();
   assert.equal(await select.inputValue(), "Shard/probe.shard.v1");
+  await select.selectOption("Hub/probe.audit.v1");
+  await page.getByRole("list", { name: "Editor", exact: true })
+    .getByRole("button", { name: "Editor.AuditEvent" }).click();
+  await page.getByRole("region", { name: "Schema", exact: true })
+    .getByRole("link", { name: "Generation.AuditEvent.id" }).click();
+  await page.reload();
+  await page.getByRole("heading", { name: "Generation.AuditEvent", exact: true }).waitFor();
+  await page.getByRole("link", { name: "Editor.AuditEvent.source_id" }).waitFor();
+  await page.getByRole("searchbox", { name: "Filter entities" }).fill("Generation.AuditEvent");
+  assert.equal(await page.getByRole("navigation", { name: "Entities" }).getByRole("button").count(), 1);
   assert.ok(!requests.some((path) => path.startsWith("/api/records")));
   for (const path of [
     "api/records?entity=Entry",

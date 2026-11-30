@@ -95,3 +95,26 @@ pub struct AuditEvent {}
     )
 )]
 pub struct ShardRecord {}
+
+/// The Rust module path is independent of the generated database namespace.
+pub mod revisions {
+    use ic_db::design::prelude::*;
+
+    /// Audit event in the Generation namespace.
+    #[entity(store = super::AuditStore, namespace = "Generation", pk(field = "id"),
+        fields(field(name = "id", value(item(prim = "Nat64")))))]
+    pub struct AuditEvent {}
+}
+
+/// References another namespace through an imported Rust type.
+pub mod reviews {
+    use super::revisions::AuditEvent as SourceEvent;
+    use ic_db::design::prelude::*;
+
+    /// Audit event in the Editor namespace.
+    #[entity(store = super::AuditStore, namespace = "Editor", pk(field = "id"),
+        index(field = "source_id"),
+        fields(field(name = "id", value(item(prim = "Nat64"))),
+               field(name = "source_id", value(item(prim = "Nat64")), references(entity = "SourceEvent"))))]
+    pub struct AuditEvent {}
+}

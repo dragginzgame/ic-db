@@ -214,7 +214,7 @@ pub struct EntitySchema {
     /// Generated storage handle; schema authors do not assign this number.
     #[doc(hidden)]
     pub id: u32,
-    /// Logical entity identity, included in the stored contract.
+    /// Store-local identity: `Entity` at the root or `Namespace.Entity`.
     pub name: &'static str,
     /// Fields in canonical name order.
     pub fields: &'static [FieldSchema],
@@ -610,7 +610,13 @@ impl Schema {
         let mut ids = BTreeSet::new();
         let mut types = TypeGraph::default();
         for entity in &entities {
-            if entity.id != handle(entity.name)
+            if entity
+                .name
+                .split_once('.')
+                .is_some_and(|(namespace, local)| {
+                    namespace.is_empty() || local.is_empty() || local.contains('.')
+                })
+                || entity.id != handle(entity.name)
                 || !ids.insert(entity.id)
                 || entity.fields.is_empty()
                 || !(1..=crate::codec::MAX_ROW_BYTES).contains(&entity.max_row_bytes)

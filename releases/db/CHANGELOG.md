@@ -1,5 +1,11 @@
 # IC DB changelog
 
+## [0.48.0] - Unreleased
+
+### ✨ Added
+
+- Entities accept an optional explicit `namespace`. Typed references and inspection use the full store-local name. Dots in authored entity names must move to the namespace declaration.
+
 ## [0.47.1] - 2026-11-30
 
 ### ✨ Added

@@ -76,6 +76,10 @@ nav input {
   width: 100%;
   background: var(--surface-0);
 }
+.entity-groups h3 {
+  font-weight: 600;
+  margin: 12px 0 2px;
+}
 nav button {
   width: 100%;
   text-align: left;
@@ -164,7 +168,7 @@ button:disabled {
     border-right: 0;
     border-bottom: 1px solid var(--rule);
   }
-  nav ul {
+  .entity-groups {
     max-height: 135px;
     overflow: auto;
   }

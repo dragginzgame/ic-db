@@ -378,6 +378,7 @@ fn field_constants(fields: &[Field], owner: &syn::Ident) -> syn::Result<Vec<Toke
 fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     let item = declaration(item, "entity")?;
     let mut logical_name = None;
+    let mut namespace = None;
     let mut primary = None;
     let mut auto_increment = None;
     let mut max_row_bytes = None;
@@ -388,6 +389,8 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     for meta in metas(args)? {
         if meta.path().is_ident("name") {
             once(&mut logical_name, text(&meta)?, &meta)?;
+        } else if meta.path().is_ident("namespace") {
+            once(&mut namespace, text(&meta)?, &meta)?;
         } else if meta.path().is_ident("store") {
             once(&mut store, owner_path(&meta)?, &meta)?;
         } else if matches!(&meta, Meta::Path(path) if path.is_ident("timestamps")) {
@@ -436,6 +439,23 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     }
     let fail = |message| syn::Error::new_spanned(&item.ident, message);
     let logical_name = declaration_name(logical_name, &item.ident, "entity")?;
+    if logical_name.contains('.') {
+        return Err(fail(
+            "entity name cannot contain a dot; declare its namespace separately",
+        ));
+    }
+    let logical_name = if let Some(namespace) = namespace {
+        if namespace.is_empty() || namespace.contains('.') {
+            return Err(fail("namespace must be one nonempty name without dots"));
+        }
+        let qualified = format!("{namespace}.{logical_name}");
+        if qualified.len() > 64 {
+            return Err(fail("qualified entity name exceeds 64 UTF-8 bytes"));
+        }
+        qualified
+    } else {
+        logical_name
+    };
     let store = store.ok_or_else(|| fail("entity requires store = StoreType"))?;
     let primary = primary.ok_or_else(|| fail("entity requires pk"))?;
     let mut authored = authored.ok_or_else(|| fail("entity requires fields"))?;

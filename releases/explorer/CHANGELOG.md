@@ -1,5 +1,11 @@
 # IC DB Explorer changelog
 
+## [0.5.1] - Unreleased
+
+### ✨ Added
+
+- Group entities by namespace and use qualified names for filtering, selection and relation navigation.
+
 ## [0.5.0] - 2026-11-30
 
 ### ✨ Added

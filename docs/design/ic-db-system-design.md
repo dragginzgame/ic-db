@@ -344,6 +344,14 @@ missing target declarations refuse schema admission. This does not create indexe
 or authorize unbounded reverse scans. For example, `references(entity = "User")`
 uses Rust resolution, including imports and `Self`.
 
+An entity's store-local name is either bare or qualified by one explicit
+namespace (`Namespace.Entity`). The entity handle, fingerprint, reference
+target and inspection view all use this same spelling. A namespace adds no
+storage allocation or transaction boundary. Rust module moves preserve this
+identity. Qualifying an existing bare entity changes its identity and requires
+a schema transition. An existing logical name of the form `A.B` can retain
+its identity by declaring namespace `A` and local name `B`.
+
 Full logical names define the contract. A const FNV-1a/32 of each name supplies
 compact internal storage handles; admission rejects collisions among entities or
 among one entity's indexes. Handles never substitute for full-name admission,

@@ -1195,3 +1195,28 @@ fn composite_key_declarations_reject_ambiguous_and_unsupplied_identity() {
         );
     }
 }
+
+#[test]
+fn namespaces_have_one_explicit_component_and_share_the_entity_name_budget() {
+    let max_namespace = "x".repeat(60);
+    expand(
+        quote!(namespace = #max_namespace, pk(field="id"), fields(field(name="id",value(item(prim="Nat64"))))),
+        quote!(struct Row {}),
+    ).unwrap();
+    let long = "x".repeat(61);
+    for options in [
+        quote!(namespace = ""),
+        quote!(namespace = "One.Two"),
+        quote!(namespace = "One", namespace = "Two"),
+        quote!(name = "One.Row"),
+        quote!(namespace = #long),
+    ] {
+        let result = expand(
+            quote!(#options, pk(field="id"), fields(field(name="id",value(item(prim="Nat64"))))),
+            quote!(
+                struct Row {}
+            ),
+        );
+        assert!(result.is_err());
+    }
+}

@@ -236,3 +236,82 @@ fn single_store_root_reopens_its_original_key_and_row() {
     let stored = reopen().unwrap().get::<ShardRecord>(42).unwrap().unwrap();
     assert_eq!(stored.revision, Revision(7));
 }
+
+#[test]
+fn namespace_qualifies_storage_inspection_and_typed_references() {
+    use ic_db::Error;
+    use ic_db_schema_owner_producer::model::{
+        AuditEvent, AuditStore, Revision, reviews::AuditEvent as Review,
+        revisions::AuditEvent as Source,
+    };
+
+    let compiled = AuditStore::compiled();
+    for name in ["AuditEvent", "Editor.AuditEvent", "Generation.AuditEvent"] {
+        let view = compiled.describe(Some(name)).unwrap();
+        assert_eq!(view.entities.len(), 1);
+        assert_eq!(view.entities[0].name, name);
+    }
+    assert!(compiled.describe(Some("revisions.AuditEvent")).is_err());
+    assert!(Schema::new(&[Review::SCHEMA, AuditEvent::SCHEMA]).is_err());
+    assert!(Schema::new(&[Source::SCHEMA, Source::SCHEMA]).is_err());
+
+    let fixture = Fixture::new("probe.audit.v1");
+    let mut db = fixture.create(compiled, [4; 16]).unwrap();
+    let mut batch = Batch::new();
+    batch
+        .insert_input(AuditEvent::insert().id(1).revision(Revision(9)))
+        .unwrap();
+    batch
+        .insert_input(Review::insert().id(1).source_id(1))
+        .unwrap();
+    batch.insert_input(Source::insert().id(1)).unwrap();
+    db.commit(batch).unwrap();
+    let mut blocked = Batch::new();
+    blocked.delete::<Source>(1).unwrap();
+    assert!(matches!(db.commit(blocked), Err(Error::ReferenceViolation)));
+    let mut allowed = Batch::new();
+    allowed.delete::<AuditEvent>(1).unwrap();
+    db.commit(allowed).unwrap();
+    drop(db);
+    let db = fixture.open(AuditStore::compiled()).unwrap();
+    assert!(db.get::<AuditEvent>(1).unwrap().is_none());
+    assert_eq!(
+        db.query::<Review>().try_one().unwrap().unwrap().source_id,
+        1
+    );
+    assert!(db.get::<Source>(1).unwrap().is_some());
+}
+
+#[test]
+fn changing_a_populated_entity_namespace_requires_a_schema_transition() {
+    use ic_db::{EntitySchema, Error};
+    use ic_db_schema_owner_producer::model::revisions::AuditEvent;
+
+    static QUALIFIED: EntitySchema = EntitySchema {
+        name: "Editor.AuditEvent",
+        id: ic_db::__private::handle("Editor.AuditEvent"),
+        ..*AuditEvent::SCHEMA
+    };
+
+    let fixture = Fixture::new("probe.audit.v1");
+    let original = || Schema::new(&[AuditEvent::SCHEMA]).unwrap();
+    let mut db = fixture.create(original(), [5; 16]).unwrap();
+    let mut batch = Batch::new();
+    batch.insert(&AuditEvent { id: 42 }).unwrap();
+    db.commit(batch).unwrap();
+    drop(db);
+    assert!(matches!(
+        fixture.open(Schema::new(&[&QUALIFIED]).unwrap()),
+        Err(Error::IncompatibleSchema)
+    ));
+    assert_eq!(
+        fixture
+            .open(original())
+            .unwrap()
+            .get::<AuditEvent>(42)
+            .unwrap()
+            .unwrap()
+            .id,
+        42
+    );
+}

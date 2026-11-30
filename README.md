@@ -1239,6 +1239,22 @@ When using `timestamps`, write it as the next entity option on its own line
 immediately after the closing `),` of `fields(...)`. This is a formatting
 convention. The macro accepts entity options in any order.
 
+Give an entity an optional `namespace = "Generator"` alongside its store. A
+`Bookmark` declaration then has the store-local identity `Generator.Bookmark`.
+Omit the option for a root entity such as `Bookmark`. The optional `name`
+overrides the local entity name. Each component must be nonempty and free of
+dots, and the full name including the separator must fit in 64 UTF-8 bytes.
+
+Group declarations by the domain that owns them. Usually the first domain
+module under the model root supplies the namespace by convention. Both
+`model/generator/bookmark.rs` and `model/generator/other/rule.rs` would
+declare `namespace = "Generator"`. Moving files preserves identity when the
+declared names stay the same. Use the qualified name in Explorer and other
+name-based lookups. Typed queries and relations continue to use the Rust type.
+Adding or changing a namespace on an existing entity requires the same explicit
+transition as renaming it. The [schema-owner fixture](qualification/experiments/schema-owner/producer/src/model/mod.rs)
+declares a relation between two namespaces in one store.
+
 Use the `_id` suffix for a scalar field that stores another entity’s ID,
 including an optional field or an embedded record member. Name it for the
 relationship, for example `parent_id` or `owner_id`. For `Details.parent_id`,
