@@ -2,17 +2,26 @@
 use ic_db_cli::fixture_codec::{self, Direction};
 
 #[test]
-fn schema_reference_keeps_target_then_index_on_wire() {
-    let previous = ("Entry.id".to_owned(), "entry_id,score".to_owned());
-    let bytes = fixture_codec::encode(&previous, 2, Direction::Response, 1024).unwrap();
-    let named =
-        fixture_codec::decode::<ic_db_cli::ReferenceView>(&bytes, 2, Direction::Response, 1024)
-            .unwrap();
-    assert_eq!((&named.target, &named.index), (&previous.0, &previous.1));
-    assert_eq!(
-        fixture_codec::encode(&named, 2, Direction::Response, 1024).unwrap(),
-        bytes
-    );
+fn schema_reference_encodes_target_index_and_optional_member_in_order() {
+    for (index, member) in [("entry_id,score", None), ("details.entry", Some("entry"))] {
+        let fields = ("Entry.id", index, member);
+        let bytes = fixture_codec::encode(&fields, 2, Direction::Response, 1024).unwrap();
+        let named =
+            fixture_codec::decode::<ic_db_cli::ReferenceView>(&bytes, 2, Direction::Response, 1024)
+                .unwrap();
+        assert_eq!(
+            (
+                named.target.as_str(),
+                named.index.as_str(),
+                named.member.as_deref()
+            ),
+            fields
+        );
+        assert_eq!(
+            fixture_codec::encode(&named, 2, Direction::Response, 1024).unwrap(),
+            bytes
+        );
+    }
 }
 
 #[test]
