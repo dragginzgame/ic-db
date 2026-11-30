@@ -1,5 +1,5 @@
 [package]
-name = "ic-db-icydb-baseline-schema"
+name = "ic-db-rpg-schema"
 version = "0.0.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -12,12 +12,11 @@ ignored = ["toko-tooling"]
 [package.metadata.toko-tooling.loc]
 category = "tests"
 
-[features]
-unique-lookup = []
-build = ["icydb/build"]
-
 [dependencies]
-icydb.workspace = true
+ic-db.workspace = true
+
+[build-dependencies]
+ic-db = { workspace = true, features = ["build"] }
 
 [dev-dependencies]
 toko-tooling.workspace = true

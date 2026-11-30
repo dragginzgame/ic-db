@@ -3,12 +3,14 @@ use warnings;
 use File::Find qw(find);
 use JSON::PP qw(decode_json);
 
-# These two fixtures exercise the complete producer/import-only consumer contract.
-my %consumer_of = (
-    'ic-db-m1-records-canister'     => 'ic-db-m1-records-schema',
-    'ic-db-schema-owner-consumer'   => 'ic-db-schema-owner-producer',
+# These fixtures exercise the complete producer/import-only consumer contract.
+my @consumer_of = (
+    ['ic-db-m1-records-canister', 'ic-db-m1-records-schema'],
+    ['ic-db-m1-records-canister', 'ic-db-rpg-schema'],
+    ['ic-db-schema-owner-consumer', 'ic-db-schema-owner-producer'],
 );
 my %packages;
+
 for my $manifest ('Cargo.toml', 'qualification/Cargo.toml') {
     open my $metadata, '-|', 'cargo', 'metadata', '--format-version', '1',
         '--no-deps', '--locked', '--manifest-path', $manifest
@@ -33,8 +35,8 @@ for my $package (values %packages) {
     }
 }
 
-for my $name (sort keys %consumer_of) {
-    my $owner = $consumer_of{$name};
+for my $pair (@consumer_of) {
+    my ($name, $owner) = @$pair;
     my $consumer = $packages{$name} or die "Missing consumer fixture $name\n";
     die "$owner must generate its shared schema in its own build script\n" unless $owners{$owner};
     die "$name must import $owner as a normal dependency\n"
@@ -52,11 +54,10 @@ for my $package (values %packages) {
 }
 print "Shared schema build ownership verified in both Cargo workspaces.\n";
 
-# The frozen comparison schema uses IcyDB's own prelude.
 my $attribute = qr/(?:canister|store|entity|enum_|list|map|newtype|record|set)\b/;
 find({ no_chdir => 1, wanted => sub {
     if (-d) {
-        $File::Find::prune = 1 if m{(?:^|/)(?:target|ic-db-icydb-baseline-schema)$};
+        $File::Find::prune = 1 if m{(?:^|/)target$};
         return;
     }
     return unless /\.rs$/;

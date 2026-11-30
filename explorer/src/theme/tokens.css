@@ -1,0 +1,287 @@
+/* Semantic tokens. The one file in this project allowed to contain literal
+   colours — see src/components/tokens-only.test.ts, which enforces that.
+
+   Themes work by redefining these, never by branching in a component. That is
+   why a third theme costs a block here instead of an edit everywhere. */
+
+:root {
+  --surface-0: #191a1f;
+  --surface-1: #202228;
+  --surface-2: #23262c;
+  --surface-inset: #1d1f24;
+  --text-1: #dfe1e6;
+  --text-2: #c3c7cf;
+  --text-3: #767c88;
+  --rule: #3c3f47;
+  --rule-strong: #52555d;
+  --accent: #a8c6ea;
+  --sel-bg: #2b3543;
+  --sel-text: #dfe1e6;
+  --pk: #a8c6ea;
+  --danger-text: #f0a9a9;
+  --danger-bg: #2c1e20;
+  --danger-border: #5c3336;
+  --warn-text: #e8c98a;
+  --warn-bg: #2a2418;
+  --warn-border: #574a2e;
+  --ui-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --mono-font: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  /* Operator prose (ErrorBanner) stays sans in every theme, Terminal included:
+     the backend's explanations are read as prose, not code, and Terminal's own
+     mono chrome would undersell them. This is a deliberate per-theme choice,
+     not an accidental Tailwind default — see the Terminal block below. */
+  --prose-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --r-control: 7px;
+  --r-row: 5px;
+}
+
+/* Follow-system, light half. No `data-theme` attribute is set in this mode, so
+   these win over :root's dark defaults by virtue of the media query. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --surface-0: #fcfcfa;
+    --surface-1: #f7f7f1;
+    --surface-2: #efefe8;
+    --surface-inset: #f2f2ec;
+    --text-1: #1c1e1b;
+    --text-2: #6f6f62;
+    --text-3: #8a8a7c;
+    --rule: #cacabf;
+    --rule-strong: #a8a8a0;
+    --accent: #5c7a49;
+    --sel-bg: #e7ecdf;
+    --sel-text: #1c1e1b;
+    --pk: #5c7a49;
+    --danger-text: #8a2f2f;
+    --danger-bg: #fbeceb;
+    --danger-border: #e4b4b1;
+    --warn-text: #7a5a13;
+    --warn-bg: #fbf3e2;
+    --warn-border: #e3d0a4;
+  }
+}
+
+:root[data-theme="console"] {
+  --surface-0: #191a1f;
+  --surface-1: #202228;
+  --surface-2: #23262c;
+  --surface-inset: #1d1f24;
+  --text-1: #dfe1e6;
+  --text-2: #c3c7cf;
+  --text-3: #767c88;
+  --rule: #3c3f47;
+  --rule-strong: #52555d;
+  --accent: #a8c6ea;
+  --sel-bg: #2b3543;
+  --sel-text: #dfe1e6;
+  --pk: #a8c6ea;
+  --danger-text: #f0a9a9;
+  --danger-bg: #2c1e20;
+  --danger-border: #5c3336;
+  --warn-text: #e8c98a;
+  --warn-bg: #2a2418;
+  --warn-border: #574a2e;
+  --ui-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --mono-font: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --prose-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --r-control: 7px;
+  --r-row: 5px;
+}
+
+/* Terminal: monospace chrome and inverse selection. `--font-ui` pointing at the
+   mono stack is the entire mechanism — no component branches on the theme.
+   `--prose-font` is the one deliberate exception: operator prose (ErrorBanner)
+   stays sans here too, because the design pass chose Console over Terminal
+   specifically to keep that prose readable, not code-like.
+
+   The four surfaces were three identical values plus a hover tone: --surface-0,
+   --surface-1 and --surface-inset were all #0f1211, a contrast ratio of exactly
+   1.000 against the pane ground. --surface-1 is the zebra stripe and
+   --surface-inset the sticky header fill, so both were simply invisible here
+   while working in the other two themes.
+
+   They are now spread either side of the ground, keeping the near-black
+   green-phosphor character — the header reads as recessed (darker than the
+   ground) rather than raised, which is the one ordering choice that lets a
+   near-black theme afford both a header and a stripe at all. Measured WCAG
+   ratios: surface-1 vs surface-0 1.1044, surface-inset vs surface-0 1.0554,
+   surface-2 vs surface-1 1.0976; luminance strictly ordered
+   inset < 0 < 1 < 2. Console's own equivalents are 1.0926 and 1.0536, so the
+   steps here read at the same strength rather than louder. */
+:root[data-theme="terminal"] {
+  --surface-0: #0f1211;
+  --surface-1: #181d1c;
+  --surface-2: #202524;
+  --surface-inset: #070a09;
+  --text-1: #cfd6d2;
+  --text-2: #9aa5a0;
+  --text-3: #5e6866;
+  --rule: #323736;
+  --rule-strong: #464f4c;
+  --accent: #8fae5d;
+  --sel-bg: #8fae5d;
+  --sel-text: #0f1211;
+  --pk: #8fae5d;
+  --danger-text: #e88b8b;
+  --danger-bg: #1e1413;
+  --danger-border: #4a2a28;
+  --warn-text: #d8b46a;
+  --warn-bg: #1c1810;
+  --warn-border: #453a22;
+  --ui-font: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --mono-font: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --prose-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --r-control: 4px;
+  --r-row: 0px;
+}
+
+:root[data-theme="instrument"] {
+  --surface-0: #fcfcfa;
+  --surface-1: #f7f7f1;
+  --surface-2: #efefe8;
+  --surface-inset: #f2f2ec;
+  --text-1: #1c1e1b;
+  --text-2: #6f6f62;
+  --text-3: #8a8a7c;
+  --rule: #cacabf;
+  --rule-strong: #a8a8a0;
+  --accent: #5c7a49;
+  --sel-bg: #e7ecdf;
+  --sel-text: #1c1e1b;
+  --pk: #5c7a49;
+  --danger-text: #8a2f2f;
+  --danger-bg: #fbeceb;
+  --danger-border: #e4b4b1;
+  --warn-text: #7a5a13;
+  --warn-bg: #fbf3e2;
+  --warn-border: #e3d0a4;
+  --ui-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --mono-font: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --prose-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --r-control: 7px;
+  --r-row: 5px;
+}
+
+/* Neo Tokyo: neon on wet asphalt. A blue-black ground with cyan as the primary
+   and magenta as the key colour, which is the first theme here to give `--accent`
+   and `--pk` genuinely different hues — Console, Terminal and Instrument all set
+   them to the same value, which is why `SqlEditor` gives strings and numbers one
+   colour. Here they diverge, so identifiers read as distinct from keywords for
+   free.
+
+   Sharp corners (3px/2px) rather than the 7px/5px default: hard-edged signage
+   against soft light is the look, and radius is the cheapest way to give a theme
+   a feel that survives being described in words.
+
+   Measured against this file's own floors — surfaces ordered inset < 0 < 1 < 2,
+   stripe separation ΔL* 4.72 (floor 1.5), and on `--surface-0`: text-1 14.28,
+   text-2 7.91, text-3 3.82, accent 12.05, pk 6.93. text-3 is the dimmest token
+   and clears AA-large, ahead of both Terminal (3.27) and Instrument (3.40). */
+:root[data-theme="neotokyo"] {
+  --surface-0: #0e1020;
+  --surface-1: #161a2e;
+  --surface-2: #1e2440;
+  --surface-inset: #0a0c18;
+  --text-1: #d8e0f5;
+  --text-2: #9aa8c8;
+  --text-3: #64708f;
+  --rule: #2a3252;
+  --rule-strong: #3d4770;
+  --accent: #56e1f0;
+  --sel-bg: #2a2050;
+  --sel-text: #f0e6ff;
+  --pk: #f56ac2;
+  --danger-text: #ff8fa3;
+  --danger-bg: #2a1424;
+  --danger-border: #5c2d45;
+  --warn-text: #ffd166;
+  --warn-bg: #2a2314;
+  --warn-border: #5c4c2d;
+  --ui-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --mono-font: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --prose-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --r-control: 3px;
+  --r-row: 2px;
+}
+
+/* Synthwave: sunset over a purple grid. Violet ground, hot pink primary, cyan as
+   the key colour — the inverse assignment to Neo Tokyo's, so the two read as
+   different places rather than as one palette with the hues swapped.
+
+   Rounder than the default (8px/6px), because the era's chrome is curved; the
+   pairing with Neo Tokyo's 3px is deliberate, so switching between the two
+   changes the shape of the app and not only its colour.
+
+   Measured: surfaces ordered inset < 0 < 1 < 2, stripe ΔL* 3.86 (floor 1.5), and
+   on `--surface-0`: text-1 13.95, text-2 8.25, text-3 4.16, accent 7.23, pk
+   12.52. The danger token is the tightest at 6.13, still comfortably AA. */
+:root[data-theme="synthwave"] {
+  --surface-0: #241b34;
+  --surface-1: #2d2240;
+  --surface-2: #372a4d;
+  --surface-inset: #1b1428;
+  --text-1: #f2e9ff;
+  --text-2: #c3b0dd;
+  --text-3: #8a78a8;
+  --rule: #46345f;
+  --rule-strong: #614a80;
+  --accent: #ff7edb;
+  --sel-bg: #45305c;
+  --sel-text: #fff0fb;
+  --pk: #36f9f6;
+  --danger-text: #ff6e8a;
+  --danger-bg: #33162a;
+  --danger-border: #6b2f4a;
+  --warn-text: #ffcc66;
+  --warn-bg: #332a16;
+  --warn-border: #6b5a2f;
+  --ui-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --mono-font: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --prose-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --r-control: 8px;
+  --r-row: 6px;
+}
+
+/* Keyboard focus. One global rule rather than per-component classes, so no
+   component can forget it and every theme gets it from --accent. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The Tailwind bridge. `inline` is load-bearing: it makes `bg-surface-1` emit
+   `background-color: var(--surface-1)` — a live reference — so a runtime
+   `data-theme` swap re-themes everything. Without `inline` the utility points at
+   `--color-surface-1` instead, moving the switchable layer off these names.
+   Verified by compiling tailwindcss 4.3.3 directly. */
+@theme inline {
+  --color-surface-0: var(--surface-0);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-surface-inset: var(--surface-inset);
+  --color-text-1: var(--text-1);
+  --color-text-2: var(--text-2);
+  --color-text-3: var(--text-3);
+  --color-rule: var(--rule);
+  --color-rule-strong: var(--rule-strong);
+  --color-accent: var(--accent);
+  --color-sel-bg: var(--sel-bg);
+  --color-sel-text: var(--sel-text);
+  --color-pk: var(--pk);
+  --color-danger-text: var(--danger-text);
+  --color-danger-bg: var(--danger-bg);
+  --color-danger-border: var(--danger-border);
+  --color-warn-text: var(--warn-text);
+  --color-warn-bg: var(--warn-bg);
+  --color-warn-border: var(--warn-border);
+  --font-ui: var(--ui-font);
+  --font-mono: var(--mono-font);
+  --font-prose: var(--prose-font);
+  --radius-control: var(--r-control);
+  --radius-row: var(--r-row);
+  /* The cell width cap. Container-relative so that collapsing the schema
+     inspector actually widens cells rather than adding whitespace — that
+     reclaimed width is the entire point of the collapse. Bounded above so a
+     very wide window does not hand one column half the grid. */
+  --container-cell: min(22rem, 42cqw);
+}

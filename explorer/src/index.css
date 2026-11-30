@@ -1,0 +1,185 @@
+@import "tailwindcss" source(none);
+@import "./theme/tokens.css";
+
+/* `source(none)` disables Tailwind 4's automatic content detection, and the
+   `@source` below reinstates it for the source tree only.
+
+   Automatic detection scans the whole project, which pulled in
+   `docs/design/plans/*.md` — those quote class names in prose, so `max-w-88` kept
+   shipping a live rule long after the last component stopped using it. The dead
+   bytes were trivial; the real cost was that "grep the built CSS for the class"
+   stopped being a valid check, and that grep is how this project verified the
+   container-relative cell cap actually compiles.
+
+   Note `@source` alone does not fix this: it ADDS a path to the automatic set
+   rather than replacing it, so the docs kept being scanned and the stylesheet
+   grew instead of shrinking. `source(none)` is the part that does the work. */
+@source "../src";
+
+body {
+  margin: 0;
+  background: var(--surface-0);
+  color: var(--text-1);
+  font: 15px/1.5 var(--ui-font);
+}
+header {
+  display: flex;
+  align-items: baseline;
+  gap: 20px;
+  padding: 15px 28px;
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--rule);
+}
+header h1 {
+  font-size: 20px;
+  font-weight: 650;
+}
+header span,
+small {
+  color: var(--text-2);
+}
+main {
+  display: grid;
+  grid-template-columns: minmax(210px, 22%) minmax(0, 1fr);
+  min-height: calc(100vh - 61px);
+}
+aside {
+  background: var(--surface-1);
+  border-right: 1px solid var(--rule);
+  padding: 16px;
+}
+article {
+  min-width: 0;
+  padding: 24px clamp(16px, 4vw, 56px);
+}
+article h1 {
+  font-size: 30px;
+  font-weight: 650;
+}
+article section,
+details {
+  margin: 20px 0 30px;
+}
+article h2 {
+  font-size: 18px;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+nav input,
+.pager button {
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 5px 10px;
+}
+nav input {
+  margin: 12px 0;
+  width: 100%;
+  background: var(--surface-0);
+}
+nav button {
+  width: 100%;
+  text-align: left;
+  padding: 8px 12px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+nav button[aria-current="true"] {
+  background: var(--sel-bg);
+  color: var(--sel-text);
+}
+nav button:hover,
+.pager button:enabled:hover {
+  background: var(--surface-2);
+}
+nav small {
+  display: block;
+}
+.records td {
+  white-space: nowrap;
+}
+.record-value {
+  white-space: normal;
+  margin: 0;
+  width: min(34ch, 55vw);
+}
+.record-value summary {
+  display: list-item;
+  list-style: revert;
+}
+.record-value summary span {
+  display: inline-block;
+  vertical-align: top;
+  width: calc(100% - 2ch);
+  overflow-wrap: anywhere;
+}
+.record-value:not([open]) summary span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scroll {
+  overflow-x: auto;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th,
+td {
+  padding: 8px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+thead {
+  background: var(--surface-1);
+}
+td {
+  font-family: var(--mono-font);
+}
+.section-line,
+.pager {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+button:enabled,
+summary {
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.45;
+}
+[role="alert"] {
+  color: var(--danger-text);
+  padding: 10px;
+  background: var(--danger-bg);
+}
+@media (max-width: 680px) {
+  main {
+    display: block;
+  }
+  aside {
+    border-right: 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  nav ul {
+    max-height: 135px;
+    overflow: auto;
+  }
+}
+.query {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+select,
+.query input {
+  padding: 0.25rem 0.5rem;
+  background: var(--surface-1);
+  color: var(--text-1);
+  border: 1px solid var(--rule);
+}

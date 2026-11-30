@@ -1,13 +1,13 @@
-//! One fixed scalar workload and independent tuple oracle for both engines.
+//! One fixed scalar workload and independent tuple oracle.
 
-#[path = "../wire_frame/mod.rs"]
+mod artifact;
 mod wire_frame;
 use ic_db_m0_rollback_driver::instance;
 
 type Row = (u64, u64, u64);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Workload {
+enum Workload {
     Fluent,
     Keyset,
     Aggregate,
@@ -16,24 +16,23 @@ pub enum Workload {
 }
 
 impl Workload {
-    pub fn selected() -> Self {
-        match std::env::var("IC_DB_COMPARISON_WORKLOAD").as_deref() {
+    fn selected() -> Self {
+        match std::env::var("IC_DB_RECORDS_WORKLOAD").as_deref() {
             Ok("fluent") => Self::Fluent,
             Ok("keyset") => Self::Keyset,
             Ok("aggregate") => Self::Aggregate,
             Ok("count") => Self::Count,
             Ok("count-profile") => Self::CountProfile,
-            _ => panic!("select a scalar comparison with scripts/measure-records.sh"),
+            _ => panic!("select a scalar workload with scripts/measure-records.sh"),
         }
     }
 }
 
-pub async fn run(
-    label: &str,
-    wasm_path: &std::ffi::OsStr,
-    needs_settling: bool,
-    workload: Workload,
-) {
+#[tokio::test]
+async fn scalar_queries() {
+    let wasm_path =
+        std::env::var_os("IC_DB_RECORDS_BENCHMARK_WASM").expect("run a records workload target");
+    let workload = Workload::selected();
     let profile = workload == Workload::CountProfile;
     let counts = matches!(workload, Workload::Count | Workload::CountProfile);
     let (wasm, facts) = crate::artifact::read(std::fs::File::open(wasm_path).unwrap()).unwrap();
@@ -62,14 +61,14 @@ pub async fn run(
     }
     assert_eq!(
         methods, expected_methods,
-        "unexpected reachable endpoint in {label} benchmark"
+        "unexpected reachable endpoint in ic-db benchmark"
     );
     eprintln!(
-        "{label} exports={:?}",
+        "ic-db exports={:?}",
         facts.exports.iter().collect::<Vec<_>>()
     );
     eprintln!(
-        "{label} wasm_bytes={} code_section_bytes={} sha256={}",
+        "ic-db wasm_bytes={} code_section_bytes={} sha256={}",
         facts.identity.bytes,
         facts.code_section_bytes,
         facts
@@ -88,7 +87,7 @@ pub async fn run(
     pic.install_canister(canister, wasm.clone(), vec![], None)
         .await;
     eprintln!(
-        "{label} installation_cycles={}",
+        "ic-db installation_cycles={}",
         before_install
             .checked_sub(pic.cycle_balance(canister).await)
             .unwrap()
@@ -119,16 +118,7 @@ pub async fn run(
                 );
             }
         }
-        panic!("{label} startup did not finish within 100 messages");
-    };
-    // IC DB has no deferred ordinary-write work. Do not invent a settling call
-    // or hide IcyDB's required follow-up calls from complete-journey totals.
-    let settle = async || {
-        if needs_settling {
-            startup().await
-        } else {
-            (0, 0, 0)
-        }
+        panic!("ic-db startup did not finish within 100 messages");
     };
     let insert = async |value: Row| {
         let reply = pic
@@ -179,7 +169,7 @@ pub async fn run(
         wire_frame::response::<(Vec<Row>, u64)>(5, &reply)
     };
     eprintln!(
-        "{label} startup_steps_instructions_cycles={:?}",
+        "ic-db startup_steps_instructions_cycles={:?}",
         startup().await
     );
 
@@ -193,7 +183,6 @@ pub async fn run(
             let amount = if id == 128 { 10 } else { id % 11 };
             let value = (id, category, amount);
             assert!(insert(value).await);
-            settle().await;
 
             if category == 1 && amount >= 10 {
                 expected.push(value);
@@ -203,13 +192,7 @@ pub async fn run(
         }
         assert_eq!(expected.len(), 10);
         let page = async |after: Option<u64>, category: u64, hinted: bool| {
-            let request = if label == "ic-db" {
-                wire_frame::request(11, &(after, category, hinted))
-            } else {
-                assert!(!hinted);
-
-                wire_frame::request(11, &(after, category))
-            };
+            let request = wire_frame::request(11, &(after, category, hinted));
             let reply = pic
                 .query_call(canister, canister, "keyset_listing", request)
                 .await
@@ -227,7 +210,7 @@ pub async fn run(
                     assert_eq!(
                         rows,
                         expected[offset..(offset + 2).min(expected.len())],
-                        "{label} after {after:?}"
+                        "ic-db after {after:?}"
                     );
                     after = rows.last().map(|row| row.0);
                     costs.push(instructions);
@@ -248,19 +231,15 @@ pub async fn run(
                 .await
                 .unwrap();
                 eprintln!(
-                    "{label} keyset reopen_steps_instructions_cycles={:?}",
+                    "ic-db keyset reopen_steps_instructions_cycles={:?}",
                     startup().await
                 );
             }
             for (category, rows) in [(1, &expected), (2, &sparse)] {
-                for &hinted in if label == "ic-db" {
-                    &[false, true][..]
-                } else {
-                    &[false][..]
-                } {
+                for hinted in [false, true] {
                     let costs = traverse(None, rows, category, hinted).await;
                     eprintln!(
-                        "{label} keyset {phase} category={category} hinted={hinted} rows={} pages={costs:?} total={}",
+                        "ic-db keyset {phase} category={category} hinted={hinted} rows={} pages={costs:?} total={}",
                         rows.len(),
                         costs.iter().sum::<u64>()
                     );
@@ -274,7 +253,6 @@ pub async fn run(
         for change in [(8, 1, 10), (32, 1, 10), (43, 2, 10)] {
             let (actual, _, _) = replace(change).await;
             assert_eq!(actual, Some(change));
-            settle().await;
             expected.retain(|row| row.0 != change.0);
             if change.1 == 1 && change.2 >= 10 {
                 expected.push(change);
@@ -289,7 +267,7 @@ pub async fn run(
         let resumed = traverse(Some(boundary), suffix, 1, false).await;
         let fresh = traverse(None, &expected, 1, false).await;
         eprintln!(
-            "{label} keyset edited first={first_cost} readiness={reopen_cost} resumed={resumed:?} fresh={fresh:?}"
+            "ic-db keyset edited first={first_cost} readiness={reopen_cost} resumed={resumed:?} fresh={fresh:?}"
         );
         owned.drop().await;
 
@@ -299,16 +277,15 @@ pub async fn run(
     for id in 1..=32 {
         let value = (id, id % 4, id * 10);
         assert!(insert(value).await);
-        settle().await;
         source.push(value);
     }
 
     let (found, instructions) = lookup(7).await;
     assert_eq!(found, Some((7, 3, 70)));
-    eprintln!("{label} lookup_hit_instructions={instructions}");
+    eprintln!("ic-db lookup_hit_instructions={instructions}");
     let (found, instructions) = lookup(99).await;
     assert_eq!(found, None);
-    eprintln!("{label} lookup_miss_instructions={instructions}");
+    eprintln!("ic-db lookup_miss_instructions={instructions}");
 
     let (rows, instructions) = listing(3).await;
     assert_eq!(
@@ -319,12 +296,11 @@ pub async fn run(
             .filter(|row| row.1 == 3)
             .collect::<Vec<_>>()
     );
-    eprintln!("{label} indexed_listing_instructions={instructions}");
+    eprintln!("ic-db indexed_listing_instructions={instructions}");
 
     let replacement: Row = (7, 0, 707);
     let (value, _, _) = replace(replacement).await;
     assert_eq!(value, Some(replacement));
-    settle().await;
     *source.iter_mut().find(|row| row.0 == 7).unwrap() = replacement;
     assert_eq!(lookup(7).await.0, Some(replacement));
     for category in [0, 3] {
@@ -341,8 +317,7 @@ pub async fn run(
         if workload != Workload::Fluent {
             return;
         }
-        // Compare only the first requested rows on unchanged data. The engines'
-        // cursor/limit contracts differ; this is not a continuation parity test.
+        // Compare the first requested rows with the independently sorted tuples.
         for (mode, category, minimum, limit) in [
             (0_u8, 3_u64, 0_u64, 8_u32),
             (0, 3, 200, 8),
@@ -379,16 +354,10 @@ pub async fn run(
                 .unwrap();
             let (result, instructions): (Result<Vec<Row>, u16>, u64) =
                 wire_frame::response(6, &reply);
-            if label == "icydb" && mode == 3 {
-                // PublicRead forbids this materialized order. Do not silently
-                // switch to a trusted lane or count refusal as query savings.
-                assert_eq!(result, Err(174), "legacy materialization admission");
-            } else {
-                assert_eq!(result, Ok(expected), "{label}: {phase}, shape {mode}");
-            }
+            assert_eq!(result, Ok(expected), "ic-db: {phase}, shape {mode}");
             assert_eq!(pic.get_stable_memory(canister).await, backing);
             eprintln!(
-                "{label} fluent phase={phase} mode={mode} category={category} minimum={minimum} limit={limit} result={:?} instructions={instructions}",
+                "ic-db fluent phase={phase} mode={mode} category={category} minimum={minimum} limit={limit} result={:?} instructions={instructions}",
                 result.as_ref().map(Vec::len)
             );
         }
@@ -407,7 +376,7 @@ pub async fn run(
             (None, 700),
             (None, 999),
         ] {
-            // Independent source tuples and arithmetic, not either engine's reducer.
+            // Calculate group results directly from the source tuples.
             let mut groups = std::collections::BTreeMap::<u64, Vec<u64>>::new();
             for row in &source {
                 if category.is_none_or(|category| row.1 == category) && row.2 >= minimum {
@@ -443,11 +412,11 @@ pub async fn run(
                     wire_frame::response(7, &reply);
                 assert_eq!(
                     result, expected,
-                    "{label}: {phase}, aggregate {operation}, category {category:?}, minimum {minimum}"
+                    "ic-db: {phase}, aggregate {operation}, category {category:?}, minimum {minimum}"
                 );
                 assert_eq!(pic.get_stable_memory(canister).await, backing);
                 eprintln!(
-                    "{label} aggregate phase={phase} operation={operation} category={category:?} minimum={minimum} result={result:?} instructions={instructions}"
+                    "ic-db aggregate phase={phase} operation={operation} category={category:?} minimum={minimum} result={result:?} instructions={instructions}"
                 );
             }
         }
@@ -488,11 +457,11 @@ pub async fn run(
             let expected_result = Some(expected);
             assert_eq!(
                 result, expected_result,
-                "{label}: {phase}, count {category:?}"
+                "ic-db: {phase}, count {category:?}"
             );
             assert_eq!(pic.get_stable_memory(canister).await, backing);
             eprintln!(
-                "{label} exact_count phase={phase} rows={} category={category:?} expected={expected} result={result:?} instructions={instructions}",
+                "ic-db exact_count phase={phase} rows={} category={category:?} expected={expected} result={result:?} instructions={instructions}",
                 expected_rows.len()
             );
             if profile {
@@ -555,7 +524,7 @@ pub async fn run(
         .await
         .unwrap();
     eprintln!(
-        "{label} reopen_steps_instructions_cycles={:?}",
+        "ic-db reopen_steps_instructions_cycles={:?}",
         startup().await
     );
     compare_fluent("settled-after-upgrade").await;
@@ -580,7 +549,6 @@ pub async fn run(
             for id in source.len() as u64 + 1..=population {
                 let value = (id, id % 4, id * 10);
                 assert!(insert(value).await);
-                settle().await;
                 source.push(value);
             }
             compare_counts("grown", &source).await;
@@ -589,7 +557,7 @@ pub async fn run(
             .await
             .unwrap();
         eprintln!(
-            "{label} count_reopen_steps_instructions_cycles={:?}",
+            "ic-db count_reopen_steps_instructions_cycles={:?}",
             startup().await
         );
         compare_counts("grown-after-upgrade", &source).await;
@@ -602,7 +570,7 @@ pub async fn run(
         }
     }
     eprintln!(
-        "{label} stable_memory_bytes={}",
+        "ic-db stable_memory_bytes={}",
         pic.get_stable_memory(canister).await.len()
     );
     owned.drop().await;

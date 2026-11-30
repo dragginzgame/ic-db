@@ -1,6 +1,8 @@
 //! Private console adapter: fixed typed entities, fluent execution, display-only mapping.
 
 mod blob;
+#[cfg(feature = "explorer")]
+mod explorer;
 #[cfg(feature = "retained-console")]
 pub(crate) mod migration;
 #[cfg(feature = "retained-console")]
@@ -993,7 +995,11 @@ fn count_table<K>(
     )
 }
 
-fn display<T>(page: QueryPage<T>, columns: &[&str], render: fn(T) -> Vec<String>) -> Page {
+pub(super) fn display<T>(
+    page: QueryPage<T>,
+    columns: &[&str],
+    render: fn(T) -> Vec<String>,
+) -> Page {
     Page {
         page: DisplayPage {
             columns: columns.iter().map(|c| (*c).to_owned()).collect(),
@@ -1010,7 +1016,7 @@ fn optional(value: Option<impl ToString>) -> String {
     value.map_or_else(|| "—".into(), |v| v.to_string())
 }
 
-fn message(error: Error) -> String {
+pub(super) fn message(error: Error) -> String {
     match error {
         Error::InvalidCursor => {
             "invalid cursor or different entity, filters, order, projection or DISTINCT setting"

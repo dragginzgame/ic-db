@@ -28,6 +28,8 @@ mod delete_costs;
 mod duration_costs;
 mod enum_collections;
 mod envelope;
+#[cfg(feature = "explorer")]
+mod explorer_seed;
 #[cfg(feature = "fault-injection")]
 mod faults;
 mod generation;
@@ -49,6 +51,8 @@ mod migration_references;
 mod mixed_lifecycle;
 mod principal_keys;
 mod queries;
+#[cfg(feature = "explorer")]
+mod rpg;
 
 use crate::handles::Database;
 #[cfg(not(feature = "fault-injection"))]
@@ -150,6 +154,11 @@ fn initialize((): ()) {
         })
         .unwrap();
     db.commit(batch).unwrap();
+    #[cfg(feature = "explorer")]
+    {
+        explorer_seed::populate(&mut db).unwrap();
+        rpg::initialize(&host);
+    }
     #[cfg(any(feature = "aggregate-jobs", feature = "retained-console"))]
     aggregate_store::initialize(&host);
     #[cfg(feature = "mixed-lifecycle")]
@@ -196,11 +205,15 @@ fn inspect((): ()) -> Status {
 fn schema(selected: Option<String>) -> SchemaResponse {
     let host = runtime();
     let db = open(&host);
-    let description = match db.schema().describe(selected.as_deref()) {
+    describe(&db, selected.as_deref(), status(&db))
+}
+
+fn describe(db: &Database, selected: Option<&str>, status: Status) -> SchemaResponse {
+    let description = match db.schema().describe(selected) {
         Ok(description) => description,
         Err(ic_db::Error::UnknownEntity) => {
             return SchemaResponse {
-                status: status(&db),
+                status,
                 entities: vec![],
                 types: vec![],
             };
@@ -219,7 +232,7 @@ fn schema(selected: Option<String>) -> SchemaResponse {
         .collect();
 
     SchemaResponse {
-        status: status(&db),
+        status,
         entities,
         types,
     }
@@ -2581,6 +2594,8 @@ fn new_runtime() -> MemoryRuntime<Backing> {
     let mut host = MemoryRuntime::new(Backing::default()).unwrap();
     let groups: &[&[&str]] = &[
         &[KEY],
+        #[cfg(feature = "explorer")]
+        &[rpg::KEY],
         #[cfg(feature = "maintenance")]
         &[
             maintenance::COPY_SOURCE,

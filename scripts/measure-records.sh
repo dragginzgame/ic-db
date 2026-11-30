@@ -5,22 +5,22 @@ cd "$(dirname "$0")/.."
 workload="${1:-query-matrix}"
 case "$workload" in
     fluent)
-        default_features=fluent-comparison
-        evidence="$PWD/qualification/target/evidence/fluent-comparison"
-        engines=(records-benchmark icydb-baseline)
-        test_name=records_comparison
+        default_features=fluent-workload
+        evidence="$PWD/qualification/target/evidence/fluent-workload"
+        engines=(records-benchmark)
+        test_name=records_workload
         ;;
     keyset)
-        default_features=keyset-comparison
-        evidence="$PWD/qualification/target/evidence/keyset-comparison-02313"
-        engines=(records-benchmark icydb-baseline)
-        test_name=records_comparison
+        default_features=keyset-workload
+        evidence="$PWD/qualification/target/evidence/keyset-workload-02313"
+        engines=(records-benchmark)
+        test_name=records_workload
         ;;
     aggregate)
-        default_features=aggregate-comparison
-        evidence="$PWD/qualification/target/evidence/aggregate-comparison"
-        engines=(records-benchmark icydb-baseline)
-        test_name=records_comparison
+        default_features=aggregate-workload
+        evidence="$PWD/qualification/target/evidence/aggregate-workload"
+        engines=(records-benchmark)
+        test_name=records_workload
         ;;
     ranked-listing)
         default_features=ranked-listing
@@ -31,42 +31,42 @@ case "$workload" in
     query-matrix)
         default_features=query-matrix
         evidence="${IC_DB_QUERY_MATRIX_DIR:-$PWD/qualification/target/evidence/query-matrix}"
-        engines=(records-benchmark icydb-baseline)
+        engines=(records-benchmark)
         test_name=query_matrix
         export IC_DB_QUERY_MATRIX_DIR="$evidence"
         ;;
     exists)
-        default_features=exists-comparison
-        evidence="${IC_DB_QUERY_MATRIX_DIR:-$PWD/qualification/target/evidence/exists-comparison}"
-        engines=(records-benchmark icydb-baseline)
+        default_features=exists-workload
+        evidence="${IC_DB_QUERY_MATRIX_DIR:-$PWD/qualification/target/evidence/exists-workload}"
+        engines=(records-benchmark)
         test_name=query_matrix
         export IC_DB_QUERY_MATRIX_DIR="$evidence"
         ;;
     count-paths)
-        default_features=count-comparison
+        default_features=count-profile
         evidence="${IC_DB_COUNT_EVIDENCE_DIR:-$PWD/qualification/target/evidence/count-paths}"
-        engines=(records-benchmark icydb-baseline)
+        engines=(records-benchmark)
         test_name=query_matrix
         export IC_DB_QUERY_MATRIX_DIR="$evidence"
         ;;
     aggregate-paths)
         default_features=query-matrix
         evidence="${IC_DB_QUERY_MATRIX_DIR:-$PWD/qualification/target/evidence/aggregate-paths}"
-        engines=(records-benchmark icydb-baseline)
+        engines=(records-benchmark)
         test_name=query_matrix
         export IC_DB_QUERY_MATRIX_DIR="$evidence"
         ;;
     count)
-        default_features=count-comparison
-        evidence="${IC_DB_COUNT_EVIDENCE_DIR:-$PWD/qualification/target/evidence/count-comparison}"
-        engines=(records-benchmark icydb-baseline)
-        test_name=records_comparison
+        default_features=count-workload
+        evidence="${IC_DB_COUNT_EVIDENCE_DIR:-$PWD/qualification/target/evidence/count-workload}"
+        engines=(records-benchmark)
+        test_name=records_workload
         ;;
     count-profile)
         default_features=count-profile
         evidence="${IC_DB_COUNT_EVIDENCE_DIR:-$PWD/qualification/target/evidence/count-profile}"
         engines=(records-benchmark)
-        test_name=records_comparison
+        test_name=records_workload
         ;;
     growth)
         default_features=''
@@ -82,7 +82,7 @@ case "$workload" in
         ;;
     *) printf 'Expected ranked-listing, fluent, keyset, aggregate, aggregate-paths, query-matrix, exists, count-paths, count, count-profile, growth or queries workload\n' >&2; exit 2 ;;
 esac
-export IC_DB_COMPARISON_WORKLOAD="$workload"
+export IC_DB_RECORDS_WORKLOAD="$workload"
 mkdir -p "$evidence"
 if [[ "$test_name" == query_matrix ]]; then
     cp qualification/Cargo.lock "$evidence/Cargo.lock"
@@ -109,9 +109,6 @@ printf 'RUSTFLAGS=%s\nCARGO_ENCODED_RUSTFLAGS=%s\n' \
 for engine in "${engines[@]}"; do
     package="ic-db-$engine-canister"
     build_features="$default_features"
-    if [[ "$workload" == count-paths && "$engine" == records-benchmark ]]; then
-        build_features="count-profile"
-    fi
     if [[ "$workload" == growth ]]; then
         package=ic-db-entity-growth-canister
         count="${engine##*-}"
@@ -151,7 +148,6 @@ for engine in "${engines[@]}"; do
 done
 
 export IC_DB_RECORDS_BENCHMARK_WASM="$evidence/records-benchmark.wasm"
-export IC_DB_ICYDB_BASELINE_WASM="$evidence/icydb-baseline.wasm"
 export IC_DB_ENTITY_GROWTH_DIR="$evidence"
 export IC_DB_QUERY_GROWTH_DIR="$evidence"
 bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver \

@@ -169,7 +169,7 @@ fn listing(category: u64) -> (Vec<Row>, u64) {
 // Read two matches after the last emitted ID on fixed benchmark input.
 // guard  : validates the request frame for method 11.
 // limits : 64 KiB request, 64 KiB reply.
-#[cfg(feature = "keyset-comparison")]
+#[cfg(feature = "keyset-workload")]
 #[ic_platform_runtime::query(
     runtime = ic_platform_runtime,
     name = "keyset_listing",
@@ -207,7 +207,7 @@ fn keyset_listing((after, category, hinted): (Option<u64>, u64, bool)) -> (Vec<R
 // Run the selected filtered listing and report its result and instruction cost.
 // guard  : validates the request frame for method 6.
 // limits : 64 KiB request, 64 KiB reply.
-#[cfg(feature = "fluent-comparison")]
+#[cfg(feature = "fluent-workload")]
 #[ic_platform_runtime::query(
     runtime = ic_platform_runtime,
     name = "fluent_listing",
@@ -253,7 +253,7 @@ fn fluent_listing(
 // Measure the requested aggregate over matching benchmark entries.
 // guard  : validates the request frame for method 7.
 // limits : 64 KiB request, 64 KiB reply.
-#[cfg(feature = "aggregate-comparison")]
+#[cfg(feature = "aggregate-workload")]
 #[ic_platform_runtime::query(
     runtime = ic_platform_runtime,
     name = "grouped_aggregate",
@@ -323,7 +323,7 @@ fn grouped_aggregate(
 // Count all benchmark rows or the selected category under the work limit.
 // guard  : validates the request frame for method 8.
 // limits : 64 KiB request, 64 KiB reply.
-#[cfg(feature = "count-comparison")]
+#[cfg(feature = "count-workload")]
 #[ic_platform_runtime::query(
     runtime = ic_platform_runtime,
     name = "count_rows",
@@ -361,7 +361,7 @@ fn count_rows(category: Option<u64>) -> (Option<u64>, u64) {
 // Check whether the benchmark category has an owner and measure the lookup.
 // guard  : validates the request frame for method 10.
 // limits : 64 KiB request, 64 KiB reply.
-#[cfg(feature = "exists-comparison")]
+#[cfg(feature = "exists-workload")]
 #[ic_platform_runtime::query(
     runtime = ic_platform_runtime,
     name = "category_exists",
@@ -387,7 +387,7 @@ fn category_exists(category: u64) -> (bool, u64) {
 // Check for a category member with an exact unindexed amount within a candidate budget.
 // guard  : validates the request frame for method 12.
 // limits : 64 KiB request, 64 KiB reply.
-#[cfg(feature = "exists-comparison")]
+#[cfg(feature = "exists-workload")]
 #[ic_platform_runtime::query(
     runtime = ic_platform_runtime,
     name = "filtered_exists",
@@ -474,7 +474,7 @@ fn row(value: &Entry) -> Row {
 }
 
 // Include runtime construction, schema admission, database work and result mapping.
-// Fixture decoding and encoding is outside this interval, as in the frozen IcyDB host.
+// Fixture decoding and encoding is outside this interval.
 fn measure<T>(operation: impl FnOnce() -> T) -> (T, u64) {
     let start = ic_platform_runtime::raw::instruction_counter();
     let result = operation();
@@ -491,7 +491,7 @@ fn measure<T>(operation: impl FnOnce() -> T) -> (T, u64) {
 /// Carries the `Nat64` value of `amount`.
 ///
 
-#[cfg(feature = "aggregate-comparison")]
+#[cfg(feature = "aggregate-workload")]
 #[record(fields(field(name = "amount", value(item(prim = "Nat64")))))]
 struct AmountOnly {}
 
@@ -500,7 +500,7 @@ struct AmountOnly {}
 /// Carries the `Nat64` value of `category`.
 ///
 
-#[cfg(feature = "aggregate-comparison")]
+#[cfg(feature = "aggregate-workload")]
 #[record(fields(field(name = "category", value(item(prim = "Nat64")))))]
 struct CategoryOnly {}
 

@@ -3,8 +3,7 @@
 This independent workspace contains disposable M0 mechanism probes and an M1
 test host consuming the actual product library. The product crate has no dependency
 on this workspace. Published suppliers and exact
-resolved versions are recorded in [Cargo.lock](Cargo.lock). The comparison fixture
-also consumes IcyDB at an immutable Git revision; it is not an IC DB dependency.
+resolved versions are recorded in [Cargo.lock](Cargo.lock).
 
 IC DB uses IC Storage 0.80.6 named allocations and its V1 directory and B-tree. Stores created with 0.80.0 through 0.80.5 reopen directly. Existing 0.78 and 0.79 backing requires export with the previous release and import into fresh storage. IC DB owns the row, index and job codecs.
 
@@ -17,8 +16,6 @@ fixture frames. Admission checks the method and direction before copying the bod
 frame is capped at 64 KiB and each method decodes exactly one value of its declared fixture type. Rebuild the CLI and its fixture together. The
 mixed-lifecycle application's Canic mounts and their clients use IC Wire 0.34.1 through Canic.
 The archived-console test speaks the old format only to its v0.33.1 artifact.
-The frozen IcyDB comparison
-retains its separate transitive Wire 0.22.4 selection.
 
 With the named-struct worktree as the 0.275.0 control, the 0.276.0 adoption
 and shared protocol cleanup reduced the mixed-lifecycle fixture from 1,338,573
@@ -29,6 +26,14 @@ Probe schemas are synthetic examples of generic database invariants. Names such
 as users and mappings in existing fixtures do not prescribe product entities or
 establish application compatibility. The private Toko GitHub repository is a
 separate tier-2 coverage target; the obsolete local checkout is not evidence.
+
+## SQLite reference and IC DB measurements
+
+SQLite is the only external database used for result comparisons. Run `make m2-sqlite-reference` for native result checks, including 195 scalar cases at three populations on balanced and skewed data. After `make m0-setup`, run `make m2-listing-costs`, `make m2-sort-costs` and `make m2-ranked-listing` for installed listings, ordering and ranking against SQLite.
+
+`make m2-query-matrix` checks IC DB results against independently calculated tuples and records handler instructions in `queries.csv`. The `m2-fluent-workload`, `m2-keyset-workload`, `m2-aggregate-workload` and `m2-count-workload` targets exercise individual workloads. `make m4-indexed-growth` checks reachable operations and the 8-to-32-entity Wasm budget. These commands use the IC DB fixture and PocketIC.
+
+Earlier cross-engine measurements and their commands are historical receipts. The [last comparison matrix](https://github.com/dragginzgame/ic-db/blob/v0.42.5/qualification/README.md#comparison-with-frozen-icydb) and its runners belong to v0.42.5.
 
 ## Query and schema inspection cleanup after 0.42.3
 
@@ -241,7 +246,6 @@ node -e 'const m = new WebAssembly.Module(require("node:fs").readFileSync(proces
 | ULID issuance | IC time, canister identity/version and the management entropy call come from Platform on Wasm. Native issuance needs the system clock and OS entropy. Both call the same generator. |
 | Fixture ingress, traps, time and measurements | Platform type-checks fixture dispatch on native and Wasm. A measured request requires the installed IC instruction meter; the native decoder reports that the meter is unavailable. Installed dispatch supplies the instruction meter to measured handlers and captures message time for retained console jobs. Native tests call database operations directly, supply fixed job timestamps and panic on traps. Its private handlers have no generated IC entrypoints on native, which accounts for the target-specific dead-code lint expectation. |
 | Mixed-lifecycle endpoints | Canic 0.285.0 type-checks the mounted inspection, query and write handlers and their caller guard on native builds. PocketIC supplies the caller and instruction meter during installed execution. |
-| Frozen comparison fixture | The legacy actor macro supplies its own native test watchdog stub. The qualification shim supplies the watchdog in the other configurations. |
 
 ## External simulator ownership (0.19)
 
@@ -459,79 +463,6 @@ All direct Platform uses select the current published versions. The new facade
 0.34.6 is not a direct dependency and is not added merely to change the lock graph.
 The frozen IcyDB source/revision and sibling Canic integration are unchanged.
 
-## Comparison with frozen IcyDB
-
-The [0.29.1 worktree comparison](#query-matrix-on-the-0291-worktree) covers the broad query host against frozen IcyDB. The [0.27.6 worktree comparison](#query-matrix-for-the-0276-worktree) also covers automatic counts and indexed existence in separate hosts.
-
-The [November 18 three-engine performance matrix](#three-engine-performance-matrix-0234)
-records the earlier PocketIC run and matched native timings for SQLite.
-The [indexed existence comparison](#indexed-existence-0237) covers the subsequent
-fluent equality-prefix change.
-
-The [installed restricted-delete comparison](#restricted-delete-phases-against-frozen-icydb) measures
-open/session access, batch construction and commit on both engines.
-
-Reviewed 2026-11-16. This is the summary matrix for IC DB versus frozen
-IcyDB `6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac` (package 0.310.2).
-Keep measured comparisons, historical reference points and unmeasured gaps
-separate. Scalar and first-page fluent measurements cover 0.18 work; grouped
-and count measurements cover the 0.19 qualification increment on 2026-11-16. The fan-out
-measurements remain the earlier recorded run. Both
-measured engines have SQL disabled, and neither host includes Canic.
-
-### Recorded matched measurements
-
-Scalar rows use the 0.18 refresh, not the much smaller initial M1 artifact.
-Its IC DB source receipt is `59ed763` plus the captured working diff;
-source/lock/artifact identities and observations are retained in
-`target/evidence/records-comparison/`. The previous scalar run is preserved in
-`target/evidence/records-comparison-before-018-refresh/`. Fan-out rows use the separately recorded
-0.7 workload and `target/evidence/envelope-comparison/` receipt (`b3f8ed0` plus
-captured diff). These are different reachable workloads, not additive savings.
-The optional fluent run has its own `target/evidence/fluent-comparison/` receipt
-at `59ed763` plus captured changes; both engines execute their typed fluent APIs.
-
-| Measure | IC DB | Legacy IcyDB | Observed difference / qualification |
-| --- | ---: | ---: | --- |
-| Scalar host, uncompressed Wasm | 233,238 B | 3,087,364 B | 92.4% smaller; fluent execution is unreachable in the IC DB scalar host |
-| Same host, code section | 211,963 B | 2,978,374 B | 92.9% smaller; not whole-product size |
-| Primary-key hit, instructions | 472,287 | 1,098,766 | 57.0% fewer |
-| Primary-key miss, instructions | 477,808 | 1,072,929 | 55.5% fewer |
-| Eight-row indexed listing, instructions | 771,729 | 3,084,039 | 75.0% fewer; IC DB direct prefix versus IcyDB fluent planning |
-| Complete read/modify/replace, instructions | 829,457 | 7,023,846 | 88.2% fewer, including IcyDB's settling work |
-| Same complete journey, cycles | 7,843,732 | 21,197,965 | 63.0% fewer; immediate-call reduction alone is 21.8% |
-| Fluent-enabled host, uncompressed Wasm | 277,595 B | 3,093,437 B | 91.0% smaller; selected first-page queries reachable, not full capability parity |
-| Fluent indexed category listing, instructions | 843,180 | 3,208,262 | 73.7% fewer; seven rows after the fixture's index-changing replacement |
-| Fluent category plus residual filter, instructions | 834,529 | 2,980,596 | 72.0% fewer; three rows |
-| Fluent indexed scan with one residual match, instructions | 1,787,308 | 5,078,704 | 64.8% fewer; 32-row dataset |
-| Whole-entity count at 256 rows, instructions | 2,690,976 | 1,295,035 | IC DB scans; legacy maintained metadata is cheaper. [Receipt](#exact-count-scaling-019) |
-| Category count at 512 rows (129 matches), instructions | 7,795,044 | 1,503,444 | IC DB explicitly traverses index prefix; legacy reads metadata |
-| Whole-entity synchronous count at 512 rows | Work-limit refusal | Exact result: 512 | Different completion bounds; refusal is not a speed result |
-| Maintained whole-entity cardinality at 512 rows, instructions (0.19) | 574,791 | 1,413,832 | 59.3% fewer; metadata contract, not a row-integrity scan. [Adoption](#maintained-count-adoption-019) |
-| Four-group count, instructions | 926,034 | 3,657,854 | 74.7% fewer; required Nat64 category key |
-| Four-group sum, instructions | 939,805 | 3,914,882 | 76.0% fewer; small Nat64 inputs, exact legacy Decimal result conversion |
-| 32-row, eight-index insert, instructions | 76,139,333 | 461,923,130 | 83.5% fewer including settling; 58.7% fewer before settling |
-| Same batch replacement, instructions | 149,570,696 | 1,190,386,058 | 87.4% fewer including settling; 71.7% fewer before settling |
-
-The [adopted maintained count](#maintained-count-adoption-019) completes the
-512-row whole-entity count in 574,791 instructions versus legacy's 1,413,832,
-with 967 added Wasm bytes and small measured write overhead. The authorized hard
-cut requires no old-format converter; incompatible data remains intact.
-It does not improve prefix counts. The scan-count rows above retain the original
-comparison, before the metadata terminal was introduced.
-
-The [scalar](#scalar-comparison-refresh-018),
-[fluent](#matched-fluent-first-pages-018),
-[grouped](#matched-grouped-aggregates-019),
-[count](#exact-count-scaling-019) and [fan-out](#matched-high-fan-out-writes) receipts own the exact conditions and
-historical increments. Scalar data is one three-Nat64 entity, one secondary
-index and 32 rows; the count probe grows that fixture to 512 rows. Fan-out data
-uses four 48-byte Text fields and eight indexes;
-the two hosts have different surrounding schemas, so their Wasm sizes are not
-compared. Settling follows the harness's explicit per-write policy, not a measured
-production scheduler. Smaller mechanisms and narrower reachable obligations both
-contribute; this is not evidence of blanket feature parity or SQL-removal savings.
-
 ### Query cleanup on the 0.35.0 worktree
 
 Two runs of `make m2-query-growth` compared the working tree immediately before
@@ -631,97 +562,6 @@ counts. At 8–32 entities, the per-entity fluent slope still exceeds the roughl
 passed their installed PocketIC checks. The additional 32-entity fluent build
 used `retained-host,fluent-shapes,entities-32` for artifact sizing only.
 
-### Current coverage and comparison gaps
-
-| Area | IC DB evidence | Legacy comparison | What remains |
-| --- | --- | --- | --- |
-| Stable Storage adoption | Storage 0.78.0 passes the installed count upgrade witness. | At 512 rows, IC DB uses fewer instructions for whole-entity and missing-category counts. IcyDB uses fewer for populated categories. [Measurements](#storage-078-count-comparison) | Other query shapes and larger populations remain open. |
-| Blob queries (0.21) | Native exact-byte comparisons, indexed pages, DISTINCT, groups/extrema, unique changes and corrupt-key refusal; retained winner upgrade probe; synchronous/retained hex CLI | Frozen `6d421e3` rejects Blob index keys | New capability, no matched performance result. 0.22 adds retained CLI payload bounds. [Scope](#blob-query-contract-0210) |
-| Added reachable entity size | From 8 to 32 entities on 0.28.0, each added entity averaged 2,683 raw Wasm bytes for direct operations, 3,482 with one fluent shape and 4,519 with eight | On the matched eight-shape indexed workload, IC DB adds 5,818 bytes per entity and frozen IcyDB adds 9,695 (8–32). | Per-entity growth depends on reachable operations. The matched eight-shape slope fits the current 8 KiB budget. [IC DB attribution](#reachable-queries-per-entity-on-0280) · [Matched growth](#matched-per-entity-wasm-growth) |
-| ID membership and indexed empty Text | Six matched handler costs on 0.26.10 and the 0.26.11 candidate | Release-to-release comparison | Early existence costs 17.1% more, late existence costs 33.8% less. [Filter costs](#filter-costs-before-02611) |
-| Broad query matrix | 195 scalar cases over 32/128/511 rows, balanced and skewed, before and after upgrade | IC DB used fewer instructions in 1,670 of 1,908 successful pairs on the 0.29.1 worktree. The median paired ratio was 0.389. | Owner-validated prefix counts reached 31.62× legacy. This workload uses three Nat64 fields. [Current measurements](#query-matrix-on-the-0291-worktree) |
-| Selective grouping and prefix-count candidates | Explicit-index control plus isolated stable-prefix experiment | Index choice helps sparse cases but hurts dense ones; candidate metadata count beats scanned IC DB and legacy metadata in the selected fixture | No automatic planner change or prefix-count product API adopted; write/storage/qualification costs remain explicit. [Paths](#aggregate-access-path-control-019), [candidate](#maintained-prefix-count-candidate-019) |
-| Fluent query shapes and application mapping | Six first-page cases now matched over 32 rows; separate controlled shape/map growth builds | 64.8–73.7% fewer instructions in the selected successful queries | Pagination contracts differ; broader shapes, maps and entity growth remain unmatched. [Receipt](#matched-fluent-first-pages-018) |
-| Complete sparse ID listing | 128 rows, two categories, default-order IC DB and explicit-index control | Automatic IC DB used 51.7–55.1% fewer handler instructions than legacy after upgrade and readiness | Two-row pages on fixed input with last-ID boundaries. [0.23.13 comparison](#automatic-equality-listings-02313) |
-| DISTINCT with a fixed compound unique-key component | IC DB pages projected subjects in subject or ID order with one candidate per call | Legacy typed route reads agree in subject order and refuse ID order on this fixture | Result and admission comparison. [Route comparison](#compound-equality-lookup-02312) |
-| Complete sorting at 511 rows | Mixed-order limit 32: 13.86M instructions; two-value DISTINCT: 5.77M | Legacy public typed sort refuses materialization in the 32-row comparison; no matched successful 511-row run | Refusal is not a speed comparison. Rich-key/payload costs and a suitable legacy execution lane remain open. [Receipt](#bounded-sorting-execution-envelope-018) |
-| Exact entity/prefix counts | Automatic whole-entity metadata, covered equality-prefix key scans, or row execution. Explicit owner validation remains available. | IC DB metadata count uses 59.3% fewer instructions at 512 rows; legacy remains cheaper for populated prefix counts | [Automatic count measurements](#automatic-prefix-counts-0235) cover the default fluent call. [Prefix comparison](#prefix-count-paths-0234), [adoption](#maintained-count-adoption-019), [scan profile](#count-cost-decomposition-019) |
-| Grouping, sums/averages/extrema and retained aggregation | 32 count/sum/min/max cases over 32 rows; IC DB-only 32-group finalization, text winners, retained Decimal rounding, checkpoint-byte probes and cleanup of 16 near-limit jobs | 0.26.1 four-group count uses 11.6% fewer instructions than legacy. Sum, minimum and maximum use 72.7–74.5% fewer. | Rich types, averages, retained jobs, state ceilings and contention costs remain unmatched. [Comparison](#matched-grouped-aggregates-019), [jobs](#product-retained-aggregates), [shared capacity](#shared-retained-job-capacity-019), [envelope](#retained-aggregate-envelope-020), [text](#retained-variable-sized-values-0210), [Decimal](#retained-decimal-averages-0210) |
-| Schema migration and recovery | Copy, validation, cancellation, publication and cleanup witnesses | No matched migration-cost comparison | Existing entities and keys must survive; added entities start empty. Broader envelopes and allocation lifetime remain open. [Receipt](#identified-maintenance-and-the-local-console) |
-| Mixed write/query histories | Storage 0.78.0 rerun checks 153 attempted batches, sparse listing, jobs, six upgrades and interrupted maintenance on the same records. [Receipt](#application-workload-and-wasm-growth-on-storage-078) | Retains legacy count and final-batch uniqueness invariants; no matched mixed-history run | Small scalar/reference fixture, not production contention or all type combinations. [Receipt](#mixed-history-qualification-019) |
-| Canic endpoints and full applications | Canic-owned typed adapter: caller/frame refusal, sparse pages, upgrades, maintenance and reply rollback | No matched integration benchmark | Canic 0.220.0 witness has a separate [endpoint size comparison](#application-workload-and-wasm-growth-on-storage-078). Native inspection checked through HTTP on the committed inspection contract. The fixed application listing also preserves sparse pages and cursor refusal after upgrade; broader application support is not claimed. [Receipt](#canic-typed-application-integration-019) |
-
-### Product structure and functionality
-
-| Area | Frozen IcyDB | IC DB now / deliberate boundary |
-| --- | --- | --- |
-| Product crates | Six database crates: facade, core, diagnostic-code, model, model-macros, schema; separate CLI | The root workspace contains the runtime, macros and a separate `ic-db-cli` crate providing `db`. Qualification hosts live in their own workspace. |
-| Public query frontends | Typed/structural and dynamic APIs; optional SQL | Fluent Rust only; runtime inputs construct fluent queries. SQL and separate dynamic frontend excluded |
-| Useful query capabilities | Filtering, ordering, projection, grouping, DISTINCT and aggregates | These families retained and implemented within explicit bounds; broader combinations remain open, not automatic parity |
-| Read admission | Public typed lane requires an admitted indexed route and restricts materialized sorts; trusted lanes are separate | Explicit work/state/output bounds admit selected complete scans and sorting; no implicit trusted fallback |
-| Schema authoring | Attributes, shared model, host-side schema/actor generation | Attributes and two-stage path resolution retained; no author-supplied numeric field IDs; generated host registration stays out of Wasm |
-| Ordinary writes | Journaled writes with follow-up work in the measured host | Synchronous bounded final-state batches, preparation before mutation, IC message rollback; no ordinary-write WAL |
-| Durable schema authority | Accepted schema snapshots and runtime binding/admission | Compiled contract admitted against a minimal manifest; explicit versioned maintenance, no runtime DDL or online activation |
-| Endpoints | Generated actor wiring and facade surfaces | Canic owns product endpoints/guards; standalone library use remains possible. Canic owns remote inspection and application listing endpoints; IC DB CLI query demos run locally |
-| Codec boundary | Owned codec/runtime plus a product `ic-wire` dependency | IC DB owns the durable codec. Canic adapters own Wire framing for mounted endpoints. The standalone CLI fixture uses bounded Postcard. |
-
-Structural findings are from the frozen
-[workspace manifest](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/Cargo.toml),
-[facade](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb/src/lib.rs)
-and [product overview](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/README.md),
-checked against the read-only checkout. IC DB's
-[delivery table](../docs/design/ic-db-system-design.md#9-delivery-and-deletion-gates)
-owns implemented scope. Fewer crates alone do not prove lower complexity;
-endpoints move to Canic, while SQL removal and maintenance-only evolution reduce
-scope. Shared execution and removal of ordinary-write journaling simplify retained
-behavior under the selected contracts. Full replacement readiness remains unproven.
-
-#### What could be simplified in IcyDB itself?
-
-This source review compares feasible changes to frozen `6d421e3`. The alternative builds and their costs remain unmeasured.
-
-| Change in the frozen design | What an in-place change would involve |
-| --- | --- |
-| Fluent-only product | SQL already has an independent feature switch in the core and facade, and the measured legacy host has it disabled. Retiring SQL could reduce public API and maintenance work in either repository. The measured Wasm difference cannot be credited to disabling SQL again. [Legacy core features](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/Cargo.toml) |
-| Smaller generated host surface | Legacy assembles store wiring and private SQL and schema capabilities in a dedicated generator. That is a plausible place for a targeted cut while keeping the existing executor. Endpoint and guard costs still count in whichever host supplies them. [Legacy actor generator](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-model/src/build/actor/db/mod.rs) |
-| Synchronous atomic writes | Legacy recovery republishes journal batches from a durable commit marker and rebuilds derived projections. Using message rollback instead would change publication, recovery and the source of visible rows and indexes together. Both implementations must still pass final-state uniqueness, trap and retry checks. The matched fan-out receipt separates legacy's immediate call from subsequent settling. [Legacy commit contract](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/commit/mod.rs) · [Write comparison](#matched-high-fan-out-writes) |
-| Compiled schema with maintenance-only evolution | Legacy binds source keys to stored identities and derives a runtime identity from the accepted store roots. Removing DDL commands alone would leave both obligations in place. An in-place redesign would have to change reopen admission and publication together. IC DB accepts a maintenance outage and qualifies interrupted copy and recovery. [Legacy source binding](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/schema/source_binding/mod.rs) · [Legacy runtime root](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/schema/runtime_root/mod.rs) · [Copy and recovery](#byte-limited-migration-recovery-0276-worktree) |
-
-The architectural case for a separate engine rests on changing what makes writes durable and what authorizes schema access. Either change in legacy would require requalifying data integrity across upgrades. Frontend and generator cuts could stand on their own in legacy. The existing measurements compare the two implemented engines and cannot assign a savings figure to any proposed legacy cut.
-
-#### Stored type authoring audit (0.22.3)
-
-After the tagged audit, IC DB added `#[list]` and primitive-backed `#[newtype]`.
-The remaining declaration gaps are `#[tuple]` and standalone `Unit`. The local
-`db schema ListRow` fixture shows Samples (a bounded list) and Sample (a Nat16
-newtype). The table below describes the original tag.
-
-Of the 25 primitive spellings in frozen IcyDB, IC DB accepts 24. The difference
-is `prim = "Unit"`. Payload-free enum variants are supported. Both engines
-have Timestamp, Date, Duration, Decimal, Float32/64, Int and Nat at widths
-8/16/32/64/128, U256, Ulid, Principal, Subaccount, Account, Bool, Text and
-Blob. This compares stored declarations only. Operation support, bounds and
-stored bytes have separate contracts. [Legacy primitive registry](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-schema/src/scalar_macros.rs)
-and [IC DB field parser](../crates/ic-db-macros/src/field.rs).
-
-| Missing legacy declaration | Current capability and consequence |
-| --- | --- |
-| `#[list]` | A field can use bounded `many` with scalar or named items. The bound and item type belong to that use site. There is no reusable named list definition for `item(is = "...")`. |
-| `#[newtype]` | The underlying value can be stored. A Rust type alias provides another spelling and a one-field record creates a record contract. Neither supplies a distinct schema type that forwards its inner scalar's operations. |
-| `#[tuple]` | Named records use canonical field-name order. The design retains positional tuples as later work. A multi-field projection or compound index does not declare a reusable positional stored type. |
-| `prim = "Unit"` | No standalone unit field in the parser or stored field descriptor. No permanent exclusion or specific rejection rationale was found. |
-
-The five delivered declaration attributes are entity, enum_, map, record and
-set. The implemented named-value graph has record, enum, map and set bodies.
-The design documents the initial field-list choice and tuple deferral. It gives
-no permanent exclusion for named lists or newtypes. Legacy canister/store and
-normalizer/validator declarations concern host integration or policy. The
-legacy base domain library also bundled reusable definitions such as Seconds,
-Percent, Sha256 and Url. These are a separate convenience-library surface.
-[Legacy model exports](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-model/src/lib.rs)
-· [Legacy domain library](https://github.com/dragginzgame/icydb-legacy/tree/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-model/src/base/types)
-· [Current named types](../crates/ic-db/src/named_schema.rs).
-
 ## Standalone endpoint hooks
 
 The first M2 fluent-read probe is selected separately:
@@ -729,10 +569,10 @@ The first M2 fluent-read probe is selected separately:
 ```sh
 make m2-queries
 make m2-jobs
-make m2-fluent-comparison
-make m2-keyset-comparison
-make m2-aggregate-comparison
-make m2-count-comparison
+make m2-fluent-workload
+make m2-keyset-workload
+make m2-aggregate-workload
+make m2-count-workload
 make m2-count-profile
 ```
 
@@ -2567,66 +2407,6 @@ by this sample. Long escaped keys, large projected payloads, maximum retained
 bytes and larger populations still need separate cost evidence. Native witnesses
 cover selected rich-key correctness/refusals; they are not IC performance proof.
 
-## Frozen IcyDB baseline
-
-```sh
-cargo fetch --manifest-path qualification/Cargo.toml --locked
-make m0-setup
-make m2-query-matrix
-```
-
-Fetching requires read access to the private `dragginzgame/icydb-legacy` repository.
-The repository rename preserves the frozen source revision. The benchmark runs
-with the prepared PocketIC server and locked dependencies. It uses Git revision
-`6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac`, never a moving sibling checkout.
-The two small comparison packages exist because IcyDB's actor generator consumes
-schema registration in a native build script and the same authored types in Wasm.
-They are qualification infrastructure, not a proposed IC DB crate split.
-
-The source is frozen; suppliers resolve through **this workspace's lockfile**,
-not IcyDB's original lockfile. The selected Wasm facade has no features, its core
-has `default`, and the native generator adds `build`; SQL is absent. The feature
-tree and compiler/build records are saved under `target/evidence/icydb-baseline/`.
-Compare against this complete selection, not historical audit numbers. The
-numbers currently recorded in the design were measured with Storage 0.74.0,
-Runtime 0.22.2 and Types 0.20.2. Rerun with the current selection before a matched
-product comparison; the older artifact and measurements remain historical evidence.
-
-The fixture uses one journaled entity with `id`, `category` and `amount` Nat64
-fields, external IDs, and one `(category, id)` secondary index. It inserts 32
-rows individually, checks present/missing primary-key reads, refuses a duplicate,
-reads a category in ID order, changes an indexed category through a complete
-read/modify/replace journey, and verifies all rows and category results after an
-unchanged executable upgrade. Independent tuples supply the expected results.
-
-Instruction counter 0 surrounds request accounting, session acquisition, database
-work and result mapping; Wire request/reply encoding is outside that interval.
-Update cycle deltas include the complete host call and system charges; they are
-not pure database instructions. Query cycles are not inferred from those deltas.
-The driver also advances startup/journal work after every write, including a
-refusal, and reports those steps/instructions/cycles separately. This deliberately
-measures a settled database between requests; it is not a throughput workload or
-the cost of Canic's production scheduling policy. Count that work when comparing
-the complete journey rather than treating a successful write return as all work.
-The driver reports complete uncompressed Wasm and code-section payload bytes
-through Host Artifacts' bounded Wasm inspection, plus the artifact SHA-256.
-The recipe is this workspace's `release` profile (`z`, fat LTO, one codegen unit,
-abort, stripped symbols), without a post-link optimizer. It is an M0 comparison
-recipe, not a selected production deployment optimum.
-
-Startup is explicitly advanced by the driver, with fixed test-only entropy and a
-recorded recovery wakeup. No Canic endpoints, watchdog scheduling, production
-authorization or general failure recovery are qualified by this host. IcyDB's
-native schema macros require generated constructor registration; the comparison
-schema permits those macro-owned internals under `deny(unsafe_code)`, while the
-ordinary probe libraries and console retain `forbid(unsafe_code)`.
-
-This standalone target measures one engine. The matched scalar comparison below
-now covers IC DB's delivered record operations. High fan-out, rich records,
-multi-entity growth, aggregate costs, maintenance and Canic composition remain
-separate measurements.
-This focused target is not implicitly run by scaffold CI or release qualification.
-
 ## Matched scalar records
 
 The scalar write comparison was retired. The measurements below describe the historical workload.
@@ -2679,7 +2459,7 @@ read/modify/replace and all row/index results after upgrade. Both engines pass.
 Every IC DB insert has fewer measured instructions and complete-call cycles
 than its IcyDB counterpart, even before journal settling.
 
-The [comparison matrix](#recorded-matched-measurements) carries the refreshed
+The [comparison matrix](https://github.com/dragginzgame/ic-db/blob/v0.42.5/qualification/README.md#recorded-matched-measurements) carries the refreshed
 headline values. Compared with the preceding scalar run:
 
 | Observation | IC DB change | Frozen IcyDB host change |
@@ -3065,7 +2845,7 @@ IC DB reads maintained metadata for the whole-entity count. For a category it tr
 
 The explicit fluent `count_index_entries()` terminal subsequently ran in the same count-profile canister as the validated count. With 129 matches at 512 rows, execution took 1,226,592 instructions versus 15,467,227. Opening added 531,555 to each, giving 1,758,147 versus 15,998,782 overall. Both returned 129 before and after upgrade. The native corruption witness counts a deliberately dangling entry and verifies `count_validated()` refuses it. Reproduce using `IC_DB_COUNT_EVIDENCE_DIR="$PWD/qualification/target/evidence/index-entry-count-078" make m2-count-profile` (modes 5 and 1).
 
-The matched Wasm artifacts were 310,716 bytes (285,487 code) for IC DB and 3,115,697 bytes (3,006,452 code) for IcyDB. The two evidence directories contain the source revision and diff, lockfile, Wasm, hashes and `results.log`. To reproduce from the repository root:
+The historical matched Wasm artifacts were 310,716 bytes (285,487 code) for IC DB and 3,115,697 bytes (3,006,452 code) for IcyDB. The two evidence directories contained the source revision and diff, lockfile, Wasm, hashes and `results.log`. The original checkout used these commands:
 
 ```sh
 IC_DB_COUNT_EVIDENCE_DIR="$PWD/qualification/target/evidence/count-storage-078" make m2-count-comparison
@@ -4585,7 +4365,7 @@ using `distinct_for_internal_execution()`. That internal entry point is outside
 the SQL-disabled public typed benchmark.
 
 ```sh
-cargo test --locked --manifest-path qualification/Cargo.toml -p ic-db-icydb-baseline-canister --features unique-lookup --test native_matrix compound_equality_lookup -- --ignored
+cargo test --locked --manifest-path qualification/Cargo.toml -p ic-db-sqlite-reference --test scalar_matrix compound_equality_lookup
 ```
 
 ### Automatic equality listings (0.23.13)
@@ -4610,7 +4390,7 @@ is covered separately by the query suite. The automatic IC DB totals were
 1.18% and 1.41% above the corresponding explicit totals.
 [Seeded and post-upgrade page costs](measurements/0.23.13-keyset-listing.csv)
 
-Reproduce with `make m2-keyset-comparison`. The runner retains artifacts and
+The original `make m2-keyset-comparison` retained artifacts and
 source inputs in `qualification/target/evidence/keyset-comparison-02313/`.
 Wasm SHA-256 was `a49b7b563df61d5950132d409b19648166d0140795cb15b6ca9b28a94748890e`
 for IC DB and `08ce7449d2a9110b0a087afb328e68d94de7da3429856427e092e48bf6541dfa`
@@ -7282,10 +7062,10 @@ Initial startup took one call and 7,382,507 cycles for IC DB versus three
 calls and 32,850,054 cycles for legacy on this host. These figures cover the
 selected query endpoints and startup policy. Retained aggregates, migration,
 filesystem-backed SQLite and canister-scale concurrency were outside this run.
-The [matched write measurements](#recorded-matched-measurements) retain their
+The [matched write measurements](https://github.com/dragginzgame/ic-db/blob/v0.42.5/qualification/README.md#recorded-matched-measurements) retain their
 own workload and revision.
 
-Reproduce from the repository root:
+Commands used at the recorded revision:
 
 ```sh
 export IC_DB_QUERY_MATRIX_DIR="$PWD/qualification/target/evidence/query-matrix-0234"

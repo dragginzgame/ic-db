@@ -2557,7 +2557,7 @@ retained capability scope. Later detail explains the implementation and evidence
 | M1 — Persistent records | Attribute schemas, owned codecs, broad stored types, indexes, final-state batches, references, defaults and managed timestamps; reopen/rollback and selected resource/growth comparisons | Full type-operation combinations, broader member indexes, nested references, composite primary keys and additional authoring policies |
 | M2 — Fluent queries | Bounded predicates, projection, proven ordered paths, bounded complete sorting with per-field directions, live pages, canonical and first-occurrence DISTINCT, grouping, counts/extrema/sums/averages and retained exact aggregation | [Bounded query closeout](#m2-bounded-query-closeout). Larger or cross-message sorting needs a consumer requirement. M4 tracks production workload acceptance and per-entity Wasm cost. |
 | M3 — Schema maintenance | Identified whole-database copy, validation, cutover, cancellation and retired cleanup; upgrade recovery, successive migrations and [byte-limited copy recovery](../../qualification/README.md#byte-limited-migration-recovery-0276-worktree) on maximum-size rows | Added entities start empty; source entities and keys must survive. Broader resource envelopes and long-term allocation policy. Supplier-specific slot reuse remains deferred |
-| M4 — Product qualification | Completed the current mounted-host pass for mixed writes, upgrade, migration, retained counts under contention and [ordinary query calls](../../qualification/README.md#ordinary-query-calls-on-the-mounted-host). Matched legacy and Wasm growth evidence remains in the [comparison matrix](../../qualification/README.md#comparison-with-frozen-icydb). | Production workload acceptance remains open. The read-only fixture establishes handler instructions for the measured populations; individual query cycle charges are unavailable. Revisit when an application workload, an attributable charge, or a regression gives a concrete question. |
+| M4 — Product qualification | Completed the current mounted-host pass for mixed writes, upgrade, migration, retained counts under contention and [ordinary query calls](../../qualification/README.md#ordinary-query-calls-on-the-mounted-host). SQLite supplies the external query reference. The [qualification guide](../../qualification/README.md#sqlite-reference-and-ic-db-measurements) lists installed workloads and the indexed growth check. | Production workload acceptance remains open. The read-only fixture establishes handler instructions for the measured populations; individual query cycle charges are unavailable. Revisit when an application workload, an attributable charge, or a regression gives a concrete question. |
 | M5 — Extensions | Active. Primary-key upsert is the first selected application journey. The [write contract](#6-writes-commit-and-recovery) covers lazy creation, replacement and retry. A [native batch test](../../crates/ic-db/tests/write_contracts.rs) covers changing a reference and replacing its target in one commit, refusal on a missing target, and reverse-reference enforcement after reopen. The [mounted upsert test](../../qualification/README.md#managed-upsert-across-an-installed-upgrade) covers a committed reply, same-Wasm upgrade, identical replay and atomic unique conflict. | Select further extensions against a concrete caller requirement and observable acceptance case. Open M1–M4 boundaries remain with their respective milestones. |
 
 #### M2 bounded query closeout
@@ -2735,13 +2735,13 @@ metadata. IcyDB's journal-overlay deltas and planner-selected prefix-count paths
 are not copied; the CLI does not imply row/index integrity validation or remote
 application support. The existing prefix-count experiment stays parked.
 
-Routine comparisons run the frozen IcyDB engine only for queries. A [one-off restricted-delete comparison](../../qualification/README.md#restricted-delete-phases-against-frozen-icydb) measured the same deletion schedule on both engines. Query-comparison writes seed data or change indexed membership for read checks. Earlier standalone startup and write measurements are historical receipts. Canic inspection uses its released protocol.
+SQLite is the sole external result reference. Installed workloads measure IC DB instruction costs, cycles, Wasm size and stable-memory use directly. Historical comparisons remain attributable to the revisions in their receipts.
 
 The native records witness exercises restricted deletion with 31 staged child removals and one surviving reference. After repointing the survivor, the same batch succeeds. Reopen and indexed enumeration recover all 257 children of the adjacent parent. A separate [installed self-reference workload](../../qualification/README.md#cross-chunk-reference-migration-018) measures full-batch refusal with the first or 32nd reverse-index entry still live, followed by bounded deletes across upgrade.
 
 The next qualification emphasis is realistic combinations and operational bounds:
 larger/reference-heavy datasets, aggregate contention, entity/query/endpoint
-composition and matched IcyDB costs. Maintenance must retain its current narrow
+composition and independently measured IC DB costs. Maintenance must retain its current narrow
 contract until an extension is deliberately selected. Source-plus-target space
 is accepted; logical cleanup does not imply physical shrink or reusable capacity.
 
@@ -5053,7 +5053,7 @@ Qualification follows the mechanism that becomes real:
 | M1 persistent records | Macro diagnostics and codec bounds; absent/default/managed-value behavior; exact admission and incompatible reopen refusal; row/index/allocator/revision atomicity, including instruction exhaustion and relevant supplier failures; first matched Wasm and complete read-modify-write measurements |
 | M2 fluent execution | Delivered type/operation combinations, full-sort and aggregate oracles, bounded continuation/finalization/cleanup, contention outcomes and entity/query-shape growth |
 | M3 supported maintenance | Real codecs and dependency validation, complete repeated migrations, cancellation/reopen, capacity refusal and progress within supported per-message bounds |
-| M4 adoption | Comparable costs across retained capabilities and host integration; explicit scope reductions and relocated responsibilities; comparison with targeted IcyDB simplification |
+| M4 adoption | Comparable costs across retained capabilities and host integration; explicit scope reductions and relocated responsibilities; SQLite checks for comparable query behavior |
 
 These gates do not report missing product tests as passed M0 evidence. Nor do they
 require implementing the full type/query/migration engine inside qualification.
@@ -5078,12 +5078,12 @@ on average. Seven additional shapes on one entity add 1,309 bytes in total.
 The 2 KB entity objective remains open. The same receipt separates index write
 cost, repeated Canic endpoint wiring and newly reachable application operations.
 
-The [IcyDB comparison matrix](../../qualification/README.md#comparison-with-frozen-icydb)
-is the cross-product summary of recorded matched costs, structural differences
+The [IcyDB comparison matrix](https://github.com/dragginzgame/ic-db/blob/v0.42.5/qualification/README.md#comparison-with-frozen-icydb)
+was the historical cross-product summary of recorded matched costs, structural differences
 and gaps. The detailed receipts below and in qualification own their evidence.
 
 The [matched first-page fluent probe](../../qualification/README.md#matched-fluent-first-pages-018)
-now checks six indexed/residual query cases on both typed APIs over 32 rows,
+checked six indexed/residual query cases on both typed APIs over 32 rows,
 before and after upgrade. IC DB uses 64.8–73.7% fewer instructions for those
 successful cases. Legacy public-lane scan/sort refusals and differing limit/cursor
 contracts are recorded separately; no broad fluent parity or successful-sort
@@ -5181,19 +5181,9 @@ delivery status belongs in section 9. The
 reruns the existing matched workload against current IC DB and frozen IcyDB;
 earlier receipts below remain historical rather than being silently replaced.
 
-Before claiming an improvement, capture the same workload/data and comparable
-semantics against a fixed IcyDB candidate. Record source revision plus dirty-file
-identity, lockfiles, compiler, features, target, build profile and selected supplier
-graph. Comparing the new minimal core with every IcyDB feature enabled is invalid.
-Use an IcyDB build with SQL disabled when attributing fluent-runtime savings;
-removing an optional SQL frontend alone is not proof of a smaller fluent engine.
+For performance changes, capture the same IC DB workload before and after the change. Record source revision, working changes, lockfiles, compiler, features, target, build profile and supplier graph. For comparable query semantics, run the SQLite reference suite. Use the installed IC DB fixture for Wasm, instruction, cycle and stable-memory measurements.
 
-The comparison candidate is frozen IcyDB revision
-`6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac` (clean checkout verified 2026-11-14).
-Its existing empty, one-entity and ten-entity typed audit actors are workload
-inputs, not automatically matched benchmarks. Check the resolved feature graph
-for SQL exclusion and match reachable operations, schema/index sets, datasets and
-host work before comparing. Preserve that checkout and its history.
+Historical comparisons used frozen IcyDB revision `6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac` (verified 2026-11-14).
 The retained [Wasm footprint report](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/docs/reports/recurring/wasm-footprint.md)
 describes an older SQL-enabled build, omits code-section bytes and explicitly
 distinguishes planner-free typed lookup from dynamic planning. The historical
@@ -5249,7 +5239,7 @@ optimizer, and Testkit 0.104.0/PocketIC 16.1.0 application subnet:
 
 The artifact SHA-256 is
 `fb3899e4f2e910620b6eabd17ecb50a7aea97c17b34210f9790e861883805c99`.
-The [benchmark instructions](../../qualification/README.md#frozen-icydb-baseline)
+The [benchmark instructions](https://github.com/dragginzgame/ic-db/blob/v0.42.5/qualification/README.md#frozen-icydb-baseline)
 define the workload, measurement boundaries and reproduction command. Raw build,
 feature/compiler records and local runs live in the ignored qualification evidence
 directory. The M1 lockfile subsequently advances Storage to 0.74.1, Runtime to
@@ -5757,7 +5747,7 @@ test LOC separately when comparing implementations; include code moved into
 suppliers, adapters or consumer workarounds (filtering, sorting, retries and
 integrity checks) rather than claiming a local deletion as a system reduction.
 
-The [in-place IcyDB comparison](../../qualification/README.md#what-could-be-simplified-in-icydb-itself) identifies SQL retirement and narrower actor generation as targeted alternatives. Replacing legacy journal publication or accepted-schema authority would also change recovery and reopen. These coupled changes motivate the independent experiment. Adoption still depends on comparable workload costs, including work moved into applications and Canic. No modified legacy build has been timed.
+The [in-place IcyDB comparison](https://github.com/dragginzgame/ic-db/blob/v0.42.5/qualification/README.md#what-could-be-simplified-in-icydb-itself) identifies SQL retirement and narrower actor generation as targeted alternatives. Replacing legacy journal publication or accepted-schema authority would also change recovery and reopen. These coupled changes motivate the independent experiment. Adoption still depends on comparable workload costs, including work moved into applications and Canic. No modified legacy build has been timed.
 
 Reuse IcyDB as a differential oracle only for intentionally preserved behavior.
 Use independent expected outcomes or a deliberately bounded SQLite oracle where

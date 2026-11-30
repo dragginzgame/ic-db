@@ -1,0 +1,43 @@
+# IC DB Explorer
+
+Run this from the IC DB checkout to open the seeded records database in your default browser.
+
+```sh
+make explorer
+```
+
+The command prepares PocketIC, builds the records canister and frontend, installs a fresh fixture, and serves the app on your machine. While the command is running, open [IC DB Explorer](http://127.0.0.1:4175/) from any browser on the same machine. For a terminal without a graphical browser, use `make explorer-serve`. Stop the command with Ctrl-C. The launcher bounds each session to one hour.
+
+Use the repository’s Rust toolchain, Wasm target, Node.js 22.12 or later, and npm. The first build fetches dependencies. The browser view uses the local server and has no desktop SDK requirement.
+
+## Browse the fixture
+
+Select an entity to see its fields, primary key, references and indexes. Open **Named types** for record, enum and collection definitions. The Explorer seeds **RecordsStore** with 191 synthetic rows across 31 entities. Each entity has six or seven rows. Try **Numbered** and **KeyRow** for linked records, **EnumCollectionsRow** for enum sets and maps, or **DecimalRow** for fixed-scale amounts. **Next** and **Previous** navigate two rows at a time using the fixture’s continuation. A full page may lead to a final empty page.
+
+Every entity in the fixture catalogue supports row browsing. Entities without stored rows show an empty Records panel. The browser sends only reads. The server owns setup and teardown of the temporary database. Connecting to other application canisters requires their own authorized browsing interface.
+
+## RPG data
+
+Select **RpgStore** in the **Store** menu or [open the RPG store directly](http://127.0.0.1:4175/?store=RpgStore). **Character** contains 58 heroes from Dungeon Master (24), Bloodwych (16), and Baldur’s Gate II (18). Filter by exact name (try `Gothmog`) or class (`Wizard`), then click **Run query**. **Grid** contains the 400 cells of the original 20 × 20 map. Filter by terrain (try `ruins`). RPG query pages contain up to 12 results.
+
+The fixture recreates the original deterministic profiles, portraits, mentors, inventories and map in a separate IC DB allocation, `m1.rpg.v1`. Character IDs and creation/update times come from the seed definitions. A historical canister installation would have assigned its own IDs and timestamps. Grid keeps both coordinates and uses `(x << 16) | y` as its scalar primary key. The Explorer executes filters in IC DB and reads its continuation for each page. [Frozen RPG source](https://github.com/dragginzgame/icydb-legacy/tree/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/qualification/schema/demo/rpg/src)
+
+## Desktop
+
+Run `make explorer-desktop` instead of `make explorer` to open the same frontend in a Tauri window. Close the desktop window to end that session. Both modes use port 4175, so stop an existing session before switching launchers. Desktop builds need the native Tauri development prerequisites, including GTK 3 and WebKitGTK 4.1 development files on Linux. [Tauri system setup](https://v2.tauri.app/start/prerequisites/)
+
+## Check the browser flow
+
+With `make explorer-serve` running in another terminal:
+
+```sh
+cd explorer
+npx playwright-core install chromium
+npm test
+```
+
+Set `CHROMIUM_BIN` to use an existing compatible Chromium executable. The test reads the seeded rows in both directions, checks the returned columns against every entity in the catalogue and verifies that a write request is refused.
+
+## Source
+
+Ported from the Dragginz IcyDB Explorer, whose desktop crate credits `rem.codes`. The pane layout, entity list, theme tokens, desktop branding assets and Tauri setup derive from the original. The fixture client and cursor-based records view target IC DB. [Original source at 09a37df](https://github.com/dragginzgame/icydb-explorer/tree/09a37df33632c1329280f0a5f1d0154e6968159a)

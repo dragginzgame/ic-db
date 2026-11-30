@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.42.6] - Unreleased
+
+### ✨ Added
+
+- Open the seeded IC DB records fixture in a browser with `make explorer` or in a Tauri window with `make explorer-desktop`. Both views browse schemas and page through stored records. [Explorer guide](explorer/README.md)
+
+### 🎯 Qualification
+
+- SQLite is now the sole external database reference. The qualification workspace resolves from registry and local packages. IC DB retains its installed query workloads and indexed-entity Wasm budget. [IC DB #39](https://github.com/dragginzgame/ic-db/issues/39)
+
 ## [0.42.5] - 2026-11-29
 
 ### 🔄 Changed
@@ -2490,7 +2500,7 @@ db query DecimalRow --order-by maybe:desc --select maybe --distinct
   fewer IC DB instructions; tuple/order and unchanged-backing checks pass across
   upgrade. Record legacy public-lane sort refusal and differing pagination limits
   separately, without counting refused work as a speed comparison. Update the
-  [comparison matrix](qualification/README.md#comparison-with-frozen-icydb).
+  [comparison matrix](https://github.com/dragginzgame/ic-db/blob/v0.42.5/qualification/README.md#comparison-with-frozen-icydb).
 - Refresh the matched scalar comparison against frozen, SQL-disabled IcyDB.
   Current IC DB uses 233,238 versus 3,087,364 raw Wasm bytes in this direct-record
   fixture, 57.0% fewer hit-lookup instructions and 63.0% fewer complete replacement
@@ -2502,7 +2512,7 @@ db query DecimalRow --order-by maybe:desc --select maybe --distinct
   matches, resource refusals and upgrades with unchanged backing. Mixed-order
   selection of 32 rows uses about 13.86M instructions in this scalar fixture;
   this has no matched IcyDB result. The
-  [comparison matrix](qualification/README.md#comparison-with-frozen-icydb)
+  [comparison matrix](https://github.com/dragginzgame/ic-db/blob/v0.42.5/qualification/README.md#comparison-with-frozen-icydb)
   separates recorded legacy comparisons, current capability and remaining gaps.
 - Avoid redundant equality checks during order admission. The matched fluent
   benchmark recovers 913–1,073 instructions on affected ordered reads for 21

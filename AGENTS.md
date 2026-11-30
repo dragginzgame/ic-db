@@ -60,7 +60,7 @@ This overlay owns local authority, product boundaries and qualification choices.
   schema, remove all generation machinery from the consumer in the same patch. Register new
   import-only fixture pairs in the [ownership check](scripts/check-schema-builds.pl) and run
   `make schema-build-check` after build-script or build-dependency changes. Local schema
-  owners may generate locally. Keep the frozen IcyDB comparison’s legacy actor generator.
+  owners may generate locally.
 - The runtime and `ic-db-macros` publish in lockstep because generated code calls
   the runtime's hidden codec and schema helpers. Review the version-specific
   dependency-pinning exception when preparing a new product version.
@@ -101,15 +101,10 @@ Read the owning design contract before changing its behavior:
   resource checks must prove backing preservation and supported later progress.
 - Use the [qualification guide](qualification/README.md) and owning design slice
   to select focused native/Wasm checks. `make m0-setup` explicitly prepares the
-  simulator; `make m0-contracts` needs no server. Use current Canic protocol releases for active integration. Only frozen IcyDB
-  query comparisons may depend on a legacy repository. Keep historical receipts.
-  The immutable IcyDB baseline is
-  an explicit comparison, never an implicit CI run or mutation of its checkout.
+  simulator; `make m0-contracts` needs no server. Use current Canic protocol releases for active integration. Use SQLite as the sole external database reference. Run `make m2-sqlite-reference` for native comparisons.
 - Measures are total uncompressed Wasm/code bytes, IC cycles and instructions;
   native time is not IC performance proof. Keep complete, matched write journeys
-  and cold/post-upgrade/warm costs separate. The [comparison matrix](qualification/README.md#comparison-with-frozen-icydb)
-  owns receipts, historical baselines and unmeasured gaps. Retain the isolated
-  baseline until the maintainer revisits retirement; it is not a release gate.
+  and cold/post-upgrade/warm costs separate. The [qualification guide](qualification/README.md#sqlite-reference-and-ic-db-measurements) owns current workloads and historical receipts.
 - Budget 8 KiB (8,192 uncompressed Wasm bytes) per added reachable entity.
   Use the matched 8-to-32-entity slope at fixed operations and build settings.
   Below budget, prioritize measured query and write costs. Preserve reachable
@@ -131,6 +126,8 @@ Reuse sound solutions when they fit, bring applicable regressions into the new
 owner and qualify them here. Cite exact source/revisions and explain exclusions,
 lost guarantees and moved responsibilities. Keep enduring rationale in the
 system design; historical passes do not establish parity, savings or Toko adoption.
+
+Qualification must resolve and run independently of the frozen repository, its checkout and its artifacts.
 
 ## Local commands and presentation
 

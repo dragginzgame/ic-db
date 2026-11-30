@@ -16,6 +16,7 @@ category = "tests"
 crate-type = ["cdylib"]
 
 [features]
+explorer = ["dep:rpg-schema"]
 aggregate-jobs = ["fault-injection"]
 retained-console = []
 query-measurements = []
@@ -32,6 +33,7 @@ ic-db-qualification-transport.workspace = true
 ic-platform-runtime = { workspace = true, features = ["entrypoint-macros", "system-raw"] }
 ic-storage.workspace = true
 records-schema.workspace = true
+rpg-schema = { workspace = true, optional = true }
 
 [dev-dependencies]
 toko-tooling.workspace = true

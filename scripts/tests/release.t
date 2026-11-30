@@ -160,11 +160,10 @@ write_file("$temp/target/cargo.jsonl", '');
 ($status, $out) = run('make', '--no-print-directory', '-f', 'Consumer.mk', 'release-lint');
 is($status, 0, 'release lint dispatches actual product and fixture selections') or diag $out;
 @commands = map { decode_json($_) } split /\n/, read_file("$temp/target/cargo.jsonl");
-ok(!grep({ join(' ', @$_) =~ /-p ic-db-icydb/ } @commands), 'no explicit frozen baseline lint');
 my @wasm = grep { grep { $_ eq '--workspace' } @$_ } @commands;
 is(scalar @wasm, 1, 'one workspace Wasm lint');
-like(join(' ', @{$wasm[0]}), qr/--exclude ic-db-icydb-baseline-schema --exclude ic-db-icydb-baseline-canister/,
-    'both frozen baseline packages excluded from routine release lint');
+like(join(' ', @{$wasm[0]}), qr/--workspace --exclude ic-db-explorer-server --exclude ic-db-m0-rollback-driver --lib --target wasm32-unknown-unknown/,
+    'Wasm workspace lint selects libraries and excludes the native server and driver');
 
 # Exercise the real shared phase runner through the local adapter. Only remote
 # observations and expensive leaves are substitutes; never reach delivery.

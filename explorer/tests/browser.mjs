@@ -1,0 +1,141 @@
+// Run against the live, seeded PocketIC fixture started by make explorer-serve.
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM_BIN,
+});
+try {
+  const page = await browser.newPage();
+  const base = "http://127.0.0.1:4175";
+  await page.goto(base);
+  const records = page.getByRole("region", { name: "Stored records" });
+  async function checkSchemaOrder() {
+    const columns = await records.locator("thead th").allTextContents();
+    assert.ok(columns.length > 0);
+    assert.deepEqual(
+      await page
+        .getByRole("region", { name: "Schema", exact: true })
+        .locator("tbody th")
+        .allTextContents(),
+      columns,
+    );
+  }
+  const first = records.locator("tbody tr:first-child td:first-child");
+  await first.filter({ hasText: /^1$/ }).waitFor();
+  for (const id of [3, 5]) {
+    await page.getByRole("button", { name: "Next" }).click();
+    await first.filter({ hasText: new RegExp(`^${id}$`) }).waitFor();
+  }
+  // A full final page can carry a continuation. Only the canister proves exhaustion.
+  await page.getByRole("button", { name: "Next" }).click();
+  await records.getByText("No records on this page.").waitFor();
+  await checkSchemaOrder();
+  assert.equal(
+    await page.getByRole("button", { name: "Next" }).isDisabled(),
+    true,
+  );
+  await page.getByRole("button", { name: "Previous" }).click();
+  await first.filter({ hasText: /^5$/ }).waitFor();
+  await page.getByRole("button", { name: "Previous" }).click();
+  await first.filter({ hasText: /^3$/ }).waitFor();
+  await page.getByRole("button", { name: /^Document / }).click();
+  await records.getByText("First document", { exact: true }).waitFor();
+  await page.getByRole("button", { name: /^IdentityRow / }).click();
+  await records.getByText("2vxsx-fae", { exact: true }).waitFor();
+  await page.getByRole("button", { name: /^WideNumbers / }).click();
+  await records.getByText(String(2n ** 128n - 1n), { exact: true }).waitFor();
+  await page.getByRole("button", { name: /^EnvelopeRow / }).click();
+  await records.getByText("Group 1", { exact: true }).waitFor();
+  const schema = await (await page.request.get(base + "/api/schema")).json();
+  let recordCount = 0;
+  for (const entity of schema.entities) {
+    const count = await countRows("RecordsStore", entity.name);
+    assert.ok(count >= 6, entity.name);
+    recordCount += count;
+    const response = await page.request.get(base + "/api/records", {
+      params: { entity: entity.name },
+    });
+    assert.equal(response.status(), 200, entity.name);
+    const { page: result } = await response.json();
+    assert.deepEqual(
+      result.columns.slice().sort(),
+      entity.fields.map((f) => f.name).sort(),
+      entity.name,
+    );
+    assert.equal(result.rows.length, 2, entity.name);
+    for (const row of result.rows)
+      assert.equal(row.length, result.columns.length);
+  }
+  assert.equal(recordCount, 191);
+  assert.equal(
+    (await page.request.get(base + "/api/records?entity=Unknown")).status(),
+    422,
+  );
+  await page.getByRole("heading", { name: "Schema", exact: true }).waitFor();
+  await page.getByRole("button", { name: /^Entry / }).click();
+  await first.filter({ hasText: /^1$/ }).waitFor();
+  assert.equal((await page.request.post(base + "/api/records")).status(), 405);
+  assert.equal(
+    (
+      await page.request.get(base + "/api/records?entity=Entry&after=xx")
+    ).status(),
+    400,
+  );
+  const store = page.getByLabel("Store", { exact: true });
+  await store.selectOption("RpgStore");
+  await page.getByRole("heading", { name: "Character", exact: true }).waitFor();
+  await records.getByRole("textbox").fill("Gothmog");
+  await records.getByRole("button", { name: "Run query" }).click();
+  await records.getByText("Gothmog", { exact: true }).waitFor();
+  assert.equal(await records.locator("tbody tr").count(), 1);
+  await checkSchemaOrder();
+  const description = records
+    .locator("td details summary")
+    .filter({ hasText: "Gothmog is a level" });
+  const row = records.locator("tbody tr");
+  const compactHeight = (await row.boundingBox()).height;
+  assert.ok(compactHeight <= 42, `Collapsed row is ${compactHeight}px tall`);
+  const previewHeight = (await description.boundingBox()).height;
+  await description.focus();
+  await description.press("Enter");
+  assert.ok((await description.boundingBox()).height > previewHeight);
+  assert.ok((await row.boundingBox()).height > compactHeight);
+  await description.press("Enter");
+  assert.equal((await row.boundingBox()).height, compactHeight);
+  assert.equal((await description.boundingBox()).height, previewHeight);
+  await page.getByRole("button", { name: /^Grid / }).click();
+  await records.getByRole("textbox").fill("ruins");
+  await records.getByRole("button", { name: "Run query" }).click();
+  await records.getByText("ruins", { exact: true }).first().waitFor();
+  async function countRows(store, entity) {
+    const ids = new Set();
+    let after;
+    do {
+      const params = { store, entity };
+      if (after) params.after = after;
+      const response = await page.request.get(base + "/api/records", {
+        params,
+      });
+      assert.equal(response.status(), 200);
+      const { page: result } = await response.json();
+      const column = result.columns.indexOf("id");
+      assert.ok(column >= 0);
+      for (const row of result.rows) {
+        assert.ok(!ids.has(row[column]), `duplicate key in ${store}.${entity}`);
+        ids.add(row[column]);
+      }
+      after = result.next && Buffer.from(result.next).toString("hex");
+    } while (after);
+    return ids.size;
+  }
+  assert.equal(await countRows("RpgStore", "Character"), 58);
+  assert.equal(await countRows("RpgStore", "Grid"), 400);
+  await store.selectOption("RecordsStore");
+  await first.filter({ hasText: /^1$/ }).waitFor();
+  console.log(
+    "Verified real rows, forward/back paging, all catalogue entities and read-only routes.",
+  );
+} finally {
+  await browser.close();
+}

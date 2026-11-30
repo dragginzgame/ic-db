@@ -11,6 +11,8 @@ Toko GitHub repository is a secondary compatibility target, not the architectura
 guide. Recorded consumer queries can inform compatibility checks.
 It does not replace IcyDB yet.
 `db entities`, `db schema` and fluent query demonstrations run against the local fixture.
+Run `make explorer` to open the same records fixture in a browser. [Explorer setup and desktop launcher](explorer/README.md)
+
 For an installed application that exposes inspection, use `canic db inspect --help`.
 Ordinary Rust iteration handles result mapping; the Canic adapter owns product
 endpoints. Broad schema types and constrained resumable aggregation are required.
@@ -20,9 +22,7 @@ Start with the [proposed system design](docs/design/ic-db-system-design.md):
 capability contracts, authoritative state, schema evolution,
 query/write paths, experiments and conditions for proceeding.
 
-The [IcyDB comparison matrix](qualification/README.md#comparison-with-frozen-icydb)
-collects measured costs, crate/functionality differences and unmeasured gaps.
-Recorded benchmark wins are scoped to their workloads, not whole-product parity.
+The [qualification guide](qualification/README.md#sqlite-reference-and-ic-db-measurements) lists SQLite result checks and IC DB measurements on PocketIC.
 
 IcyDB's local checkout and private [icydb-legacy](https://github.com/dragginzgame/icydb-legacy)
 repository are frozen by maintainer decision pending this experiment.
@@ -1040,15 +1040,7 @@ composition natively. It does not qualify product codecs or measure Wasm cost.
 
 The [current delivery status](docs/design/ic-db-system-design.md#9-delivery-and-deletion-gates)
 separates delivered M1–M3 capabilities from remaining qualification and integration
-work. The frozen IcyDB baseline is used only for query comparisons.
-Run `make m2-query-matrix` for matched query results and instruction costs.
-`make m2-aggregate-comparison` compares fluent category counts, sums and extrema;
-the [receipt](qualification/README.md#matched-grouped-aggregates-019) records its
-32-row scope and result-type differences. `make m2-count-comparison` compares
-maintained whole-entity counts and indexed-prefix counts as rows grow; see
-[the adopted count receipt](qualification/README.md#maintained-count-adoption-019).
-The earlier scan-only comparison is retained separately; legacy still has the
-measured populated-prefix count advantage.
+work. Run `make m2-sqlite-reference` for native comparisons and `make m2-query-matrix` for installed IC DB results and instruction costs.
 Broader workload budgets remain outstanding.
 
 The authoring comparison is complete. M1 keeps the familiar attribute-owned
@@ -1601,13 +1593,12 @@ performance/comparison workloads remain explicitly selected.
 | --- | --- | --- |
 | Fresh admission / shared runner + local adapter | Clean source, branch/remote/public visibility, changelog and exact saved release intent | Every release and relevant recovery hook; no setup effects in preflight |
 | Preparation / `release-setup` | Locked fetch for both workspaces; `install-tools`, `release-tools`, `m0-setup` | Once per validation attempt; failure withholds the validation gate |
-| Native/target lint / `release-lint` | Root `clippy`; native driver/schema all targets; non-baseline Wasm libraries; fault, maintenance-v2, maintenance-faults and retained-console features | Product, macro/generated schema and qualification source; both locks, compiler, flags and selected toolchain |
+| Native/target lint / `release-lint` | Root `clippy`; native Explorer server, driver and schema targets; qualification Wasm libraries; fault, maintenance-v2, maintenance-faults and retained-console features | Product, macro/generated schema and qualification source; both locks, compiler, flags and selected toolchain |
 | Native contracts / shared logger | `tools-check`, `fmt-check`, `test` (engine/macros with build feature), `doc`, `docs-check`, `m0-contracts` (numeric keys, schema identity and application Wire contracts) | Each release; tools/source/docs and both workspace inputs |
 | Installed M0 / fixture owners | `m0-core`: one artifact/session, entrypoints + rollback + batch + reads; separate `m0-aggregation` and `m0-maintenance` variants | Message boundaries, final-state constraints, pages, revision invalidation and interrupted migration; fixture source/features, server and compiler |
 | Installed product / fixture owners | `m1-records-wasm`, `m1-commit-failures`, `m3-maintenance-wasm` (including `m3-jobs`), `m3-cli` | Generated types, product rollback, copy/cancel/publish/reclaim, retained jobs and CLI/terminal composition; exact built artifacts and native callers |
 | Version/delivery / shared runner + IC Build | Both lockfiles and the version-specific macro-pin exception in one metadata transaction, exact source diff, commit/tag/remote verification | After successful validation, or the recorded metadata/delivery recovery phase; follow verified tag delivery with `make publish` |
 | Hosted CI | Secret scan once; `make ci` on Linux x86-64 and Apple Silicon macOS | Main-branch pushes and pull requests; independent hosted evidence, not a reason to repeat that whole matrix locally |
-| Frozen comparison / explicit consumer selection | Pinned IcyDB schema/canister and comparison targets remain isolated | A changed comparison question or explicit benchmark request; excluded from routine release lint and gates |
 
 Required stages execute once per attempt, fail fast, and retain raw logs plus
 `timings.tsv` under `target/release-validation/<source>/validation.*`. Preparation
@@ -1631,7 +1622,7 @@ and remote identity checks.
 shared logger, phase runner and Make recipes in a disposable repository. It checks
 fail-fast, failure-log/timing retention, evidence-finalization failure, complete
 retry, receipt refusal, source drift, all four M0 binaries, failed artifact builds
-and baseline lint exclusions. The runner witness reaches a deliberately refusing
+and native server/driver lint selection. The runner witness reaches a deliberately refusing
 metadata owner, retains the `prepare` phase, and resumes it without setup or
 validation. Changed visibility or a tampered receipt refuses that resume. Remote
 observations, version selection, expensive leaves and metadata effects are

@@ -42,20 +42,22 @@ help:
 	  'make m3-jobs                    Check aggregate custody during maintenance' \
 	  'make m1-commit-failures         Check product rollback inside supplier writes' \
 	  'make m4-lifecycle               Check mixed writes, queries, jobs and migration' \
-	  'make m4-matched-growth          Compare installed IC DB and frozen IcyDB entity growth' \
+	  'make m4-indexed-growth          Measure indexed IC DB entity growth' \
 	  'make m1-write-envelope         Measure maximal rows, batches and index fan-out' \
 	  'make m1-store-width            Exercise one store (STORE_WIDTH=32 by default)' \
 	  'make m1-entity-growth           Measure 1/8/32-entity Wasm and execution growth' \
 	  'make m2-query-growth            Measure fluent shapes, maps and entity growth' \
 	  'make m2-count-paths            Compare validated, index-entry and maintained prefix counts' \
 	  'make m2-count-profile           Separate count opening, scan and row-fetch costs' \
-	  'make m2-count-comparison        Compare entity and indexed-prefix count costs' \
-	  'make m2-aggregate-comparison    Compare grouped IC DB/IcyDB aggregate costs' \
-	  'make m2-fluent-comparison       Compare fluent IC DB/IcyDB listings and sorting' \
-	  'make m2-keyset-comparison       Compare complete two-row listings with frozen IcyDB' \
+	  'make m2-count-workload          Compare entity and indexed-prefix count costs' \
+	  'make m2-aggregate-workload      Measure grouped IC DB aggregate costs' \
+	  'make m2-fluent-workload         Check fluent listings and sorting' \
+	  'make m2-keyset-workload         Check complete two-row listings' \
 	  'make m2-ranked-listing          Check ordered project listings against SQLite' \
 	  'make m2-query-matrix            Compare broad query/selectivity/population matrix' \
 	  'make m2-aggregate-paths         Compare primary and explicit-index aggregates' \
+	  'make explorer                   Open the local records explorer in your browser' \
+	  'make explorer-desktop           Open the same fixture in the Tauri desktop app' \
 	  'make db                         Install db; run db to open the console' \
 	  'make publish / publish-check     Upload tagged product crates / rehearse publication' \
 	  'make release-patch/minor/major   Qualify and deliver a public source release' \
@@ -121,12 +123,12 @@ m0-contracts:
 	cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-qualification-transport --test schema_serde
 	cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test numeric_contract --test schema_identity -- --nocapture
 
-.PHONY: m2-fluent-comparison m2-aggregate-comparison m2-count-comparison m2-count-profile
-m2-fluent-comparison:
+.PHONY: m2-fluent-workload m2-aggregate-workload m2-count-workload m2-count-profile
+m2-fluent-workload:
 	bash scripts/measure-records.sh fluent
 
-.PHONY: m2-keyset-comparison
-m2-keyset-comparison:
+.PHONY: m2-keyset-workload
+m2-keyset-workload:
 	bash scripts/measure-records.sh keyset
 
 .PHONY: m2-ranked-listing
@@ -145,19 +147,19 @@ m2-count-paths:
 m2-aggregate-paths:
 	bash scripts/measure-records.sh aggregate-paths
 
-m2-aggregate-comparison:
+m2-aggregate-workload:
 	bash scripts/measure-records.sh aggregate
 
-m2-count-comparison:
+m2-count-workload:
 	bash scripts/measure-records.sh count
 
 m2-count-profile:
 	bash scripts/measure-records.sh count-profile
 
-.PHONY: m4-matched-growth
-m4-matched-growth:
-	python3 qualification/experiments/matched-growth/measure.py qualification/target/evidence/matched-growth
-	IC_DB_MATCHED_GROWTH_DIR="$(CURDIR)/qualification/target/evidence/matched-growth" bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test query_matrix paired_entity_growth -- --ignored --nocapture
+.PHONY: m4-indexed-growth
+m4-indexed-growth:
+	python3 qualification/experiments/indexed-growth/measure.py qualification/target/evidence/indexed-growth
+	IC_DB_INDEXED_GROWTH_DIR="$(CURDIR)/qualification/target/evidence/indexed-growth" bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test query_matrix indexed_entity_growth -- --ignored --nocapture
 
 .PHONY: m1-entity-growth
 m1-entity-growth:
@@ -241,6 +243,27 @@ define build_records_wasm
   artifact="$$(jq -ers --arg target ic_db_m1_records_canister -f scripts/wasm-artifact.jq "$$log")"; \
   cp "$$artifact" "$$out.wasm"
 endef
+
+# Explorer tooling lives outside the product and qualification dependency graphs.
+.PHONY: explorer explorer-serve explorer-desktop explorer-assets explorer-desktop-bin
+explorer/node_modules/.installed: explorer/package.json explorer/package-lock.json
+	npm ci --prefix explorer
+	@touch $@
+
+explorer-assets: explorer/node_modules/.installed
+	npm --prefix explorer run build
+
+explorer-desktop-bin:
+	cargo build --locked --manifest-path explorer/src-tauri/Cargo.toml --target-dir explorer/src-tauri/target
+
+.PHONY: explorer-fixture
+explorer-fixture:
+	$(call build_records_wasm,m1/explorer,explorer)
+
+explorer explorer-serve explorer-desktop: m0-setup explorer-fixture explorer-assets
+	bash scripts/with-pocketic.sh cargo run --locked --manifest-path qualification/Cargo.toml -p ic-db-explorer-server -- $(if $(filter explorer,$@),browser,$(patsubst explorer-%,%,$@))
+
+explorer-desktop: explorer-desktop-bin
 
 .PHONY: m1-records m1-records-artifact m1-records-wasm
 m1-records-artifact:
@@ -406,8 +429,8 @@ release-lint:
 	cargo clippy --locked -p ic-db-cli --all-targets -- -D warnings
 	$(MAKE) clippy
 	# Native callers/schema builds and IC-only fixtures have different target APIs.
-	cargo clippy --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver -p ic-db-m1-records-schema -p ic-db-sqlite-reference --all-targets -- -D warnings
-	cargo clippy --manifest-path qualification/Cargo.toml --locked --workspace --exclude ic-db-m0-rollback-driver --exclude ic-db-icydb-baseline-schema --exclude ic-db-icydb-baseline-canister --lib --target wasm32-unknown-unknown -- -D warnings
+	cargo clippy --manifest-path qualification/Cargo.toml --locked -p ic-db-explorer-server -p ic-db-m0-rollback-driver -p ic-db-m1-records-schema -p ic-db-sqlite-reference --all-targets -- -D warnings
+	cargo clippy --manifest-path qualification/Cargo.toml --locked --workspace --exclude ic-db-explorer-server --exclude ic-db-m0-rollback-driver --lib --target wasm32-unknown-unknown -- -D warnings
 	cargo clippy --manifest-path qualification/Cargo.toml --locked -p ic-db-m1-records-canister --features fault-injection --target wasm32-unknown-unknown -- -D warnings
 	cargo clippy --manifest-path qualification/Cargo.toml --locked -p ic-db-m1-records-canister --features maintenance-v2 --target wasm32-unknown-unknown -- -D warnings
 	cargo clippy --manifest-path qualification/Cargo.toml --locked -p ic-db-m1-records-canister --features maintenance-faults --target wasm32-unknown-unknown -- -D warnings
