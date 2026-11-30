@@ -10,6 +10,30 @@ The command prepares PocketIC, builds the records canister and frontend, install
 
 Use the repository’s Rust toolchain, Wasm target, Node.js 22.12 or later, and npm. The first build fetches dependencies. The browser view uses the local server and has no desktop SDK requirement.
 
+## Browse an application's compiled schemas
+
+From the application's Cargo workspace, run `db explorer -p my-schema`. From the schema package itself, run `db explorer`. A browser opens on a loopback URL and the store selector lists each canister and stable store key. The server reads compiled declarations only. Use `--no-open` to print the URL or `--json` to write the catalog to standard output and exit.
+
+The one-time integration belongs to the schema owner. Add `ic-db-explorer` as a **dev-dependency** with `default-features = false` and put the following host example in `examples/db-explorer.rs`. Install the command with `cargo install ic-db-cli --version 0.43.1 --locked`. The schema launcher uses IC DB 0.43 and is available with this dev-dependency.
+
+```toml
+[dev-dependencies]
+ic-db-explorer = { version = "0.1.2", default-features = false }
+```
+
+```rust
+use ic_db::CompiledCanister;
+use my_schema::Directory;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ic_db_explorer::show(&[("Directory", Directory::STORES)])
+}
+```
+
+Pass one label and generated `STORES` roster per canister. Labels must be nonempty and contain no slash. Each roster supplies every store's stable key and compiled schema. Version 1 JSON has a numeric `version` and a `stores` object keyed by `<canister>/<stable-key>`. Store entries contain `schema_fingerprint`, `entities` (including primary keys, fields, reference targets and indexes), and `types` (including members). The schema server exposes only store names, schema descriptions and browser assets.
+
+The CLI runs the local Cargo example. With Cargo alone the equivalent command is `cargo run -p my-schema --example db-explorer`; pass `-- --json` to export. The example is a development target and does not run in the deployed application.
+
 ## Standalone crate
 
 Version 0.1.0 includes the compiled browser UI and seeded fixture Wasm. To run the installed binary, supply a running PocketIC server through `IC_TESTKIT_POCKET_IC_URL`. Use `ic-db-explorer` to open your browser or `ic-db-explorer serve` for a headless session. The local desktop launcher requires the checkout.

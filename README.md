@@ -11,7 +11,7 @@ Toko GitHub repository is a secondary compatibility target, not the architectura
 guide. Recorded consumer queries can inform compatibility checks.
 It does not replace IcyDB yet.
 `db entities`, `db schema` and fluent query demonstrations run against the local fixture.
-Run `make explorer` to open the same records fixture in a browser. [Explorer setup and desktop launcher](crates/ic-db-explorer/README.md)
+From an application checkout, run `db explorer -p <schema-package>` to browse its compiled schemas. [Set up the schema owner](crates/ic-db-explorer/README.md#browse-an-applications-compiled-schemas). Run `make explorer` to open the records fixture. [Explorer setup and desktop launcher](crates/ic-db-explorer/README.md)
 
 For an installed application that exposes inspection, use `canic db inspect --help`.
 Ordinary Rust iteration handles result mapping; the Canic adapter owns product

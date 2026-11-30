@@ -1,9 +1,10 @@
 //! Read-only HTTP view of one command-scoped IC DB qualification fixture.
 mod relations;
+mod server;
 use axum::{
     Json, Router,
     extract::{Query, State},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     routing::get,
 };
 use ic_db_cli::{
@@ -13,7 +14,6 @@ use ic_db_cli::{
 use ic_testkit::pocket_ic::{CanisterId, nonblocking::PocketIc};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::sync::Arc;
-use tower_http::services::ServeDir;
 
 type Failure = (StatusCode, String);
 const ADDRESS: &str = "127.0.0.1:4175";
@@ -175,94 +175,14 @@ async fn records(
     .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))
 }
 
-async fn shutdown() {
-    #[cfg(unix)]
-    {
-        let mut terminate =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                .expect("listen for termination");
-        tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = terminate.recv() => {} }
-    }
-    #[cfg(not(unix))]
-    let _ = tokio::signal::ctrl_c().await;
-}
-
-async fn serve(
-    listener: tokio::net::TcpListener,
-    fixture: Fixture,
-    mode: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let assets = if let Some(directory) = std::env::var_os("IC_DB_EXPLORER_UI") {
-        Router::new().fallback_service(ServeDir::new(directory))
-    } else {
-        Router::new()
-            .route(
-                "/",
-                get(async || axum::response::Html(include_str!("../bundle/index.html"))),
-            )
-            .route(
-                "/assets/app.js",
-                get(async || {
-                    (
-                        [("content-type", "text/javascript")],
-                        include_str!("../bundle/assets/app.js"),
-                    )
-                }),
-            )
-            .route(
-                "/assets/index.css",
-                get(async || {
-                    (
-                        [("content-type", "text/css")],
-                        include_str!("../bundle/assets/index.css"),
-                    )
-                }),
-            )
-    };
-    let app = Router::new().route("/api/records-store/documents", get(documents)).route("/api/records-store/entries/{id}", get(entry)).route("/api/stores", get(stores)).route("/api/schema", get(schema)).route("/api/records", get(records))
-        .with_state(fixture).merge(assets)
-        .layer(axum::middleware::from_fn(|headers: HeaderMap, req: axum::extract::Request, next: axum::middleware::Next| async move {
-            if headers.get("host").and_then(|h| h.to_str().ok()) != Some(ADDRESS) {
-                return Err(StatusCode::BAD_REQUEST);
-            }
-            Ok(next.run(req).await)
-        }));
-    let url = format!("http://{ADDRESS}/");
-    println!("IC DB Explorer  {url}");
-    let mut desktop = None;
-    match mode {
-        "browser" => {
-            let opener = if cfg!(target_os = "macos") {
-                "open"
-            } else {
-                "xdg-open"
-            };
-            if let Err(error) = std::process::Command::new(opener).arg(&url).spawn() {
-                eprintln!("Could not launch the browser ({error}). Open {url}");
-            }
-        }
-        "desktop" => {
-            desktop = Some(
-                tokio::process::Command::new(
-                    "crates/ic-db-explorer/src-tauri/target/debug/ic-db-explorer-desktop",
-                )
-                .kill_on_drop(true)
-                .spawn()?,
-            )
-        }
-        "serve" => (),
-        _ => return Err("expected browser, desktop or serve".into()),
-    }
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            if let Some(mut child) = desktop {
-                tokio::select! { _ = shutdown() => {}, _ = child.wait() => {} }
-            } else {
-                shutdown().await
-            }
-        })
-        .await?;
-    Ok(())
+fn fixture_routes(fixture: Fixture) -> Router {
+    Router::new()
+        .route("/api/records-store/documents", get(documents))
+        .route("/api/records-store/entries/{id}", get(entry))
+        .route("/api/stores", get(stores))
+        .route("/api/schema", get(schema))
+        .route("/api/records", get(records))
+        .with_state(fixture)
 }
 
 #[tokio::main]
@@ -277,12 +197,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let canister = pic.create_canister().await;
     pic.add_cycles(canister, 2_000_000_000_000).await;
     pic.install_canister(canister, wasm, vec![], None).await;
-    let result = serve(
+    let result = server::serve(
         listener,
-        Fixture {
+        fixture_routes(Fixture {
             pic: pic.clone(),
             canister,
-        },
+        }),
         &mode,
     )
     .await;

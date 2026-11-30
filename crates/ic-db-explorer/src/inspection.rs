@@ -15,7 +15,7 @@ pub(super) fn entity_view(schema: &Schema, entity: &EntitySchema) -> EntityView 
                     ic_db::LiteralDefault::Int(v) => v.to_string(),
                     ic_db::LiteralDefault::Bool(v) => v.to_string(),
                     ic_db::LiteralDefault::Text(v) => format!("{v:?}"),
-                    ic_db::LiteralDefault::Blob(v) => crate::console::hex(v),
+                    ic_db::LiteralDefault::Blob(v) => crate::transport::lowercase_hex(v, "0x"),
                 };
                 info = joined_info(info, &format!("default {value}"));
             }

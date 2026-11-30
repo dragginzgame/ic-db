@@ -17,6 +17,7 @@ export interface Entity {
   }[];
 }
 export interface Schema {
+  schema_only?: boolean;
   entities: Entity[];
   types: { name: string; kind: string; members: Field[] }[];
 }

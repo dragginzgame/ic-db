@@ -976,9 +976,11 @@ name = "ic-db-explorer"
 version = "0.1.1"
 dependencies = [
  "axum",
+ "ic-db",
  "ic-db-cli",
  "ic-testkit",
  "serde",
+ "serde_json",
  "tokio",
  "toko-tooling",
  "tower-http",

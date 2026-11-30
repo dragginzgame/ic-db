@@ -15,11 +15,22 @@ ignored = ["toko-tooling"]
 [package.metadata.toko-tooling.loc]
 category = "library_app"
 
+[[bin]]
+name = "ic-db-explorer"
+path = "src/main.rs"
+required-features = ["fixture"]
+
+[features]
+default = ["fixture"]
+fixture = ["dep:ic-testkit", "ic-db-cli/fixture-codec", "ic-db-cli/host"]
+
 [dependencies]
 axum = { workspace = true, features = ["http1", "json", "query", "tokio"] }
-ic-db-cli = { workspace = true, features = ["fixture-codec", "host"] }
-ic-testkit.workspace = true
+ic-db.workspace = true
+ic-db-cli.workspace = true
+ic-testkit = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "process"] }
 tower-http = { workspace = true, features = ["fs"] }
 

@@ -1,0 +1,57 @@
+// Run against db explorer --no-open from tests/schema-owner.
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+
+const base = process.argv[2];
+assert.ok(base, "pass the URL printed by db explorer");
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM_BIN,
+});
+try {
+  const page = await browser.newPage();
+  const requests = [];
+  page.on("request", (request) =>
+    requests.push(new URL(request.url()).pathname),
+  );
+  await page.goto(base);
+  const select = page.getByLabel("Store", { exact: true });
+  await select.waitFor();
+  assert.deepEqual(await select.locator("option").allTextContents(), [
+    "Hub/probe.account.v1",
+    "Hub/probe.audit.v1",
+    "Shard/probe.shard.v1",
+  ]);
+  await page.getByRole("heading", { name: "Entry", exact: true }).waitFor();
+  await select.selectOption("Hub/probe.audit.v1");
+  await page
+    .getByRole("heading", { name: "AuditEvent", exact: true })
+    .waitFor();
+  await page.getByText("Primary key", { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Indexes" }).waitFor();
+  await page.getByText("Named types (1)").click();
+  await page.getByRole("heading", { name: "Revision · Newtype" }).waitFor();
+  await select.selectOption("Shard/probe.shard.v1");
+  await page
+    .getByRole("heading", { name: "ShardRecord", exact: true })
+    .waitFor();
+  assert.equal(
+    await page.getByRole("region", { name: "Stored records" }).count(),
+    0,
+  );
+  assert.ok(!requests.some((path) => path.startsWith("/api/records")));
+  for (const path of [
+    "api/records?entity=Entry",
+    "api/records-store/entries/1",
+    "api/schema?store=Unknown",
+  ]) {
+    assert.equal(
+      (await page.request.get(new URL(path, base).href)).status(),
+      404,
+    );
+  }
+  console.log(
+    "Verified three compiled store schemas, store selection, and metadata-only routes.",
+  );
+} finally {
+  await browser.close();
+}

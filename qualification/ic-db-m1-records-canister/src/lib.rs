@@ -37,6 +37,7 @@ mod faults;
 mod generation;
 #[cfg(feature = "fault-injection")]
 mod handles;
+#[path = "../../../crates/ic-db-explorer/src/inspection.rs"]
 mod inspection;
 #[cfg(feature = "aggregate-jobs")]
 mod jobs;

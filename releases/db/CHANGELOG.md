@@ -1,5 +1,11 @@
 # IC DB changelog
 
+## [0.43.1] - Unreleased
+
+### ✨ Added
+
+- Add `db explorer` to launch a schema-owner example from an application checkout.
+
 ## [0.43.0] - 2026-11-30
 
 ### 🔄 Changed

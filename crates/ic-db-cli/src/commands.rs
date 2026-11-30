@@ -143,6 +143,9 @@ pub(super) async fn execute(
     wasm: &[u8],
 ) -> Result<(), String> {
     match command {
+        Command::Explorer { .. } => {
+            return Err("Run db explorer from the application checkout in your shell".into());
+        }
         Command::Help => help(),
         Command::Quit => {}
         Command::MigrationDemo => migration(calls, wasm).await?,

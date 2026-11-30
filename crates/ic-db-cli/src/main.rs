@@ -182,6 +182,21 @@ fn parse_console_line(line: &str) -> Result<Cli, clap::Error> {
 #[derive(Subcommand)]
 #[command(mut_subcommands = |command| command.display_order(0))]
 enum Command {
+    /// Open a downstream package's compiled store schemas in the browser.
+    #[command(
+        after_help = "Runs the schema owner's examples/db-explorer.rs using Cargo from the current checkout. The example passes its compiled canister rosters to ic_db_explorer::show. Use --json for a metadata-only export."
+    )]
+    Explorer {
+        /// Cargo package containing the db-explorer example (defaults to the current package).
+        #[arg(short, long)]
+        package: Option<String>,
+        /// Print the local URL without launching a browser.
+        #[arg(long, conflicts_with = "json")]
+        no_open: bool,
+        /// Print the compiled catalog as JSON and exit.
+        #[arg(long)]
+        json: bool,
+    },
     /// List entity names and column counts in the current local database.
     Entities {
         /// Emit a JSON array with name and columns for each entity.
@@ -675,6 +690,33 @@ fn print_status(
 
 fn main() -> Result<(), String> {
     let cli = Cli::parse();
+    if let Some(Command::Explorer {
+        package,
+        no_open,
+        json,
+    }) = cli.command
+    {
+        let mut cargo = std::process::Command::new("cargo");
+        cargo.args(["run", "--quiet", "--example", "db-explorer"]);
+        if let Some(package) = package {
+            cargo.args(["--package", &package]);
+        }
+        cargo.arg("--");
+        if no_open {
+            cargo.arg("--no-open");
+        }
+        if json {
+            cargo.arg("--json");
+        }
+        let status = cargo
+            .status()
+            .map_err(|e| format!("cannot launch the schema example with Cargo: {e}"))?;
+        return if status.success() {
+            Ok(())
+        } else {
+            Err(format!("db-explorer example exited with {status}"))
+        };
+    }
     if matches!(cli.command, Some(Command::Help)) {
         help();
 

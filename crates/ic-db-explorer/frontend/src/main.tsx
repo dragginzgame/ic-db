@@ -351,7 +351,23 @@ function StoreView({ store }: { store: string }) {
             {entity ? (
               <>
                 <h1>{entity.name}</h1>
-                <EntityTables key={entity.name} store={store} entity={entity} />
+                {schema.schema_only ? (
+                  <section aria-label="Schema">
+                    <h2>Schema</h2>
+                    <div className="scroll">
+                      <Fields
+                        fields={entity.fields}
+                        primary={entity.primary_key}
+                      />
+                    </div>
+                  </section>
+                ) : (
+                  <EntityTables
+                    key={entity.name}
+                    store={store}
+                    entity={entity}
+                  />
+                )}
 
                 {entity.indexes.length > 0 && (
                   <section>
