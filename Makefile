@@ -5,11 +5,21 @@ TOKO_TOOLING_RELEASE := 1
 RELEASE_REMOTE := origin
 RELEASE_BRANCH := main
 RELEASE_DELIVERY_POLICY := scripts/release-delivery.txt
+RELEASE_GROUP ?= db
+export RELEASE_GROUP
+ifeq ($(RELEASE_GROUP),db)
 CARGO_PUBLISH_PACKAGES := ic-db-macros ic-db ic-db-cli
+else ifeq ($(RELEASE_GROUP),explorer)
+CARGO_PUBLISH_PACKAGES := ic-db-explorer
+else
+$(error Unknown RELEASE_GROUP; select db or explorer)
+endif
+RELEASE_PUBLISH_TARGET := publish
+RELEASE_SETUP_TARGET := release-group-tools
 CARGO_PUBLISH_REGISTRY := crates-io
 CARGO_PUBLISH_ALL_FEATURES := 1
 override CARGO_PUBLISH_VERIFY_TARGETS := publication-tag
-publish-check: override CARGO_PUBLISH_VERIFY_TARGETS := check
+publish-check: override CARGO_PUBLISH_VERIFY_TARGETS := $(if $(filter explorer,$(RELEASE_GROUP)),explorer-package-check,check)
 include vendor/toko-tooling/make/consumer.mk
 include vendor/toko-tooling/make/cargo-dependencies.mk
 
@@ -84,7 +94,7 @@ doc:
 	RUSTDOCFLAGS="-D warnings" cargo doc --locked -p ic-db -p ic-db-macros --features ic-db/build,ic-db/test-support --no-deps
 
 docs-check:
-	perl vendor/toko-tooling/scripts/ci/check-documentation-links.pl --root . README.md AGENTS.md CHANGELOG.md docs/design/ic-db-system-design.md qualification/README.md
+	perl vendor/toko-tooling/scripts/ci/check-documentation-links.pl --root . README.md AGENTS.md CHANGELOG.md docs/design/ic-db-system-design.md qualification/README.md releases/db/CHANGELOG.md releases/explorer/CHANGELOG.md
 
 .PHONY: schema-build-check
 schema-build-check:
@@ -244,24 +254,36 @@ define build_records_wasm
   cp "$$artifact" "$$out.wasm"
 endef
 
-# Explorer tooling lives outside the product and qualification dependency graphs.
+EXPLORER_UI := crates/ic-db-explorer/frontend
 .PHONY: explorer explorer-serve explorer-desktop explorer-assets explorer-desktop-bin
-explorer/node_modules/.installed: explorer/package.json explorer/package-lock.json
-	npm ci --prefix explorer
+$(EXPLORER_UI)/node_modules/.installed: $(EXPLORER_UI)/package.json $(EXPLORER_UI)/package-lock.json
+	npm ci --prefix $(EXPLORER_UI)
 	@touch $@
 
-explorer-assets: explorer/node_modules/.installed
-	npm --prefix explorer run build
+explorer-assets: $(EXPLORER_UI)/node_modules/.installed
+	npm --prefix $(EXPLORER_UI) run build
+
+# Refresh the portable snapshots when cutting an Explorer release.
+.PHONY: explorer-bundle explorer-package-check
+explorer-bundle: explorer-assets explorer-fixture
+	install -Dm644 $(EXPLORER_UI)/dist/index.html crates/ic-db-explorer/bundle/index.html
+	install -m644 $(EXPLORER_UI)/dist/THIRD-PARTY-LICENSES.md crates/ic-db-explorer/bundle/THIRD-PARTY-LICENSES.md
+	install -Dm644 $(EXPLORER_UI)/dist/assets/app.js crates/ic-db-explorer/bundle/assets/app.js
+	install -Dm644 $(EXPLORER_UI)/dist/assets/index.css crates/ic-db-explorer/bundle/assets/index.css
+	install -m644 qualification/target/evidence/m1/explorer.wasm crates/ic-db-explorer/bundle/fixture.wasm
+
+explorer-package-check:
+	cargo package --locked -p ic-db-explorer
 
 explorer-desktop-bin:
-	cargo build --locked --manifest-path explorer/src-tauri/Cargo.toml --target-dir explorer/src-tauri/target
+	cargo build --locked --manifest-path crates/ic-db-explorer/src-tauri/Cargo.toml --target-dir crates/ic-db-explorer/src-tauri/target
 
 .PHONY: explorer-fixture
 explorer-fixture:
 	$(call build_records_wasm,m1/explorer,explorer)
 
 explorer explorer-serve explorer-desktop: m0-setup explorer-fixture explorer-assets
-	bash scripts/with-pocketic.sh cargo run --locked --manifest-path qualification/Cargo.toml -p ic-db-explorer-server -- $(if $(filter explorer,$@),browser,$(patsubst explorer-%,%,$@))
+	IC_DB_EXPLORER_UI="$(CURDIR)/$(EXPLORER_UI)/dist" IC_DB_EXPLORER_WASM="$(CURDIR)/qualification/target/evidence/m1/explorer.wasm" bash scripts/with-pocketic.sh cargo run --locked -p ic-db-explorer -- $(if $(filter explorer,$@),browser,$(patsubst explorer-%,%,$@))
 
 explorer-desktop: explorer-desktop-bin
 
@@ -409,6 +431,14 @@ publication-tag:
 release-adapter-test:
 	perl scripts/tests/release.t
 
+.PHONY: release-group-tools
+release-group-tools:
+ifeq ($(RELEASE_SETUP_MODE),check)
+	$(MAKE) tools-check
+else
+	$(MAKE) install-tools
+endif
+
 release-setup:
 	cargo fetch --locked
 	cargo fetch --manifest-path qualification/Cargo.toml --locked
@@ -426,11 +456,11 @@ release-tools:
 	bash vendor/toko-tooling/scripts/dev/install-rust-tools.sh --consumer "$(CURDIR)" --package ic-build --version 0.84.1 --bin ic-build-release-metadata --profile debug --features cli
 
 release-lint:
-	cargo clippy --locked -p ic-db-cli --all-targets -- -D warnings
+	cargo clippy --locked -p ic-db-cli -p ic-db-explorer --all-targets -- -D warnings
 	$(MAKE) clippy
 	# Native callers/schema builds and IC-only fixtures have different target APIs.
-	cargo clippy --manifest-path qualification/Cargo.toml --locked -p ic-db-explorer-server -p ic-db-m0-rollback-driver -p ic-db-m1-records-schema -p ic-db-sqlite-reference --all-targets -- -D warnings
-	cargo clippy --manifest-path qualification/Cargo.toml --locked --workspace --exclude ic-db-explorer-server --exclude ic-db-m0-rollback-driver --lib --target wasm32-unknown-unknown -- -D warnings
+	cargo clippy --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver -p ic-db-m1-records-schema -p ic-db-sqlite-reference --all-targets -- -D warnings
+	cargo clippy --manifest-path qualification/Cargo.toml --locked --workspace --exclude ic-db-m0-rollback-driver --lib --target wasm32-unknown-unknown -- -D warnings
 	cargo clippy --manifest-path qualification/Cargo.toml --locked -p ic-db-m1-records-canister --features fault-injection --target wasm32-unknown-unknown -- -D warnings
 	cargo clippy --manifest-path qualification/Cargo.toml --locked -p ic-db-m1-records-canister --features maintenance-v2 --target wasm32-unknown-unknown -- -D warnings
 	cargo clippy --manifest-path qualification/Cargo.toml --locked -p ic-db-m1-records-canister --features maintenance-faults --target wasm32-unknown-unknown -- -D warnings

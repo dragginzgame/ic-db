@@ -11,7 +11,7 @@ Toko GitHub repository is a secondary compatibility target, not the architectura
 guide. Recorded consumer queries can inform compatibility checks.
 It does not replace IcyDB yet.
 `db entities`, `db schema` and fluent query demonstrations run against the local fixture.
-Run `make explorer` to open the same records fixture in a browser. [Explorer setup and desktop launcher](explorer/README.md)
+Run `make explorer` to open the same records fixture in a browser. [Explorer setup and desktop launcher](crates/ic-db-explorer/README.md)
 
 For an installed application that exposes inspection, use `canic db inspect --help`.
 Ordinary Rust iteration handles result mapping; the Canic adapter owns product
@@ -1537,22 +1537,17 @@ IcyDB and Canic remain separate; there is no path dependency on either repositor
 
 ## Public releases
 
-`make release-patch`, `make release-minor` and `make release-major` use the same
-shared runner and local adapter. They require clean committed source on `main`,
-prepare the locked dependencies/tools and PocketIC server once, run the selected
-native and installed contracts below, finalize version/changelog metadata, then atomically push `main`
-and the annotated version tag to the public repository. `make release-resume
-VERSION=X.Y.Z` recovers a specific interrupted source delivery.
+The **db** group versions `ic-db-macros`, `ic-db` and `ic-db-cli` together. The **explorer** group versions and publishes only `ic-db-explorer`. Each has a ledger under [releases/db](releases/db/CHANGELOG.md) or [releases/explorer](releases/explorer/CHANGELOG.md). The original unprefixed tags remain historical DB releases. New releases use annotated `db-vX.Y.Z` and `explorer-vX.Y.Z` tags.
 
-From the verified release checkout, run `make publish` to upload
-`ic-db-macros`, `ic-db` and `ic-db-cli`. Cargo orders the macro dependency first.
-For a normal patch release, run both steps together:
+From clean committed source, select a group explicitly. Omitting the group selects DB. The batch publishes the selected crates after source and tag delivery.
 
 ```sh
-make release-patch && make publish
+make RELEASE_GROUP=db release-patch
+make RELEASE_GROUP=explorer release-patch
 ```
 
-A release is complete once all three crates at the release version are visible on crates.io.
+The Explorer manifest already selects initial version 0.1.0. Its first publication uses the verified annotated `explorer-v0.1.0` tag and `make RELEASE_GROUP=explorer publish`. Subsequent patch releases advance from that version. See the [Explorer package guide](crates/ic-db-explorer/README.md).
+
 For a rehearsal use `make publish-check`. If an upload stops partway, inspect
 the retained publication evidence and registry versions before publishing a
 missing crate with `make publish PACKAGE=<crate-name>`. Creating the GitHub prerelease is a

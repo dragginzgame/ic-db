@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "groups": [
+    {
+      "name": "db",
+      "primary": "ic-db",
+      "version": "workspace",
+      "members": [
+        "ic-db-macros",
+        "ic-db",
+        "ic-db-cli"
+      ],
+      "changelog": "releases/db/CHANGELOG.md",
+      "dependencies": [
+        "ic-db-macros",
+        "ic-db",
+        "ic-db-cli"
+      ],
+      "metadata_files": [
+        "ci/dependency-pinning-exceptions.json",
+        "qualification/Cargo.lock"
+      ]
+    },
+    {
+      "name": "explorer",
+      "primary": "ic-db-explorer",
+      "version": "package",
+      "members": [
+        "ic-db-explorer"
+      ],
+      "changelog": "releases/explorer/CHANGELOG.md",
+      "dependencies": []
+    }
+  ]
+}

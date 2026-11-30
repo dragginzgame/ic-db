@@ -11,7 +11,7 @@ use ic_db_cli::{
 };
 use ic_testkit::pocket_ic::{CanisterId, nonblocking::PocketIc};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 use tower_http::services::ServeDir;
 
 type Failure = (StatusCode, String);
@@ -150,8 +150,35 @@ async fn serve(
     fixture: Fixture,
     mode: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let assets = if let Some(directory) = std::env::var_os("IC_DB_EXPLORER_UI") {
+        Router::new().fallback_service(ServeDir::new(directory))
+    } else {
+        Router::new()
+            .route(
+                "/",
+                get(async || axum::response::Html(include_str!("../bundle/index.html"))),
+            )
+            .route(
+                "/assets/app.js",
+                get(async || {
+                    (
+                        [("content-type", "text/javascript")],
+                        include_str!("../bundle/assets/app.js"),
+                    )
+                }),
+            )
+            .route(
+                "/assets/index.css",
+                get(async || {
+                    (
+                        [("content-type", "text/css")],
+                        include_str!("../bundle/assets/index.css"),
+                    )
+                }),
+            )
+    };
     let app = Router::new().route("/api/stores", get(stores)).route("/api/schema", get(schema)).route("/api/records", get(records))
-        .with_state(fixture).fallback_service(ServeDir::new("explorer/dist"))
+        .with_state(fixture).merge(assets)
         .layer(axum::middleware::from_fn(|headers: HeaderMap, req: axum::extract::Request, next: axum::middleware::Next| async move {
             if headers.get("host").and_then(|h| h.to_str().ok()) != Some(ADDRESS) {
                 return Err(StatusCode::BAD_REQUEST);
@@ -174,9 +201,11 @@ async fn serve(
         }
         "desktop" => {
             desktop = Some(
-                tokio::process::Command::new("explorer/src-tauri/target/debug/ic-db-explorer")
-                    .kill_on_drop(true)
-                    .spawn()?,
+                tokio::process::Command::new(
+                    "crates/ic-db-explorer/src-tauri/target/debug/ic-db-explorer-desktop",
+                )
+                .kill_on_drop(true)
+                .spawn()?,
             )
         }
         "serve" => (),
@@ -197,10 +226,10 @@ async fn serve(
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mode = std::env::args().nth(1).unwrap_or_else(|| "browser".into());
-    if !Path::new("explorer/dist/index.html").is_file() {
-        return Err("build the frontend with make explorer".into());
-    }
-    let wasm = std::fs::read("qualification/target/evidence/m1/explorer.wasm")?;
+    let wasm = match std::env::var_os("IC_DB_EXPLORER_WASM") {
+        Some(path) => std::fs::read(path)?,
+        None => include_bytes!("../bundle/fixture.wasm").to_vec(),
+    };
     let listener = tokio::net::TcpListener::bind(ADDRESS).await?;
     let pic = Arc::new(ic_db_cli::host::instance().await?);
     let canister = pic.create_canister().await;

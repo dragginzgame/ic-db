@@ -12,8 +12,10 @@ This overlay owns local authority, product boundaries and qualification choices.
   Canic is also a read-only research input unless separately authorized.
 - **Deploy, ship, or release** authorizes the verified source and tag on
   `dragginzgame/ic-db` main and crates.io publication. Use the Makefile’s
-  `CARGO_PUBLISH_PACKAGES` selection, including the CLI. Run `make publish` from
-  the verified tag and confirm each selected version in the registry. Qualification
+  `CARGO_PUBLISH_PACKAGES` selection. The default `db` group includes the CLI.
+  `RELEASE_GROUP=explorer` selects the independently versioned browser crate.
+  Each group owns its changelog under `releases/`. Publish the selected group from
+  its verified tag and confirm each selected version in the registry. Qualification
   packages stay private. Honor explicit source-only requests. Live-canister deployment,
   IcyDB retirement and runtime migration each require separate authorization.
 - Read the opening status and affected sections of the

@@ -70,6 +70,7 @@ local $ENV{PATH} = "$temp/.tools/host/bin:$root/.tools/host/bin:$ENV{PATH}";
 make_path("$temp/target", "$temp/.git/release-state/ic-db");
 my $receipt = "$temp/.git/release-state/ic-db/$source.verified";
 write_file($receipt, "$source\n");
+local $ENV{RELEASE_GROUP} = "db";
 local $ENV{FAIL_GATE} = 'm0-core';
 my ($status, $out) = run('bash', 'scripts/release.sh', 'release-verify');
 isnt($status, 0, 'failed gate refuses validation');
@@ -162,8 +163,8 @@ is($status, 0, 'release lint dispatches actual product and fixture selections') 
 @commands = map { decode_json($_) } split /\n/, read_file("$temp/target/cargo.jsonl");
 my @wasm = grep { grep { $_ eq '--workspace' } @$_ } @commands;
 is(scalar @wasm, 1, 'one workspace Wasm lint');
-like(join(' ', @{$wasm[0]}), qr/--workspace --exclude ic-db-explorer-server --exclude ic-db-m0-rollback-driver --lib --target wasm32-unknown-unknown/,
-    'Wasm workspace lint selects libraries and excludes the native server and driver');
+like(join(' ', @{$wasm[0]}), qr/--workspace --exclude ic-db-m0-rollback-driver --lib --target wasm32-unknown-unknown/,
+    'Wasm workspace lint selects libraries and excludes the native driver');
 
 # Exercise the real shared phase runner through the local adapter. Only remote
 # observations and expensive leaves are substitutes; never reach delivery.
@@ -187,7 +188,18 @@ release-preflight release-verify release-prepare-version:
 	@echo $@ >> target/hooks
 	@bash scripts/release.sh $@
 MAKE
-write_file("$temp/CHANGELOG.md", "# Changelog\n\n## [0.22.2] - Unreleased\n\n### Changed\n\n- Fixture.\n\n## [0.22.1] - 2026-11-17\n\n### Changed\n\n- Previous.\n");
+make_path("$temp/ci", "$temp/crates/ic-db/src");
+write_file("$temp/Cargo.toml", "[workspace]\nmembers=['crates/ic-db']\nresolver='3'\n[workspace.package]\nversion='0.22.1'\n");
+write_file("$temp/crates/ic-db/Cargo.toml", "[package]\nname='ic-db'\nversion.workspace=true\nedition='2024'\n");
+write_file("$temp/crates/ic-db/src/lib.rs", "");
+write_file("$temp/ci/cargo-release-groups.json", encode_json({schema=>1, groups=>[{
+    name=>'db', primary=>'ic-db', version=>'workspace', members=>['ic-db'],
+    changelog=>'releases/db/CHANGELOG.md', dependencies=>[],
+}]}));
+($status, $out) = run('cargo', 'generate-lockfile', '--offline');
+is($status, 0, 'prepare independent grouped DB release fixture') or diag $out;
+make_path("$temp/releases/db");
+write_file("$temp/releases/db/CHANGELOG.md", "# Changelog\n\n## [0.22.2] - Unreleased\n\n### Changed\n\n- Fixture.\n\n## [0.22.1] - 2026-11-17\n\n### Changed\n\n- Previous.\n");
 for my $command (
     ['git', 'branch', '-M', 'main'],
     ['git', 'remote', 'add', 'origin', 'https://github.com/dragginzgame/ic-db.git'],
@@ -201,7 +213,7 @@ $ENV{RELEASE_SOURCE} = $runner_source;
 local $ENV{RELEASE_TIMING_JOURNAL} = "$temp/target/release-timing.jsonl";
 local $ENV{RELEASE_TIMING_ATTEMPT} = 'failed-validation';
 my @runner = ('bash', 'vendor/toko-tooling/scripts/ci/run-release.sh');
-my $plan = "$temp/.git/release-state/0.22.2.plan";
+my $plan = "$temp/.git/release-state/db-0.22.2.plan";
 write_file("$temp/target/dispatch", '');
 $ENV{FAIL_GATE} = 'm0-core';
 ($status, $out) = run(@runner, 'patch', 'origin', 'main');
@@ -217,7 +229,7 @@ $ENV{RELEASE_TIMING_ATTEMPT} = 'complete-validation';
 isnt($status, 0, 'metadata refusal stops actual runner');
 is_deeply([split /\n/, read_file("$temp/target/dispatch")], [@gates, 'reached-metadata'],
     'full retry prepares and validates once before metadata') or diag $out;
-like(read_file($plan), qr/\nprepare\n\z/, 'metadata failure retains prepare phase');
+like(read_file($plan), qr/\nprepare\ndb\n\z/, 'metadata failure retains prepare phase');
 my $saved_plan = read_file($plan);
 my $dispatch = read_file("$temp/target/dispatch");
 my $runner_receipt = "$temp/.git/release-state/ic-db/$runner_source.verified";

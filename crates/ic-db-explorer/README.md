@@ -10,6 +10,16 @@ The command prepares PocketIC, builds the records canister and frontend, install
 
 Use the repository’s Rust toolchain, Wasm target, Node.js 22.12 or later, and npm. The first build fetches dependencies. The browser view uses the local server and has no desktop SDK requirement.
 
+## Standalone crate
+
+Version 0.1.0 includes the compiled browser UI and seeded fixture Wasm. To run the installed binary, supply a running PocketIC server through `IC_TESTKIT_POCKET_IC_URL`. Use `ic-db-explorer` to open your browser or `ic-db-explorer serve` for a headless session. The local desktop launcher requires the checkout.
+
+The Explorer release group owns the browser package. Before releasing changed UI or fixture code, run `make explorer-bundle` and review the refreshed assets under `bundle/`. Run `make explorer-package-check` on the committed source to verify the crate archive with registry dependencies. The normal checkout launcher builds fresh development assets.
+
+## Source layout
+
+The `ic-db-explorer` workspace crate serves the browser app. Its Rust entry point is [src/main.rs](src/main.rs), the React frontend lives in [frontend/src](frontend/src), and the optional [desktop crate](src-tauri/Cargo.toml) opens the same app in a Tauri window. The records canister and RPG schema live in the qualification workspace.
+
 ## Browse the fixture
 
 Select an entity to see its fields, primary key, references and indexes. Open **Named types** for record, enum and collection definitions. The Explorer seeds **RecordsStore** with 191 synthetic rows across 31 entities. Each entity has six or seven rows. Try **Numbered** and **KeyRow** for linked records, **EnumCollectionsRow** for enum sets and maps, or **DecimalRow** for fixed-scale amounts. **Next** and **Previous** navigate two rows at a time using the fixture’s continuation. A full page may lead to a final empty page.
@@ -31,7 +41,7 @@ Run `make explorer-desktop` instead of `make explorer` to open the same frontend
 With `make explorer-serve` running in another terminal:
 
 ```sh
-cd explorer
+cd crates/ic-db-explorer/frontend
 npx playwright-core install chromium
 npm test
 ```

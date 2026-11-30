@@ -1237,7 +1237,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "ic-db-explorer"
+name = "ic-db-explorer-desktop"
 version = "0.1.0"
 dependencies = [
  "tauri",

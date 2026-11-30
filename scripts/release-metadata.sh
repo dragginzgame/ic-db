@@ -44,7 +44,7 @@ render_release_metadata() {
         render_release_lock "$original/$lock" > "$candidate/$lock" || return
     done
     awk -v version="$RELEASE_VERSION" -v previous="$RELEASE_PREVIOUS" -v date="$RELEASE_DATE" \
-        -f "$shared/finalize-release-changelog.awk" "$original/CHANGELOG.md" > "$candidate/CHANGELOG.md"
+        -f "$shared/finalize-release-changelog.awk" "$original/$ledger" > "$candidate/$ledger"
 }
 
 check_local_release_metadata() (

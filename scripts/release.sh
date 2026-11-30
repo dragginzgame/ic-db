@@ -8,10 +8,23 @@ installer="$PWD/vendor/toko-tooling/scripts/dev/install-rust-tools.sh"
 export CARGO_RELEASE_METADATA_MAX_BYTES=8388608
 source scripts/release-metadata.sh
 
-release_files=(Cargo.toml Cargo.lock qualification/Cargo.lock CHANGELOG.md ci/dependency-pinning-exceptions.json)
+group=${RELEASE_GROUP:-db}
+ledger="releases/$group/CHANGELOG.md"
+case "$group" in
+    db)
+        primary=ic-db
+        release_files=(Cargo.toml Cargo.lock "$ledger" ci/dependency-pinning-exceptions.json qualification/Cargo.lock)
+        ;;
+    explorer)
+        primary=ic-db-explorer
+        release_files=(Cargo.toml Cargo.lock "$ledger" crates/ic-db-explorer/Cargo.toml)
+        ;;
+    *) echo "Unknown release group: $group" >&2; exit 2 ;;
+esac
 
 metadata_check() {
-    bash "$shared/cargo-release-metadata.sh" check ic-db || return
+    bash "$shared/cargo-release-metadata.sh" check "$primary" || return
+    [[ "$group" == db ]] || return 0
     select_metadata_editor || return
     check_local_release_metadata
 }
@@ -19,14 +32,14 @@ metadata_check() {
 verified_source() {
     local receipt
     [[ "${RELEASE_SOURCE:-}" =~ ^[0-9a-f]{40}$ ]] || return 1
-    receipt="$(git rev-parse --git-path "release-state/ic-db/$RELEASE_SOURCE.verified")"
+    receipt="$(git rev-parse --git-path "release-state/$primary/$RELEASE_SOURCE.verified")"
     [[ -f "$receipt" && ! -L "$receipt" ]] || return 1
     [[ "$(cat "$receipt")" == "$RELEASE_SOURCE" ]] || return 1
 }
 
 case "${1:-}" in
     release-version)
-        bash "$shared/read-cargo-workspace-version.sh" --stable Cargo.toml
+        bash "$shared/cargo-release-group.sh" version "$group" "$primary"
         ;;
     release-files)
         printf '%s\0' "${release_files[@]}"
@@ -36,32 +49,38 @@ case "${1:-}" in
         [[ "${RELEASE_REMOTE:?}" == origin && "${RELEASE_BRANCH:?}" == main ]] || exit 1
         [[ "$(git remote get-url --push origin)" == https://github.com/dragginzgame/ic-db.git ]] || exit 1
         [[ "$(gh repo view dragginzgame/ic-db --json visibility --jq .visibility)" == PUBLIC ]] || exit 1
-        bash "$shared/check-release-changelog.sh" "$RELEASE_VERSION" "$RELEASE_PREVIOUS" "$RELEASE_DATE" CHANGELOG.md
+        bash "$shared/check-release-changelog.sh" "$RELEASE_VERSION" "$RELEASE_PREVIOUS" "$RELEASE_DATE" "$ledger"
         ;;
     release-verify)
         [[ "${RELEASE_SOURCE:?}" =~ ^[0-9a-f]{40}$ ]] || exit 1
-        receipt="$(git rev-parse --git-path "release-state/ic-db/$RELEASE_SOURCE.verified")"
+        receipt="$(git rev-parse --git-path "release-state/$primary/$RELEASE_SOURCE.verified")"
         # A failed recheck must not leave an earlier whole-gate pass admissible.
         rm -f -- "$receipt"
         [[ "$(git rev-parse HEAD)" == "${RELEASE_SOURCE:?}" ]] || exit 1
         bash "$shared/check-release-source.sh"
-        printf '%s\n' 'Running the complete IC DB gate; partial prior passes are diagnostics, not reusable proof.'
-        printf '%s\n' 'Validation failure reruns this gate; saved post-validation attempts resume their recorded phase.'
-        # Preflight is repeated by the shared runner before metadata preparation.
-        # Prepare once here; a later metadata retry only repeats fresh admission.
-        VALIDATION_REPOSITORY_ROOT="$PWD" \
-          VALIDATION_LOG_DIR="$PWD/target/release-validation/$RELEASE_SOURCE" \
-          bash "$shared/run-validation-targets.sh" --fail-fast release-setup
-        # The shared logger retains failure logs; each gate executes once, in order.
-        VALIDATION_REPOSITORY_ROOT="$PWD" \
-          VALIDATION_LOG_DIR="$PWD/target/release-validation/$RELEASE_SOURCE" \
-          bash "$shared/run-validation-targets.sh" --fail-fast \
-          tools-check release-lint fmt-check test doc docs-check m0-contracts \
-          m0-core m0-aggregation m0-maintenance \
-          m1-records-wasm m1-commit-failures m3-maintenance-wasm m3-cli
+        if [[ "$group" == explorer ]]; then
+            VALIDATION_REPOSITORY_ROOT="$PWD" \
+              VALIDATION_LOG_DIR="$PWD/target/release-validation/explorer/$RELEASE_SOURCE" \
+              bash "$shared/run-validation-targets.sh" --fail-fast release-tools fmt-check explorer-package-check
+        else
+            printf '%s\n' 'Running the complete IC DB gate; partial prior passes are diagnostics, not reusable proof.'
+            printf '%s\n' 'Validation failure reruns this gate; saved post-validation attempts resume their recorded phase.'
+            # Preflight is repeated by the shared runner before metadata preparation.
+            # Prepare once here; a later metadata retry only repeats fresh admission.
+            VALIDATION_REPOSITORY_ROOT="$PWD" \
+              VALIDATION_LOG_DIR="$PWD/target/release-validation/$RELEASE_SOURCE" \
+              bash "$shared/run-validation-targets.sh" --fail-fast release-setup
+            # The shared logger retains failure logs; each gate executes once, in order.
+            VALIDATION_REPOSITORY_ROOT="$PWD" \
+              VALIDATION_LOG_DIR="$PWD/target/release-validation/$RELEASE_SOURCE" \
+              bash "$shared/run-validation-targets.sh" --fail-fast \
+              tools-check release-lint fmt-check test doc docs-check m0-contracts \
+              m0-core m0-aggregation m0-maintenance \
+              m1-records-wasm m1-commit-failures m3-maintenance-wasm m3-cli
+        fi
         bash "$shared/check-release-source.sh"
         [[ "$(git rev-parse HEAD)" == "$RELEASE_SOURCE" ]] || exit 1
-        receipt="$(git rev-parse --git-path "release-state/ic-db/$RELEASE_SOURCE.verified")"
+        receipt="$(git rev-parse --git-path "release-state/$primary/$RELEASE_SOURCE.verified")"
         mkdir -p "$(dirname "$receipt")"
         printf '%s\n' "$RELEASE_SOURCE" > "$receipt"
         ;;
@@ -70,8 +89,12 @@ case "${1:-}" in
         select_metadata_editor
         # shellcheck source=vendor/toko-tooling/scripts/ci/release-metadata-transaction.sh
         source "$shared/release-metadata-transaction.sh"
-        release_metadata_prepare "${TMPDIR:-/tmp}/ic-db-release-metadata.XXXXXX" \
+        if [[ "$group" == explorer ]]; then
+            bash "$shared/cargo-release-group.sh" prepare explorer "$primary"
+        else
+            release_metadata_prepare "${TMPDIR:-/tmp}/ic-db-release-metadata.XXXXXX" \
             render_release_metadata metadata_check "${release_files[@]}"
+        fi
         make fmt-check
         ;;
     release-prepared-check|release-commit-check)
