@@ -107,6 +107,7 @@ fn terminal_session(idle: bool) {
             }
         }
         for (command, expected) in [
+            ("exit\n", "unrecognized subcommand"),
             ("count Document\n", "| 1     |"),
             ("count Entry\n", "| 6     |"),
             ("\x1b[A\x1b[A\n", "| 1     |"), // up twice: Document

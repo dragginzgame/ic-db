@@ -228,7 +228,6 @@ enum Command {
     /// Display command help.
     Help,
     /// Leave the console.
-    #[command(alias = "exit")]
     Quit,
 }
 #[derive(clap::Args, Debug)]
