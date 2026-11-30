@@ -38,13 +38,13 @@ pub struct GroupCursor {
     position: u8,
 }
 impl GroupCursor {
-    const WIRE_VERSION: u8 = 3;
+    const PREFIX: &[u8; 3] = b"GP1";
 
-    /// Encode a fixed 28-byte transport cursor.
+    /// Encode a fixed 30-byte transport cursor.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(JobHandle::ENCODED_LEN + 2);
-        bytes.push(Self::WIRE_VERSION);
+        let mut bytes = Vec::with_capacity(Self::PREFIX.len() + JobHandle::ENCODED_LEN + 1);
+        bytes.extend_from_slice(Self::PREFIX);
         self.handle.append_to(&mut bytes);
         bytes.push(self.position);
 
@@ -55,10 +55,13 @@ impl GroupCursor {
     /// # Errors
     /// Refuses unsupported versions, malformed handles or zero positions. Resume checks the position against the completed result.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        let [version, handle @ .., position] = bytes else {
+        let Some((position, handle)) = bytes
+            .strip_prefix(Self::PREFIX)
+            .and_then(|tail| tail.split_last())
+        else {
             return Err(Error::InvalidCursor);
         };
-        if *position == 0 || *version != Self::WIRE_VERSION {
+        if *position == 0 {
             return Err(Error::InvalidCursor);
         }
 

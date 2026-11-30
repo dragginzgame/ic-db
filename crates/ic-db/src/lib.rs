@@ -127,8 +127,9 @@ pub use session::{DatabaseSession, InsertOutcome, QuerySession, UniqueKey};
 pub use store::{
     Aggregate, Batch, Column, Comparison, CopyStatus, CopyStep, GetMany, GroupCount, GroupCursor,
     GroupOrder, GroupPage, GroupSummaries, GroupSummary, GroupSummaryPage, GroupValue, JobHandle,
-    JobOutcome, JobStep, OrderTerm, Page, QueryCursor, QueryOperand, QueryPage, SchemaTransition,
-    SelectColumns, SelectedGetMany, SelectedQuery, Selection, SortDirection, SummaryMeasure,
+    JobOutcome, JobStep, MANIFEST_FORMAT, OrderTerm, Page, QueryCursor, QueryOperand, QueryPage,
+    SchemaTransition, SelectColumns, SelectedGetMany, SelectedQuery, Selection, SortDirection,
+    SummaryMeasure,
 };
 pub use store_key::MAX_INDEX_KEY_BYTES;
 pub use time::{Duration, TimeParseError, Timestamp};

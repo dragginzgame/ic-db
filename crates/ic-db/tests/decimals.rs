@@ -229,7 +229,7 @@ fn fixed_scale_bytes_and_corruption() {
     assert!(matches!(DecimalRow::decode(&b), Err(Error::Corrupt)));
     fingerprint::check(
         Schema::new(&[DecimalRow::SCHEMA]).unwrap().fingerprint(),
-        "ad9ce8031e66e01e253b2f2f3d1fb51b5722dd104ba08ffc35723fe44744a1a1",
+        "7a99ae13da3fde3476e31b41dcc3846a41419ce73360a5e86b41cc12feec7bdd",
     );
     let absent = DecimalRow { maybe: None, ..row };
     let zero = DecimalRow {

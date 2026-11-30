@@ -471,8 +471,10 @@ fn previous_codec_identities_are_refused_without_changing_storage() {
         "daeb2925a2a9e739d630f56189a8956a63e88fe624984a25034c5600ca2e7b60",
         "cf31e2057b1a4137cc59547765556c77ad8aaad97bf235b66d962da134e9d4aa",
         "a1e8982196ded1c94a3625762e178927acc467051a8c37210a4e84c7c76ab851",
-        // Last released compiled grammar (0.27.8), with the current row codec.
+        // Compiled grammar at 0.27.8 with the former fixed-width codec.
         "34c3b07f55b52646501835ddd758029761e7c40901f48610559c670b50b20626",
+        // Released 0.42.5 schema and fixed-width codec, before the store-v1 cut.
+        "1e819d3b58989a2b49522f2235ce68a844ac66ad746ab90c2363388d95e5d39f",
         // Named schema with owned row bytes, before complete-key semantics v2.
         "0b7e8c6d325ad8572c3bc388975ceebf7d26a03c266ea2e724ecf7b078aac3db",
     ] {
@@ -514,7 +516,7 @@ fn generated_codec_and_identity_ignore_declaration_order_but_not_names() {
     // digest verified independently, not the product's schema serializer.
     fingerprint::check(
         one.fingerprint(),
-        "1e819d3b58989a2b49522f2235ce68a844ac66ad746ab90c2363388d95e5d39f",
+        "c4b6dae8a84133f49e9dd028c12519dfe92e60b9f5ad06de8e901d4799fe9520",
     );
     assert_eq!(
         one.fingerprint(),
@@ -590,7 +592,7 @@ fn signed_values_preserve_exact_boundaries_and_absence_across_reopen() {
     // Independent Node byte framing and SHA-256 schema vector.
     fingerprint::check(
         contract().fingerprint(),
-        "3ea550d57a9fa9d9fba8c1cefe8d2a67b644360ba7282ecbb16326e27a716d6b",
+        "06603f33c6ad24e3b5ac8dfd4492d1d76187327a96d6f973ebaa4247ab8511da",
     );
     let backing = VectorMemory::default();
     let runtime = host(backing.clone());
@@ -709,7 +711,7 @@ fn wide_integers_preserve_all_bits_and_require_exact_widths() {
     // Independent Node byte framing + SHA-256 contract vector.
     fingerprint::check(
         contract().fingerprint(),
-        "4b321fef6fad2098296767ab372a5bbdfb6749d60ad94044f787ee6373317a6f",
+        "610fb02c9ef0aafd6df4080034467dffb063a9adfe33bdf3e7f8d7fb6fdd8e4e",
     );
     let values = [
         (i128::MIN, u128::MAX),
@@ -853,7 +855,7 @@ fn mixed_values_preserve_absence_and_enforce_bytes_on_write_and_reopen() {
     // name lengths and OpenSSL SHA-256, alongside the unchanged Nat64 vector.
     fingerprint::check(
         fingerprint,
-        "af636e1c110a8a273284db8280ef39603ad9f97430d69cce14b4a8a8a3f359aa",
+        "8b9e1a75cda7c51a060817e6f2df8bb8a96081bc325d9ca86e2185f1383eb3b8",
     );
     for variant in 0..3 {
         let mut fields = Document::SCHEMA.fields.to_vec();
@@ -1139,7 +1141,7 @@ fn references_use_final_batch_state_and_restricted_indexed_deletion() {
         Schema::new(&[Parent::SCHEMA, Child::SCHEMA])
             .unwrap()
             .fingerprint(),
-        "5537d29d1915ec0e07442405c929c64e5b0e874c37927ef2076b73ecda1cfc06",
+        "c54c71bcfd4c630b2c0f0b54d3deabff92447d00207063a57cbbebc86a07d005",
     );
     assert!(matches!(
         Schema::new(&[Child::SCHEMA]),
@@ -1546,7 +1548,7 @@ fn narrow_integers_preserve_width_signedness_and_absence_across_reopen() {
     // Independent Node byte framing + SHA-256 contract vector.
     fingerprint::check(
         contract().fingerprint(),
-        "ea70133ec027f1a8c83b882b44378a8aba56a40a0c7814424985e5bb71d97585",
+        "9a86bbe0bbe2bc7b54fa1607c6d3fe899401124d2030bbb765dc03756fbec7d2",
     );
     let backing = VectorMemory::default();
     let runtime = host(backing.clone());
@@ -1772,7 +1774,7 @@ fn binary_values_keep_framing_bounds_and_absence_without_text_conversion() {
     // Independent Node byte framing + SHA-256 schema vector.
     fingerprint::check(
         contract().fingerprint(),
-        "26b521b53ff6efb90f3cc9f0ffb6367fb206a80b4fd1891add8c7bbd9625a84d",
+        "7cc141a9049c55262725a1a260547c13490ed7d20c6dce3eba3d628928e5001f",
     );
     let backing = VectorMemory::default();
     let runtime = host(backing.clone());
@@ -1848,7 +1850,7 @@ fn principals_preserve_raw_identity_absence_and_reject_corrupt_storage() {
     // Independent Node byte framing and SHA-256 contract vector.
     fingerprint::check(
         contract().fingerprint(),
-        "6d1c7f5df447067a6115cc362617cb5011c327dbed46829f808ed7664d6f9300",
+        "5a80ef53fd6eac6f05cb8d7f05b3e7940be781ba4af0d78f9a342905a8e942c3",
     );
 
     let backing = VectorMemory::default();
@@ -3134,7 +3136,7 @@ fn optional_reference_keys_and_corruption_are_checked_without_mutation() {
     // Independently assembled with Node byte framing and SHA-256.
     fingerprint::check(
         contract().fingerprint(),
-        "dc4ff9025d100b68cb39ea27e8238befbdeed61f30c021cf4ed299420f32fa8d",
+        "4c715d6d0e59fd2f9446d0f926f2b5091ddd32c090a6044c3deb66ac812528d4",
     );
     let backing = VectorMemory::default();
     let runtime = host(backing.clone());
@@ -3500,7 +3502,7 @@ fn named_enums_use_canonical_ordinals_and_exact_admission() {
     // Independent literal framing and Node SHA-256; shared enum definition occurs once.
     fingerprint::check(
         contract().fingerprint(),
-        "a18b6361e6432e3b7c6e84378bfdd212d3f03a76d96fdf1c2a2cae4a10a8c306",
+        "e038700228ea1a2b25800eaa0d12e5004b7fae6223a48c7b23efa6dd163ecb49",
     );
     assert_eq!(
         contract().fingerprint(),

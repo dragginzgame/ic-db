@@ -193,8 +193,8 @@ fn old_format_refuses_intact_and_metadata_count_does_not_scan_rows() {
     drop(db);
     let mut raw = RawMap::load(h.open_memory(&key("test.source.v1")).unwrap());
     let mut manifest = raw.get(&[0]).unwrap();
-    assert_eq!(&manifest[..8], b"ICDBMF02");
-    manifest[..8].copy_from_slice(b"ICDBMF01");
+    assert_eq!(&manifest[..8], b"ICMF0001");
+    manifest[..8].copy_from_slice(b"ICDBMF02");
     raw.insert(vec![0], manifest.clone());
     drop(raw);
     let before = m.borrow().clone();
@@ -205,7 +205,7 @@ fn old_format_refuses_intact_and_metadata_count_does_not_scan_rows() {
     assert_eq!(*m.borrow(), before);
     // Restore the test's current-format manifest, then damage only its row bytes.
     let mut raw = RawMap::load(h.open_memory(&key("test.source.v1")).unwrap());
-    manifest[..8].copy_from_slice(b"ICDBMF02");
+    manifest[..8].copy_from_slice(b"ICMF0001");
     raw.insert(vec![0], manifest);
     let mut row = vec![2];
     row.extend(Row::SCHEMA.id.to_be_bytes());

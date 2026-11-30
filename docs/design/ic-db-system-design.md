@@ -490,10 +490,8 @@ inherit IcyDB's accepted-snapshot architecture as a requirement of the new produ
 The compiled schema owns the current executable's type and operation semantics.
 The durable manifest identifies the database incarnation, admitted format/schema
 identity and physical collection/layout identities needed to open its records.
-The 0.19 hard cut uses live format `ICDBMF02`, frozen-maintenance `ICDBMT02`
-and copy/retired `ICDBCP02`. These physical-format versions admit the 16-byte
-entity revision/count record; schema declarations and their canonical fingerprint
-are unchanged. Prior formats refuse intact, including in-progress maintenance.
+The current v1 format uses live format `ICMF0001`, frozen-maintenance `ICMT0001`
+and copy/retired `ICCP0001`. Each entity retains its 16-byte revision/count record. Schema admission computes a fresh fingerprint for the v1 row contract. Prior formats refuse intact, including in-progress maintenance.
 The maintainer explicitly waived an old-format converter for this experimental
 cut. There is no automatic reset, backfill or historical reader.
 Its purpose is admission, not a second editable copy of the schema. Exact schema
@@ -507,7 +505,7 @@ accept new declarations. Fresh initialization requires a proven fresh backing.
 Typed accessors reference the admitted compiled contract; there is no recurring
 proposal/reconciliation/candidate-publication pass on ordinary startup.
 
-For M1, select SHA-256 with the domain prefix `ic-db:compiled-schema:v1\0` over the bounded
+For M1, select SHA-256 with the domain prefix `ic-db:store-v1:compiled-schema:v1\0` over the bounded
 canonical contract bytes. Retain the full 32-byte fingerprint in the minimal
 manifest, without a second competing schema hash. The compiled schema producer
 computes it; reopening compares the admitted identity before row decoding.
@@ -1241,7 +1239,7 @@ decoder for an otherwise unsupported historical codec. Name and inputs retain
 their exact bytes. Transformation behavior/version discipline remains explicit.
 
 `Database::begin_maintenance` consumes the live database and replaces its sole
-manifest with a bounded `ICDBMT02` record after preparation. The source-frozen
+manifest with a bounded `ICMT0001` record after preparation. The source-frozen
 record is at most 421 bytes: magic, source/target fingerprints, original incarnation,
 phase zero, transformation version, name and inputs. Variable fields reuse the
 owned codec's fixed-u32 framing and strict bounded decoding. These formats were
@@ -1337,7 +1335,7 @@ its runtime planner or accepted-source lineage catalog. Native and Wasm witnesse
 preserve distinct creation/update times through renaming, index reconstruction,
 interruption and cutover, then check ordinary update policy on the published target.
 
-`SchemaCopy` retains both exclusive leases. Its bounded `ICDBCP02` envelopes carry
+`SchemaCopy` retains both exclusive leases. Its bounded `ICCP0001` envelopes carry
 the existing exact transition/source identity frame, target incarnation and role.
 The source role is immutable during copying; the target records copying plus a
 bounded entity position/cursor, copied, validation progress, ready, cancelling or cancelled;
@@ -2007,7 +2005,7 @@ One `AggregateJobs` collection uses a
 separate host-governed allocation, leaving the row manifest and codec unchanged.
 Its versioned header admits the owned codec version and owns a fresh incarnation
 and monotonic slot generation.
-Only the current header (`ICDBAJ03`) and current codec version admit the job
+Only the current header (`ICAJ0001`) and current codec version admit the job
 allocation. An older header returns `InvalidJob` before any write, including
 when the allocation has no remaining jobs. Retained results and handles from earlier layouts
 require their original executable. A host switching layouts must provision a fresh job
@@ -2175,8 +2173,8 @@ hidden overflow still refuses. Empty input has empty rows and no continuation.
 Byte exhaustion returns a partial page and a position before the unreturned group;
 if the first group cannot fit, refuse `RowTooLarge` without changing progress.
 
-`GroupCursor` is a fixed 28-byte logical cursor containing the job handle and an
-ordinal in the completed selection (up to 32 groups or 255 distinct keys). Transport tag 3 covers every ordinal. After a cursor-format cut, callers obtain a new first page from the retained job handle. Frozen IcyDB `6d421e3`, `db/cursor/token/codec/mod.rs`, likewise checks the transport version at decode. IC DB binds the ordinal to its completed job. Validate framing, job identity,
+`GroupCursor` is a fixed 30-byte logical cursor containing the job handle and an
+ordinal in the completed selection (up to 32 groups or 255 distinct keys). The `GP1` prefix identifies the cursor format. A caller with an admitted completed job can request its first page again. Prior-format job storage requires the original executable. Frozen IcyDB `6d421e3`, `db/cursor/token/codec/mod.rs`, likewise checks the transport version at decode. IC DB binds the ordinal to its completed job. Validate framing, job identity,
 completed phase and result bounds. Query admission still verifies the job's bound
 semantics. A caller can edit a position to skip rows, but cannot change results or
 advance input; host authorization remains separate. First-page requests can advance
@@ -4847,17 +4845,16 @@ ordinary admission during supported transformations. This remains an experimenta
 format: arbitrary historical upgrades and live deployment are not authorized.
 
 The compiled schema v1 hash domain is followed by four little-endian `u32`
-versions (row codec=3, key codec=1, semantics=2, supplier contract=1),
+versions (row codec=1, key codec=1, semantics=2, supplier contract=1),
 entity count, then entities ordered by logical name. Each contains its
 length-prefixed name, field count, sorted field names and type tags, primary-key
 name, index count, then indexes ordered by logical name (name, flags byte, ordered
 field names). Index flags use bit 0 for unique and bit 1 for present-only membership.
 Counts/name lengths are `u32` little-endian; names are exact UTF-8. SHA-256 uses
-domain `ic-db:compiled-schema:v1\0`. Generated physical handles are derived, not separately
+domain `ic-db:store-v1:compiled-schema:v1\0`. Generated physical handles are derived, not separately
 serialized into the canonical contract. Supplier contract 1 is qualified here
 against Storage 0.74.1. The retired numbered schema used explicit entity/index IDs and excluded
-entity display names. Row codec 1 used Wire, 2 used provisional owned varints,
-and 3 uses owned fixed-width scalars. Earlier numbered manifests refuse intact
+entity display names. In the retired format family, row codecs 1, 2 and 3 used Wire, provisional owned varints and fixed-width scalars respectively. Store-v1 row codec 1 retains those fixed-width scalar bytes under the new hash domain. Earlier numbered manifests refuse intact
 before row decoding, including those already using row codec 3. No implicit
 migration or historical fallback decoder is provided; data is not recreated.
 Field tags are Nat64=`1`, Bool=`2`, Text=`3`, Int64=`4`, Nat128=`5`, Int128=`6`, Blob=`7`;
@@ -4905,7 +4902,7 @@ source renames preserving explicit names, ambiguous reverse paths, and old-forma
 refusal have focused regression witnesses. Broader future index forms must extend
 this contract deliberately, rather than silently changing derived names.
 
-Manifest key `[0]` stores `ICDBMF02`, fingerprint and 16-byte nonzero incarnation.
+Manifest key `[0]` stores `ICMF0001`, fingerprint and 16-byte nonzero incarnation.
 Entity-metadata/row/index keys start with tags 1/2/3, then the big-endian generated entity handle; rows add
 the exact ordered primary-key bytes (declared-width integer, 16-byte ULID or
 length-framed Principal/Account or 32-byte Subaccount). Index keys

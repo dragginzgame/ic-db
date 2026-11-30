@@ -153,7 +153,7 @@ fn typed_keys_pages_unique_exchange_and_final_references() {
     ));
     fingerprint::check(
         schema().fingerprint(),
-        "e37ca51bce9f12897de77c66f9c6e52d1d442f0e35711772ffb5473f806c527f",
+        "706a9eadd3b08d73e108b9008f58d96a90c8bf6240be3caec1cac73900fc88b9",
     );
     let backing = VectorMemory::default();
     let runtime = host(backing.clone());

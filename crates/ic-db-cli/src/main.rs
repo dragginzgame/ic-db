@@ -657,7 +657,7 @@ fn print_status(
     }: Status,
 ) {
     let rows = vec![
-        vec!["Format".into(), "ICDBMF02".into()],
+        vec!["Format".into(), ic_db::MANIFEST_FORMAT.into()],
         vec!["Schema admission".into(), "Exact match".into()],
         vec!["Schema fingerprint".into(), lowercase_hex(&schema, "")],
         vec![

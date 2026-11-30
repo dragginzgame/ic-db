@@ -1,4 +1,4 @@
-//! Database-owned row codec v3: exact little-endian integers, strict 0/1 tags,
+//! Database-owned row codec v1: exact little-endian integers, strict 0/1 tags,
 //! and u32-length-prefixed UTF-8/binary fields. Schema admission owns field types
 //! and order; this module owns bounded payload encoding, not index ordering.
 //!
@@ -13,7 +13,7 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const ROW_CODEC_VERSION: u32 = 3;
+pub const ROW_CODEC_VERSION: u32 = 1;
 pub const DEFAULT_ROW_BYTES: usize = 4096;
 pub const MAX_ROW_BYTES: usize = 32 * 1024;
 // A durable contract bound, independent of any future supplier API expansion.

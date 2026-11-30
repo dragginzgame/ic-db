@@ -789,7 +789,7 @@ fn malformed_and_future_copy_checkpoints_refuse_intact() {
                 frame.pop();
             }
             1 => frame.push(0),
-            3 => frame[..8].copy_from_slice(b"ICDBCP01"),
+            3 => frame[..8].copy_from_slice(b"ICDBCP02"),
             _ => {
                 let phase = frame.len() - 5;
                 frame[phase] = 255;

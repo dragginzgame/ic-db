@@ -106,7 +106,7 @@ fn default_identity_and_exact_fixed_bytes_share_one_canonical_representation() {
     // Independent Node byte framing and SHA-256.
     fingerprint::check(
         Schema::new(&[AccountRow::SCHEMA]).unwrap().fingerprint(),
-        "fd371c7f1f629e960520548b552e57d395af538ba93cea068f710831682ccf87",
+        "413850bca71d0d2f6a9dcc425d7ecc92ed42ac178dcdb23f26cd25d27772c6a2",
     );
     for len in 0..=29 {
         let owner = vec![0xa5; len];

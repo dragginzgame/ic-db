@@ -24,7 +24,8 @@ pub use query::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-const MANIFEST: &[u8] = b"ICDBMF02";
+/// Identifier at the start of every current live store manifest.
+pub const MANIFEST_FORMAT: &str = "ICMF0001";
 const MAX_BATCH: usize = 32;
 const MAX_BATCH_BYTES: usize = 128 * 1024;
 type Map<M> = StableBTreeMap<StoreKey, Vec<u8>, M>;
@@ -190,7 +191,7 @@ fn manifest_key() -> StoreKey {
 }
 
 fn live_manifest(schema: [u8; 32], incarnation: [u8; 16]) -> Vec<u8> {
-    let mut bytes = MANIFEST.to_vec();
+    let mut bytes = MANIFEST_FORMAT.as_bytes().to_vec();
     bytes.extend(schema);
     bytes.extend(incarnation);
 
@@ -440,7 +441,7 @@ impl<M: Memory> Database<M> {
         if manifest.len() != 56 {
             return Err(Error::Corrupt);
         }
-        if &manifest[..8] != MANIFEST || manifest[8..40] != schema.fingerprint {
+        if &manifest[..8] != MANIFEST_FORMAT.as_bytes() || manifest[8..40] != schema.fingerprint {
             return Err(Error::IncompatibleSchema);
         }
         let incarnation = manifest[40..].try_into().map_err(|_| Error::Corrupt)?;

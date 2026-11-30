@@ -16,7 +16,7 @@ use crate::{
 use ic_storage::{Memory, RuntimeMemory};
 use std::{collections::BTreeSet, ops::Bound};
 
-pub(super) const MAGIC: &[u8; 8] = b"ICDBCP02";
+pub(super) const MAGIC: &[u8; 8] = b"ICCP0001";
 const MAX_FRAME: usize = 8 + 4 + super::MAX_FRAME + 20 + 2 + 4 + QueryCursor::MAX_ENCODED_BYTES;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

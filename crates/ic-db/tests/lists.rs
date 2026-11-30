@@ -234,7 +234,7 @@ fn list_order_duplicates_absence_and_element_bounds_are_exact() {
     // Independent Node framing and SHA-256, including list item/count bounds.
     fingerprint::check(
         Schema::new(&[ListRow::SCHEMA]).unwrap().fingerprint(),
-        "9bc237d432b7ce89d5ceea8356c54acd570404687623e87ca14789359eac10bd",
+        "4bb5a4aef8338d830938cc7e3231758db24fa1547331831604b1b61dbf116079",
     );
     let golden = [7, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 1, 1, 0, 2, 1];
     assert_eq!(row.encode().unwrap(), golden);

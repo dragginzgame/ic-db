@@ -11,7 +11,7 @@ pub use copy::{CopyStatus, CopyStep, RetiredSource, SchemaCopy};
 use ic_storage::{Memory, RuntimeMemory};
 use sha2::{Digest, Sha256};
 
-pub(super) const MAGIC: &[u8; 8] = b"ICDBMT02";
+pub(super) const MAGIC: &[u8; 8] = b"ICMT0001";
 const MAX_NAME: usize = 64;
 const MAX_INPUTS: usize = 256;
 const MAX_FRAME: usize = 421;

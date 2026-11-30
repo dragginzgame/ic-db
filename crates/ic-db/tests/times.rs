@@ -111,7 +111,7 @@ fn rows() -> Vec<TimeRow> {
 fn independent_bytes_full_domains_and_absence() {
     fingerprint::check(
         Schema::new(&[TimeRow::SCHEMA]).unwrap().fingerprint(),
-        "49eac412fcdf225a26d5d5df7ae277cb3c19fe10f8d0b9e3e932a92aecd467c8",
+        "43253e03117ac748544a4d02bec474a49285ea31324cfc649cb01a62602397af",
     );
     for row in rows() {
         let mut bytes = vec![u8::from(row.delay.is_some())];

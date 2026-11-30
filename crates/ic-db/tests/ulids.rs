@@ -82,7 +82,7 @@ fn values() -> [Ulid; 6] {
 fn canonical_text_exact_bytes_and_distinct_schema_identity() {
     fingerprint::check(
         Schema::new(&[UlidRow::SCHEMA]).unwrap().fingerprint(),
-        "941dcdaab8ea9a0c46d1305ebc35a8a54ee1aef816c5ac951402bb01c2aced60",
+        "b3f4428cff177dd078e0f22cf29f1c887a3ae115db673f70afac577a4cfe3643",
     );
     let known = "01ARZ3NDEKTSV4RRFFQ69G5FAV".parse::<Ulid>().unwrap();
     assert_eq!(

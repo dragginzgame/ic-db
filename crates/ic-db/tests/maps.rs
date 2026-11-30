@@ -201,7 +201,7 @@ fn canonical_map_bytes_distinguish_missing_absent_and_empty() {
     // Independent Node contract framing and SHA-256.
     fingerprint::check(
         Schema::new(&[MapRow::SCHEMA]).unwrap().fingerprint(),
-        "7246c616493ef6299448d6e44e38b93a1ff74e3aa85e5ef46a18b4dd902f0122",
+        "5ea2e142b29a847beeccd58da2633de03e67545dd8b97878b8aafe6496bcc452",
     );
     let golden = [
         7, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 255, 255, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 2, 0, 0, 0,

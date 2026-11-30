@@ -648,7 +648,7 @@ fn reference_types_are_exact_and_schema_identity_is_independent() {
         Schema::new(&[SignedKey::SCHEMA, WideKey::SCHEMA])
             .unwrap()
             .fingerprint(),
-        "03877cee237172770935146709b8f5af6e9d0343dedc580d405339670617dd31",
+        "15c28ebca33cdf5b0f20f86cc448352443950eae356ffb54612257f86c3e02f1",
     );
     for wrong in [WrongSignedness::SCHEMA, WrongWidth::SCHEMA] {
         assert!(matches!(

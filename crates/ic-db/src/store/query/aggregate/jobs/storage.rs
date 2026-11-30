@@ -9,7 +9,7 @@ use ic_storage::{Memory, RuntimeMemory, WASM_PAGE_SIZE_BYTES as PAGE_BYTES};
 
 pub(super) const SLOTS: u8 = 16;
 pub(super) const MAX_JOB_BYTES: usize = 16 * 1024;
-const MAGIC: &[u8; 8] = b"ICDBAJ03";
+const MAGIC: &[u8; 8] = b"ICAJ0001";
 
 const HEADER_BYTES: usize = 36;
 const DIRECTORY_BYTES: usize = SLOTS as usize * 2;

@@ -105,7 +105,7 @@ fn exact_bytes_and_schema_do_not_narrow_large_integers() {
     // Independently framed schema bytes, hashed with Node SHA-256.
     fingerprint::check(
         Schema::new(&[BigNumbers::SCHEMA]).unwrap().fingerprint(),
-        "60487d694da48eb3266fb37d87f86e9454f1c0bbb9ada879104079cf099adbc3",
+        "6138d70283ee50b0d3f7c2f7ce25fab7ca62557cd4280c6518c7a499b5720aba",
     );
     for value in values() {
         let row = BigNumbers {

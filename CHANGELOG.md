@@ -8,6 +8,7 @@
 
 ### 🔄 Changed
 
+- Fresh v1 identifiers cover the row contract, live manifests, maintenance, schema copies, aggregate-job storage and group-page cursors. Earlier stores refuse intact. Existing data requires export with the previous binary and import into a fresh store.
 - Use `quit` to leave the interactive console.
 
 ### 🎯 Qualification

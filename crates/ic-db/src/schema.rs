@@ -653,7 +653,7 @@ impl Schema {
             }
         }
         let mut hash = Sha256::new();
-        hash.update(b"ic-db:compiled-schema:v1\0");
+        hash.update(b"ic-db:store-v1:compiled-schema:v1\0");
         hash.update(bytes);
 
         Ok(Self {

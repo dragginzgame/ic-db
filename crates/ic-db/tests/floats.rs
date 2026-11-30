@@ -211,7 +211,7 @@ fn exact_rows_refuse_nonfinite_and_noncanonical_stored_values() {
     // Independent Node framing and SHA-256, not the product serializer.
     fingerprint::check(
         Schema::new(&[FloatRow::SCHEMA]).unwrap().fingerprint(),
-        "7c1698d8f52068ad67e2cf52544b467a8671cde439d14b49a344bc76284ec2ae",
+        "277b13ebc21e2b19a0862c32cc53f18aa1243b1bb820fbbdd8ef6dc04ba5ef97",
     );
     let row = FloatRow {
         id: 7,

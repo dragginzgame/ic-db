@@ -606,7 +606,7 @@ total `limit`, and applies only to retained grouped resume terminals.
 Pages enumerate the immutable completed result, so later source writes cannot
 move groups across pages. Page size may change. Byte exhaustion
 leaves the unreturned group for the next page; an oversized first group returns
-`RowTooLarge`. The 28-byte `GroupCursor` is bound to the job handle and a validated
+`RowTooLarge`. The 30-byte `GroupCursor` is bound to the job handle and a validated
 result position. Version 3 covers every position. When upgrading from 0.33.1, discard saved group cursors and resume the same completed job with `group_page(size, None)` to obtain a fresh first page. Retrying a current cursor reads the same position until expiry or cancellation.
 It is a logical position, not an authorization token or proof of prior enumeration.
 
@@ -1011,9 +1011,7 @@ These options previously supplied endpoint metadata. Database declarations
 continue to generate Serde implementations. Preserve public field order, enum
 tags, scalar representations and bounds in the adapter’s request and reply types.
 
-IC DB owns its durable row codec. The current experimental codec identity
-is version 3, adapting IcyDB's owned fixed-width scalar approach; opening a
-version 1 or 2 codec contract refuses without changing its data. The named schema
+IC DB owns its fixed-width row codec. Store format v1 binds row codec v1 into a fresh schema fingerprint domain. Stores from earlier releases refuse at open with their backing intact. The named schema
 grammar is version 2; earlier numbered contracts also refuse intact.
 Generated schemas reuse immutable executable metadata. Opening still checks the
 current manifest; explicit revision reads and write preparation validate only

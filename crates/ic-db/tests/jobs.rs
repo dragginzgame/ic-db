@@ -1773,14 +1773,20 @@ fn unsupported_store_and_malformed_job_refuse_without_cleanup_damage() {
         "no early removal before checking remaining records"
     );
     drop(jobs);
-    let raw = host.open_memory(&key).unwrap();
-    let mut header = raw_frame(&raw, 0);
-    header[0] ^= 1;
-    set_raw_frame(&raw, 0, &header);
-    drop(raw);
-    let before = backing.borrow().clone();
-    assert!(AggregateJobs::open(host.open_memory(&key).unwrap()).is_err());
-    assert_eq!(*backing.borrow(), before);
+    let header = raw_frame(&host.open_memory(&key).unwrap(), 0);
+    assert_eq!(&header[..12], b"ICAJ0001\x01\0\0\0");
+    for (magic, codec) in [(b"ICDBAJ03", 3_u32), (b"ICAJ0001", 3)] {
+        let mut incompatible = header.clone();
+        incompatible[..8].copy_from_slice(magic);
+        incompatible[8..12].copy_from_slice(&codec.to_le_bytes());
+        set_raw_frame(&host.open_memory(&key).unwrap(), 0, &incompatible);
+        let before = backing.borrow().clone();
+        assert!(matches!(
+            AggregateJobs::open(host.open_memory(&key).unwrap()),
+            Err(Error::InvalidJob)
+        ));
+        assert_eq!(*backing.borrow(), before);
+    }
 }
 
 ///
@@ -5093,7 +5099,7 @@ fn completed_page_cursors_refuse_foreign_pending_and_out_of_range_jobs() {
         .query::<Row>()
         .start_group_count::<Flag>(&mut jobs, time(0), time(100))
         .unwrap();
-    let mut bytes = vec![3];
+    let mut bytes = b"GP1".to_vec();
     bytes.extend(handle.to_bytes());
     bytes.push(1);
     let pending = GroupCursor::from_bytes(&bytes).unwrap();
@@ -5116,7 +5122,7 @@ fn completed_page_cursors_refuse_foreign_pending_and_out_of_range_jobs() {
     };
     let cursor = page.next.unwrap();
     let mut invalid = cursor.to_bytes();
-    invalid[27] = 3;
+    *invalid.last_mut().unwrap() = 3;
     let out_of_range = GroupCursor::from_bytes(&invalid).unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
@@ -5144,13 +5150,13 @@ fn completed_page_cursors_refuse_foreign_pending_and_out_of_range_jobs() {
         vec![1; 29],
         {
             let mut b = cursor.to_bytes();
-            b[27] = 0;
+            *b.last_mut().unwrap() = 0;
 
             b
         },
         {
             let mut b = cursor.to_bytes();
-            b[0] = 2;
+            b.splice(..3, [3]);
 
             b
         },
