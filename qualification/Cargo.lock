@@ -884,7 +884,7 @@ dependencies = [
 
 [[package]]
 name = "ic-db"
-version = "0.47.0"
+version = "0.47.1"
 dependencies = [
  "ctor",
  "ethnum",
@@ -901,7 +901,7 @@ dependencies = [
 
 [[package]]
 name = "ic-db-cli"
-version = "0.47.0"
+version = "0.47.1"
 dependencies = [
  "ic-testkit",
  "postcard",
@@ -1002,7 +1002,7 @@ dependencies = [
 
 [[package]]
 name = "ic-db-macros"
-version = "0.47.0"
+version = "0.47.1"
 dependencies = [
  "proc-macro2",
  "quote",
