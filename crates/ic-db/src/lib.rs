@@ -124,6 +124,8 @@ pub use schema::{
     EntitySchema, FieldSchema, FieldType, IndexSchema, ReferenceSchema, Schema, SchemaDescription,
 };
 pub use session::{DatabaseSession, InsertOutcome, QuerySession, UniqueKey};
+#[cfg(feature = "explain")]
+pub use store::explain;
 pub use store::{
     Aggregate, Batch, Column, Comparison, CopyStatus, CopyStep, GetMany, GroupCount, GroupCursor,
     GroupOrder, GroupPage, GroupSummaries, GroupSummary, GroupSummaryPage, GroupValue, JobHandle,
@@ -409,7 +411,7 @@ pub mod __private {
     pub use crate::codec::{Decoder, Encoder, MAX_ROW_BYTES};
     pub use crate::key::{IndexComponent, MemberOperand, MemberPresence, encode_index};
     pub use crate::managed::validate_order as validate_managed_order;
-    pub use crate::primary::RowKey;
+    pub use crate::primary::{KeyComponent, RowKey, sealed::Sealed as KeySealed};
     pub use crate::schema::{check_schema_member, handle};
     pub use crate::ulid::insert_ulid;
     /// Primary/index keys extracted at the small typed codec boundary.

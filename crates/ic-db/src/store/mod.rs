@@ -16,6 +16,8 @@ pub use maintenance::{
     CopyStatus, CopyStep, Maintenance, RetiredSource, SchemaCopy, SchemaTransition,
 };
 pub(crate) use query::QuerySource;
+#[cfg(feature = "explain")]
+pub use query::explain;
 pub use query::{
     Aggregate, AggregateJobs, Column, Comparison, GetMany, GroupCount, GroupCursor, GroupOrder,
     GroupPage, GroupSummaries, GroupSummary, GroupSummaryPage, GroupValue, JobHandle, JobOutcome,
@@ -37,7 +39,7 @@ type BulkRowVisitor<'a> = dyn FnMut(usize, &[u8]) -> Result<(), Error> + 'a;
 fn next_primary<M: Memory>(
     entries: &mut MapIter<'_, StoreKey, Vec<u8>, M>,
     prefix: &[u8],
-    key_type: FieldType,
+    entity: &EntitySchema,
 ) -> Result<Option<(RowKey, Vec<u8>)>, Error> {
     let Some(entry) = entries.next() else {
         return Ok(None);
@@ -45,7 +47,7 @@ fn next_primary<M: Memory>(
     if !entry.key().starts_with(prefix) {
         return Ok(None);
     }
-    let id = RowKey::decode(&entry.key()[ENTITY_PREFIX_BYTES..], key_type)?;
+    let id = entity.decode_key(&entry.key()[ENTITY_PREFIX_BYTES..])?;
 
     Ok(Some((id, entry.into_value())))
 }
@@ -63,12 +65,11 @@ fn decode_primary<E: Entity>(bytes: &[u8], key: E::Key) -> Result<E, Error> {
 // and framing before using those same bytes to address the owner.
 fn read_index_owner<M: Memory>(
     map: &Map<M>,
-    entity: u32,
-    key_type: FieldType,
+    entity: &EntitySchema,
     encoded: &[u8],
 ) -> Result<(RowKey, Vec<u8>), Error> {
-    let owner = RowKey::decode(encoded, key_type)?;
-    let key = prefix(2, entity, encoded);
+    let owner = entity.decode_key(encoded)?;
+    let key = prefix(2, entity.id, encoded);
     let row = map.get(&StoreKey::new(key)?).ok_or(Error::Corrupt)?;
 
     Ok((owner, row))
@@ -82,7 +83,7 @@ fn validate_index_owner<M: Memory>(
     key: &[u8],
     encoded_owner: &[u8],
 ) -> Result<(), Error> {
-    let (owner, row) = read_index_owner(map, entity.id, entity.key_type()?, encoded_owner)?;
+    let (owner, row) = read_index_owner(map, entity, encoded_owner)?;
     validate_index_entry(entity, &entity.inspect_row(&row)?, owner, key)
 }
 
@@ -92,8 +93,7 @@ fn next_index<M: Memory>(
     map: &Map<M>,
     entries: &mut MapIter<'_, StoreKey, Vec<u8>, M>,
     prefix: &[u8],
-    entity: u32,
-    key_type: FieldType,
+    entity: &EntitySchema,
 ) -> Result<Option<(StoreKey, RowKey, Vec<u8>)>, Error> {
     let Some(entry) = entries.next() else {
         return Ok(None);
@@ -102,7 +102,7 @@ fn next_index<M: Memory>(
         return Ok(None);
     }
     let (key, owner) = entry.into_pair();
-    let (id, bytes) = read_index_owner(map, entity, key_type, &owner)?;
+    let (id, bytes) = read_index_owner(map, entity, &owner)?;
 
     Ok(Some((key, id, bytes)))
 }
@@ -125,10 +125,20 @@ fn index_prefix_key(
 // Both ordinary batches and complete-target migration validation derive present
 // references from the same admitted reverse-index components.
 fn collect_references(
+    schema: &Schema,
     entity: &EntitySchema,
     info: &RowInfo,
     required: &mut BTreeSet<(u32, RowKey)>,
 ) -> Result<(), Error> {
+    for (index, encoded) in entity.indexes.iter().zip(&info.indexes) {
+        if let Some(target) = index.reference {
+            let target = schema.entity_by_name(target).ok_or(Error::Corrupt)?;
+            required.insert((
+                target.id,
+                target.decode_key(encoded.as_deref().ok_or(Error::Corrupt)?)?,
+            ));
+        }
+    }
     for field in entity.fields {
         if let Some(reference) = field.reference {
             if matches!(field.value, FieldType::List { .. }) {
@@ -151,7 +161,8 @@ fn collect_references(
                 .and_then(Option::as_ref)
                 .map(Vec::as_slice)
                 .ok_or(Error::Corrupt)?;
-            if field.optional {
+            let source = entity.reference_source(field, &entity.indexes[position])?;
+            if source.optional {
                 // Absence has no target; zero remains an ordinary target key.
                 match bytes.split_first() {
                     Some((0, _)) => continue,
@@ -160,8 +171,8 @@ fn collect_references(
                 }
             }
             let mut remaining = bytes;
-            key::consume(&mut remaining, field.value)?;
-            let target = RowKey::decode(&bytes[..bytes.len() - remaining.len()], field.value)?;
+            key::consume(&mut remaining, source.value)?;
+            let target = RowKey::decode(&bytes[..bytes.len() - remaining.len()], source.value)?;
             required.insert((reference.entity, target));
         }
     }
@@ -207,8 +218,15 @@ pub struct Batch {
 }
 struct Mutation {
     entity: &'static EntitySchema,
-    key: RowKey,
     kind: Kind,
+}
+impl Mutation {
+    fn key(&self) -> RowKey {
+        match &self.kind {
+            Kind::Put(_, _, info) => info.key,
+            Kind::Delete(key) => *key,
+        }
+    }
 }
 struct PreparedBatch {
     removes: BTreeSet<StoreKey>,
@@ -238,7 +256,7 @@ enum WriteMode {
 
 enum Kind {
     Put(WriteMode, Vec<u8>, RowInfo),
-    Delete,
+    Delete(RowKey),
 }
 
 impl Batch {
@@ -344,8 +362,7 @@ impl Batch {
         self.push(
             Mutation {
                 entity,
-                key,
-                kind: Kind::Delete,
+                kind: Kind::Delete(key),
             },
             0,
         )
@@ -359,12 +376,10 @@ impl Batch {
         // encode() admitted field/row bounds. Keys come from that same typed
         // value; decoding freshly encoded bytes would duplicate codec work.
         let info = row.__row_info();
-        let key = info.key;
         let len = bytes.len();
         self.push(
             Mutation {
                 entity: E::SCHEMA,
-                key,
                 kind: Kind::Put(mode, bytes, info),
             },
             len,
@@ -665,11 +680,10 @@ impl<M: Memory> Database<M> {
             ),
         };
         let mut entries = self.map.range((lower, std::ops::Bound::Unbounded));
-        let key_type = entity.key_type()?;
         let mut rows = Vec::new();
         let mut last = None;
         for _ in 0..limit {
-            let Some((id, bytes)) = next_primary(&mut entries, &prefix, key_type)? else {
+            let Some((id, bytes)) = next_primary(&mut entries, &prefix, entity)? else {
                 break;
             };
             let id = E::Key::from_row_key(id)?;
@@ -692,6 +706,7 @@ impl<M: Memory> Database<M> {
     /// Exact operands obey field bounds and the 512-byte complete-key budget.
     /// Use `IndexValue::Absent` for an absent optional component. A present-only
     /// unique index refuses absent operands because it does not enumerate those rows.
+    /// Reading a named Boolean-filtered index returns only its members.
     /// # Errors
     /// Refuses unknown indexes, mismatched operand types, invalid prefix/limit or
     /// inconsistent index entries. This method does not yet return continuation.
@@ -718,10 +733,8 @@ impl<M: Memory> Database<M> {
         let prefix = index_prefix_key(entity, index, values, limit)?;
         let mut rows = Vec::new();
         let mut entries = self.map.range(prefix.clone()..);
-        let key_type = entity.key_type()?;
         for _ in 0..limit {
-            let Some((key, id, bytes)) =
-                next_index(&self.map, &mut entries, &prefix, entity.id, key_type)?
+            let Some((key, id, bytes)) = next_index(&self.map, &mut entries, &prefix, entity)?
             else {
                 break;
             };
@@ -808,7 +821,7 @@ impl<M: Memory> Database<M> {
             m.entity.id == entity.id && matches!(m.kind, Kind::Put(WriteMode::Issued, ..))
         });
         let last = if let Some(mutation) = previous {
-            numeric_identity(mutation.key)?
+            numeric_identity(mutation.key())?
         } else {
             self.admitted_state(entity)?
                 .high_water
@@ -883,14 +896,14 @@ impl<M: Memory> Database<M> {
         let mut index_runs = Vec::new();
         for mut mutation in batch.mutations {
             let direction = deleted.last().and_then(|&(entity, key)| {
-                (entity == mutation.entity.id && matches!(mutation.kind, Kind::Delete))
-                    .then(|| mutation.key < key)
+                (entity == mutation.entity.id && matches!(mutation.kind, Kind::Delete(_)))
+                    .then(|| mutation.key() < key)
             });
             if direction.is_none() {
                 index_runs.clear();
             }
             self.schema.admits(mutation.entity)?;
-            let key = row_key(mutation.entity.id, mutation.key);
+            let key = row_key(mutation.entity.id, mutation.key());
             if !targets.insert(key.clone()) {
                 return Err(Error::DuplicateTarget);
             }
@@ -906,7 +919,7 @@ impl<M: Memory> Database<M> {
                     return Err(Error::ManagedField);
                 }
                 (Kind::Put(WriteMode::Replace, ..), None) => return Err(Error::Missing),
-                (Kind::Delete, None) => continue,
+                (Kind::Delete(_), None) => continue,
                 _ => {}
             }
             if mutation.entity.has_managed() {
@@ -927,13 +940,13 @@ impl<M: Memory> Database<M> {
                             *info = mutation.entity.inspect_row(bytes)?;
                         }
                     }
-                    Kind::Delete => {}
+                    Kind::Delete(_) => {}
                 }
             }
             if let Kind::Put(_, bytes, _) = &mutation.kind
                 && let CommitMode::Returning(selected) = &mut mode
                 && selected.entity == mutation.entity.id
-                && selected.key == mutation.key
+                && selected.key == mutation.key()
             {
                 (selected.decode)(bytes)?;
                 mode = CommitMode::Ordinary;
@@ -942,7 +955,7 @@ impl<M: Memory> Database<M> {
             // Retain these buffers for publication instead of encoding twice.
             let mut after_indexes = match &mutation.kind {
                 Kind::Put(_, _, info) => index_entries(mutation.entity, info)?,
-                Kind::Delete => Vec::new(),
+                Kind::Delete(_) => Vec::new(),
             };
             let pending = match entities.entry(mutation.entity.id) {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -955,7 +968,7 @@ impl<M: Memory> Database<M> {
                 }
             };
             if let Some(high) = &mut pending.state.high_water {
-                let id = numeric_identity(mutation.key)?;
+                let id = numeric_identity(mutation.key())?;
                 match &mutation.kind {
                     Kind::Put(WriteMode::Issued, ..) => {
                         if high.checked_add(1) != Some(id) {
@@ -987,11 +1000,11 @@ impl<M: Memory> Database<M> {
             pending.changed = true;
             pending.delta += match &mutation.kind {
                 Kind::Put(..) => i64::from(old.is_none()),
-                Kind::Delete => -1,
+                Kind::Delete(_) => -1,
             };
             match mutation.kind {
-                Kind::Delete => {
-                    deleted.push((mutation.entity.id, mutation.key));
+                Kind::Delete(id) => {
+                    deleted.push((mutation.entity.id, id));
                     removes.insert(key);
                 }
                 Kind::Put(mode, bytes, info) => {
@@ -1005,7 +1018,7 @@ impl<M: Memory> Database<M> {
                     // Private migration inserts may precede their targets. The frozen
                     // complete target validates references before it can be published.
                     if !matches!(mode, WriteMode::CopyInsert(_)) {
-                        collect_references(mutation.entity, &info, &mut required)?;
+                        collect_references(&self.schema, mutation.entity, &info, &mut required)?;
                     }
                 }
             }
@@ -1068,19 +1081,25 @@ impl<M: Memory> Database<M> {
         let mut gap: Option<(StoreKey, Option<StoreKey>)> = None;
         for &(target, id) in deleted {
             for entity in self.schema.entities() {
-                for field in entity.fields {
-                    let Some(reference) = field.reference.filter(|value| value.entity == target)
-                    else {
-                        continue;
-                    };
-                    let prefix = if matches!(field.value, FieldType::List { .. }) {
-                        list_target_prefix(entity.id, reference.index, id)
-                    } else {
-                        let mut prefix = index_prefix(entity.id, reference.index);
-                        id.index_value()
-                            .append_component(field.optional, &mut prefix);
-                        prefix
-                    };
+                let scalar = entity.fields.iter().filter_map(|field| {
+                    let reference = field.reference.filter(|value| value.entity == target)?;
+                    Some(reference_prefix(entity, field, reference.index, id))
+                });
+                let composite = entity
+                    .indexes
+                    .iter()
+                    .filter(|index| {
+                        index
+                            .reference
+                            .is_some_and(|name| crate::__private::handle(name) == target)
+                    })
+                    .map(|index| {
+                        let mut prefix = index_prefix(entity.id, index.id);
+                        id.append_to(&mut prefix);
+                        Ok(prefix)
+                    });
+                for prefix in scalar.chain(composite) {
+                    let prefix = prefix?;
                     let prefix = StoreKey::new(prefix)?;
                     if let Some((start, next)) = &gap
                         && start <= &prefix
@@ -1121,6 +1140,33 @@ impl<M: Memory> Database<M> {
     }
 }
 
+fn reference_prefix(
+    entity: &EntitySchema,
+    field: &crate::FieldSchema,
+    index: u32,
+    target: RowKey,
+) -> Result<Vec<u8>, Error> {
+    if matches!(field.value, FieldType::List { .. }) {
+        return Ok(list_target_prefix(entity.id, index, target));
+    }
+    let optional = if matches!(field.value, FieldType::Named(_)) {
+        let index = entity
+            .indexes
+            .iter()
+            .find(|entry| entry.id == index)
+            .ok_or(Error::Corrupt)?;
+        entity.reference_source(field, index)?.optional
+    } else {
+        field.optional
+    };
+    let mut prefix = index_prefix(entity.id, index);
+    if optional {
+        prefix.push(1);
+    }
+    target.append_to(&mut prefix);
+    Ok(prefix)
+}
+
 fn remove_prepared<M: Memory>(map: &mut Map<M>, removes: BTreeSet<StoreKey>) {
     let expected = removes.len() as u64;
     assert_eq!(
@@ -1140,7 +1186,7 @@ fn reconcile_indexes<'a, M: Memory>(
     index_runs: &mut Vec<Option<MapIter<'a, StoreKey, Vec<u8>, M>>>,
 ) -> Result<(), Error> {
     let info = mutation.entity.inspect_row(old)?;
-    if info.key != mutation.key {
+    if info.key != mutation.key() {
         return Err(Error::Corrupt);
     }
     let owner = info.key.encode();
@@ -1272,8 +1318,8 @@ impl EntityState {
 }
 fn numeric_identity(key: RowKey) -> Result<u64, Error> {
     match key {
-        RowKey::Nat32(id) => Ok(u64::from(id)),
-        RowKey::Nat64(id) => Ok(id),
+        RowKey::Single(crate::primary::KeyComponent::Nat32(id)) => Ok(u64::from(id)),
+        RowKey::Single(crate::primary::KeyComponent::Nat64(id)) => Ok(id),
         _ => Err(Error::InvalidSchema),
     }
 }
@@ -1287,7 +1333,9 @@ fn read_entity_state<M: Memory>(map: &Map<M>, entity: &EntitySchema) -> Result<E
     let count = u64::from_le_bytes(*count);
     let high_water = if entity.auto_increment {
         let high = u64::from_le_bytes(tail.try_into().map_err(|_| Error::Corrupt)?);
-        if high < count || (entity.key_type()? == FieldType::Nat32 && high > u64::from(u32::MAX)) {
+        if high < count
+            || (entity.leading_key_type()? == FieldType::Nat32 && high > u64::from(u32::MAX))
+        {
             return Err(Error::Corrupt);
         }
         Some(high)
@@ -1350,7 +1398,11 @@ fn admit_index_prefix(
     let mut completion = if index.unique {
         0
     } else {
-        key::minimum_bytes(entity.key_type()?)?
+        entity.primary_key.iter().try_fold(0, |sum, name| {
+            Ok::<_, Error>(
+                sum + key::minimum_bytes(entity.field_by_name(name).ok_or(Error::Corrupt)?.value)?,
+            )
+        })?
     };
     for name in &index.fields[values.len()..] {
         let field = entity.index_field(name).ok_or(Error::InvalidSchema)?;
@@ -1377,7 +1429,7 @@ fn visit_index_components(
     }
     for (index, values) in entity.indexes.iter().zip(&info.indexes) {
         let Some(values) = values else {
-            if index.present_only {
+            if index.present_only || index.filter.is_some() {
                 continue;
             }
 

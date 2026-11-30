@@ -310,6 +310,8 @@ a range comparison or a text match proves presence; `Ne` with a present value
 does not. Every alternative in a proving OR clause must exclude absence on the
 same field. This also applies to `using_index`; incomplete paths still refuse.
 
+For a queue, `index(name = "ready", field = "priority", filter(pending = true))` stores one entry per pending row. Use `.eq("pending", true).order_asc("priority")` to page through it. A replacement that changes the flag adds or removes the entry in the same commit. The filter accepts one required top-level primitive Bool, and the index accepts nonunique top-level key fields. For fluent reads, including an explicit `using_index`, the planner requires a matching literal equality in a mandatory clause. A scalar reference still needs a complete reverse index. Adding or changing a filter on an existing store requires a schema transition.
+
 Use an ordinary named record for selective output, with exact matching field
 names, types, optionality and bounds:
 
@@ -336,6 +338,19 @@ let ids = db.query::<Entry>().eq(Entry::CATEGORY, 1_u8)
 let rows = db.query::<Entry>().eq(Entry::CATEGORY, 1_u8)
     .select(|e| (e.id, e.amount, e.category)).fetch()?;
 ```
+
+Enable IC DB’s `explain` Cargo feature to inspect a page before fetching it. For example:
+
+```rust
+let query = db.query::<Entry>().eq(Entry::CATEGORY, 1_u8)
+    .order_asc(Entry::ID).select(|e| e.id);
+let plan = query.explain()?;
+println!("{plan:?}");
+let page = query.fetch()?;
+println!("examined {}, fetched {}", page.examined, page.fetched);
+```
+
+The plan shows the selected index (`None` means primary), equality prefix, range predicates, residual filters, scan direction and whether a bounded sort is required. Only the fetch visits stored entries and reports actual work. Use `.explain_as::<Summary>()` for a named record projection.
 
 For one result, use `.select(|e| e.id).first()` for the first match or
 `.select(|e| e.id).try_one()` to check that at most one row matches.
@@ -780,6 +795,24 @@ target. A bounded list can declare the same `references(entity = "Entry")` on
 its field. The engine maintains one reverse link per distinct target in that list.
 The sum of declared list-reference item limits on one entity may be at most 32.
 Unlinking the last dependant and deleting its target can share one batch.
+
+An entity can enforce one scalar reference inside a directly embedded named record. Suppose `Details.parent` is an optional Nat64 and `Parent.id` is a Nat64. Declare the relation on the entity field that embeds `Details`:
+
+```rust
+#[entity(
+    store = RecordsStore,
+    pk(field = "id"),
+    index(name = "by_parent", field = "details.parent"),
+    fields(
+        field(name = "id", value(item(prim = "Nat64"))),
+        field(name = "details", value(opt, item(is = "Details")),
+              references(member = "parent", entity = "Parent")),
+    )
+)]
+pub struct Owner {}
+```
+
+The database uses `by_parent` for both queries and restricted deletion. An absent record or member has no target. The record can be reused elsewhere with different integrity rules. This declaration accepts one direct member per embedded field. Collections, indirect records and deeper member paths remain outside this form.
 Schemas no longer require numeric entity or index IDs. Entity names default to
 the Rust type name; index names default to ordered fields such as `"category,id"`.
 Optional `name` overrides provide stable explicit identities. References use
@@ -969,7 +1002,22 @@ ULID issuance keep their existing policies.
 Integer primary keys use the same `pk(field = "id")` declaration. Lookups, deletes
 and page cursors use the exact Rust field type; references do not implicitly
 widen or change signedness. `SignedKey` and `WideKey` demonstrate Int128/U256
-primary keys and mutual references. Composite primary keys remain separate work.
+primary keys and mutual references.
+
+For an association identified by two required fields, declare
+`pk(fields = ["wallet", "project"])`. On an entity named `Membership` this
+generates `MembershipKey { wallet, project }`. Pass that key to
+`db.get::<Membership>(key)?`, `by_id`, bulk lookup, replacement selection or
+deletion. Inserts and replacements derive the same key from the row. A query
+such as `db.query::<Membership>().eq("wallet", wallet).order_asc("project")`
+can page the leading component. Both components must be supplied explicitly.
+
+To reference a membership, declare two required source fields of the matching
+types and `index(fields = ["wallet", "project"], references(entity = "Membership"))`.
+The index enforces existence of the pair and restricts deletion. Each component
+can also declare its own ordinary field reference. Use a scalar ID and compound
+unique index when the pair may change while the row keeps its identity.
+
 `prim = "Date"` uses `ic_db::Date`, a Gregorian day from `0000-01-01` through
 `9999-12-31`. Use `Date::try_new(year, month, day)`, `Date::parse("2024-02-29")`
 or checked epoch-day construction. Four-byte storage and signed ordered keys
@@ -1000,7 +1048,7 @@ Unit enums also support `#[set(item(is = "Status"), max_items = 3)]` and
 Their canonical variant-name order agrees with secondary indexes. Stored duplicate,
 reversed or invalid variants refuse before collection construction. Inspect
 `db schema EnumCollectionsRow` for an example. Payload-enum and collection
-indexes, nested references and other named collection keys/elements remain work.
+indexes, references inside collections and other named collection keys/elements remain work.
 Schema values implement Serde by default. Endpoint arguments can use a bare
 `ic_db::Ulid` (fixed 16-byte array in binary formats, canonical text in JSON).
 Dates use signed epoch days, timestamps and durations use integer milliseconds,

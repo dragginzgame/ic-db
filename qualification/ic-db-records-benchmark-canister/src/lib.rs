@@ -6,12 +6,23 @@
 mod count_profile;
 #[cfg(feature = "ranked-listing")]
 mod ranked_listing;
-#[cfg(any(feature = "count-profile", feature = "integer-identity"))]
+#[cfg(any(
+    feature = "link-identity",
+    feature = "count-profile",
+    feature = "integer-identity",
+    feature = "filtered-queue"
+))]
 #[path = "../../../crates/ic-db/tests/support/raw_map.rs"]
 pub mod raw_map;
 
+#[cfg(feature = "embedded-reference")]
+mod embedded_reference;
+#[cfg(feature = "filtered-queue")]
+mod filtered_queue;
 #[cfg(feature = "integer-identity")]
 mod integer_identity;
+#[cfg(feature = "link-identity")]
+mod link_identity;
 
 use ic_db_qualification_transport as transport;
 
@@ -439,6 +450,20 @@ type Row = (u64, u64, u64);
 fn compiled() -> Schema {
     Schema::new(&[
         Entry::SCHEMA,
+        #[cfg(feature = "link-identity")]
+        link_identity::Link::SCHEMA,
+        #[cfg(feature = "link-identity")]
+        link_identity::Receipt::SCHEMA,
+        #[cfg(feature = "embedded-reference")]
+        embedded_reference::Target::SCHEMA,
+        #[cfg(feature = "embedded-reference")]
+        embedded_reference::Flat::SCHEMA,
+        #[cfg(feature = "embedded-reference")]
+        embedded_reference::Nested::SCHEMA,
+        #[cfg(feature = "filtered-queue")]
+        filtered_queue::Dense::SCHEMA,
+        #[cfg(feature = "filtered-queue")]
+        filtered_queue::Sparse::SCHEMA,
         #[cfg(feature = "integer-identity")]
         integer_identity::Serial32::SCHEMA,
         #[cfg(feature = "integer-identity")]

@@ -98,10 +98,11 @@ where
     }
 }
 
-mod sealed {
+#[doc(hidden)]
+pub mod sealed {
     pub trait Sealed {}
 }
-/// Supported supplied primary key: integers, U256, Ulid, Principal, Account or Subaccount.
+/// A supported scalar primary key or a schema-generated key over two required scalar fields.
 /// This sealed boundary keeps lookup/delete/page arguments typed to their entity.
 pub trait PrimaryKey: sealed::Sealed + Copy + Eq {
     /// Convert at the generated entity boundary.
@@ -117,21 +118,30 @@ macro_rules! primary_keys {
         /// Internal identity used by shared mutation and reference preparation.
         #[doc(hidden)]
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-        pub enum RowKey { $( $variant($ty), )* }
+        pub enum KeyComponent { $( $variant($ty), )* }
         $(
             impl<E: crate::Entity<Key = $ty>> From<$ty> for Id<E> {
                 fn from(key: $ty) -> Self { Self::from_key(key) }
             }
+            impl From<$ty> for KeyComponent {
+                fn from(value: $ty) -> Self { Self::$variant(value) }
+            }
+            impl TryFrom<KeyComponent> for $ty {
+                type Error = Error;
+                fn try_from(value: KeyComponent) -> Result<Self, Error> {
+                    match value { KeyComponent::$variant(v) => Ok(v), _ => Err(Error::Corrupt) }
+                }
+            }
             impl sealed::Sealed for $ty {}
             impl PrimaryKey for $ty {
-                fn into_row_key(self) -> RowKey { RowKey::$variant(self) }
+                fn into_row_key(self) -> RowKey { RowKey::Single(KeyComponent::$variant(self)) }
 
                 fn from_row_key(key: RowKey) -> Result<Self, Error> {
-                    match key { RowKey::$variant(value) => Ok(value), _ => Err(Error::Corrupt) }
+                    match key { RowKey::Single(KeyComponent::$variant(value)) => Ok(value), _ => Err(Error::Corrupt) }
                 }
             }
         )*
-        impl RowKey {
+        impl KeyComponent {
             pub(crate) fn supports(field: FieldType) -> bool {
                 matches!(field, $( FieldType::$variant )|*)
             }
@@ -163,7 +173,7 @@ primary_keys!(
     Subaccount(Subaccount),
     Account(Account)
 );
-impl RowKey {
+impl KeyComponent {
     pub(crate) fn decode(bytes: &[u8], field: FieldType) -> Result<Self, Error> {
         fn integer<const N: usize>(bytes: &[u8], sign_mask: u8) -> Result<[u8; N], Error> {
             let mut value: [u8; N] = bytes.try_into().map_err(|_| Error::Corrupt)?;
@@ -217,9 +227,38 @@ impl RowKey {
             _ => Err(Error::Corrupt),
         }
     }
+}
+
+// Keep scalar query operands independent of complete row identities.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RowKey {
+    Single(KeyComponent),
+    Pair(KeyComponent, KeyComponent),
+}
+
+impl RowKey {
+    pub(crate) fn from_index(value: IndexValue<'_>) -> Result<Self, Error> {
+        KeyComponent::from_index(value).map(Self::Single)
+    }
+
+    pub(crate) fn decode(bytes: &[u8], field: FieldType) -> Result<Self, Error> {
+        KeyComponent::decode(bytes, field).map(Self::Single)
+    }
 
     pub(crate) fn append_to(self, bytes: &mut Vec<u8>) {
-        self.index_value().append_component(false, bytes);
+        let (first, second) = self.components();
+        first.index_value().append_component(false, bytes);
+        if let Some(second) = second {
+            second.index_value().append_component(false, bytes);
+        }
+    }
+
+    pub(crate) fn components(self) -> (KeyComponent, Option<KeyComponent>) {
+        match self {
+            Self::Single(value) => (value, None),
+            Self::Pair(first, second) => (first, Some(second)),
+        }
     }
 
     pub(crate) fn encode(self) -> Vec<u8> {

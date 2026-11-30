@@ -1,5 +1,14 @@
 # IC DB Explorer changelog
 
+## [0.4.0] - Unreleased
+
+### ✨ Added
+
+- Inspect primary-key components in declared order and follow compound reference indexes to their target entity. [#47](https://github.com/dragginzgame/ic-db/issues/47)
+
+- Show the source member path and target for references inside embedded records.
+- Show the Boolean membership condition beside filtered indexes in schema inspection.
+
 ## [0.3.0] - 2026-11-30
 
 ### ✨ Added

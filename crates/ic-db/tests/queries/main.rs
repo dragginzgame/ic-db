@@ -3894,6 +3894,13 @@ fn unselected_corruption_is_not_hidden_by_a_false_predicate() {
         Schema::new(&[Entry::SCHEMA, Other::SCHEMA]).unwrap(),
     )
     .unwrap();
+    #[cfg(feature = "explain")]
+    assert!(
+        db.query::<Entry>()
+            .eq("id", 1_u64)
+            .explain_as::<Summary>()
+            .is_ok()
+    );
     assert!(matches!(
         db.get_many::<Entry>(&[2, 1]).select(|e| e.id).fetch(),
         Err(Error::Corrupt)
@@ -10911,4 +10918,110 @@ fn threshold_counts_stop_at_the_proof_and_refuse_inconclusive_work() {
         residual().work_limit(2).has_at_least(2),
         Err(Error::Limit)
     ));
+}
+
+#[cfg(feature = "explain")]
+#[test]
+fn explain_fetch_paths_sorting_and_admission() {
+    let runtime = host(VectorMemory::default());
+    let db = create(&runtime, 1);
+    let query = db
+        .query::<Entry>()
+        .filter("category", C::Eq, 1_u8)
+        .filter("amount", C::Ge, 2_u64)
+        .filter("maybe", C::Ne, 5_u64)
+        .order_by(&["amount", "id"])
+        .select(|e| e.id);
+    let plan = query.explain().unwrap();
+    assert_eq!(plan.index, Some("category,amount,id"));
+    assert_eq!(plan.equality_prefix, [("category", 1_u8.into())]);
+    assert_eq!(plan.range_predicates[0][0].field, "amount");
+    assert_eq!(plan.residual[0][0].field, "maybe");
+    assert!(!plan.requires_sort);
+    assert!(query.fetch().unwrap().examined > 0);
+
+    let query = db.query::<Entry>().order_by(&["payload"]).work_limit(1);
+    assert!(query.explain().unwrap().requires_sort);
+    assert!(matches!(query.fetch(), Err(Error::Limit)));
+    let exact = db
+        .query::<Entry>()
+        .filter("id", C::Eq, 3_u64)
+        .explain()
+        .unwrap();
+    assert_eq!(exact.index, None);
+    assert!(
+        matches!(exact.bounds, Some(ic_db::explain::ScanBounds { lower: std::ops::Bound::Included(a), upper: std::ops::Bound::Included(b) }) if a == b)
+    );
+    assert!(
+        db.query::<Entry>()
+            .filter("unknown", C::Eq, 3_u64)
+            .explain()
+            .is_err()
+    );
+}
+
+#[test]
+fn filtered_index_requires_membership_and_binds_it_to_the_schema() {
+    #[entity(store=ic_db::testing::FixtureStore, pk(field="id"),
+        index(name="ready",field="id",filter(done=false)),
+        fields(field(name="id",value(item(prim="Nat64"))),
+            field(name="done",value(item(prim="Bool")))))]
+    struct Task {}
+    let schema = Schema::new(&[Task::SCHEMA]).unwrap();
+    let fixture = ic_db::testing::Fixture::new("queue.jobs.v1");
+    let mut db = fixture.create(schema.clone(), [1; 16]).unwrap();
+    let mut batch = Batch::new();
+    for id in 1..=5 {
+        batch
+            .insert_input(Task::insert().id(id).done(id % 2 == 0))
+            .unwrap();
+    }
+    db.commit(batch).unwrap();
+    let all = db.query::<Task>().order_asc("id").fetch().unwrap();
+    assert_eq!(all.rows.len(), 5);
+    let either = || db.query::<Task>().filter_in("done", &[true, false]);
+    assert_eq!(either().count().unwrap().value, 5);
+    for query in [
+        either(),
+        db.query::<Task>().eq("done", true),
+        db.query::<Task>(),
+    ] {
+        assert!(matches!(
+            query.using_index("ready", &[]).fetch(),
+            Err(Error::InvalidQuery)
+        ));
+    }
+    let pending = || db.query::<Task>().eq("done", false);
+    assert_eq!(pending().select(|e| e.id).fetch().unwrap().rows, [1, 3, 5]);
+    #[cfg(feature = "explain")]
+    assert_eq!(pending().explain().unwrap().index, Some("ready"));
+    let count = pending().using_index("ready", &[]).count().unwrap();
+    assert_eq!((count.value, count.fetched), (3, 0));
+    drop(db);
+
+    let altered = |filter| {
+        let indexes = Box::leak(Box::new([ic_db::IndexSchema {
+            filter,
+            ..Task::SCHEMA.indexes[0]
+        }]));
+        let entity = Box::leak(Box::new(ic_db::EntitySchema {
+            indexes,
+            ..*Task::SCHEMA
+        }));
+        Schema::new(&[entity]).unwrap()
+    };
+    for other in [altered(None), altered(Some(("done", true)))] {
+        assert_ne!(other.fingerprint(), schema.fingerprint());
+        assert!(fixture.open(other).is_err());
+    }
+    assert_eq!(
+        fixture
+            .open(schema)
+            .unwrap()
+            .query::<Task>()
+            .count()
+            .unwrap()
+            .value,
+        5
+    );
 }

@@ -191,7 +191,11 @@ fn next_field<'a>(
         }
     }
 
-    Some(Component::Primary(entity.primary_key))
+    Some(if entity.primary_key.len() == 1 {
+        Component::Primary(entity.primary_key[0])
+    } else {
+        Component::Secondary(entity.primary_key[0])
+    })
 }
 
 ///
@@ -268,6 +272,18 @@ impl<'a> ClauseBound<'a> {
             }
         }
     }
+}
+
+#[cfg(feature = "explain")]
+pub(super) fn bounds_clause(
+    entity: &EntitySchema,
+    plan: &Plan<'_>,
+    terms: &[Term<'_>],
+) -> Result<bool, Error> {
+    let Some(field) = next_field(entity, plan.index, plan.fixed_components) else {
+        return Ok(false);
+    };
+    Ok(ClauseBound::for_field(entity, field, terms, plan.prefix.len())?.is_some())
 }
 
 // A membership range can narrow a scan even when gaps still require row checks.
@@ -365,7 +381,7 @@ pub(super) fn preserves_primary_bounds(
     plan.clauses().all(|clause| {
         let primary_bound = ClauseBound::for_field(
             entity,
-            Component::Primary(entity.primary_key),
+            next_field(entity, None, 0).expect("primary key admitted"),
             clause,
             plan.prefix.len(),
         )
@@ -437,12 +453,18 @@ pub(super) fn bounds(
     let next = next_field(entity, plan.index, plan.fixed_components);
     // The owner is a complete key after the fixed secondary components.
     let mut exact = next.is_none();
-    if let Some(Component::Primary(field)) = next
-        && !request.predicates.is_empty()
-        && let Some(owner) = super::order::equality(entity, request, field)
-    {
-        owner.append_component(false, &mut first_key);
-        exact = first_key.len() <= crate::MAX_INDEX_KEY_BYTES;
+    let owner_follows = plan
+        .index
+        .is_none_or(|index| !index.unique && plan.fixed_components == index.fields.len());
+    if owner_follows && !request.predicates.is_empty() {
+        exact = entity.primary_key.iter().all(|name| {
+            if let Some(value) = super::order::equality(entity, request, name) {
+                value.append_component(false, &mut first_key);
+                true
+            } else {
+                false
+            }
+        }) && first_key.len() <= crate::MAX_INDEX_KEY_BYTES;
         if !exact {
             first_key.truncate(plan.prefix.len());
         }

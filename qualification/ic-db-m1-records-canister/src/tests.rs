@@ -14,3 +14,47 @@ fn envelope_batch_can_be_exercised_without_a_meter() {
     let row = db.get::<super::schema::EnvelopeRow>(2).unwrap().unwrap();
     assert_eq!(row.a.as_bytes(), &[0; 48]);
 }
+
+#[test]
+fn inspection_exposes_the_embedded_source_and_named_lookup() {
+    use super::schema::{Entry, RecordsStore};
+    use ic_db::design::prelude::*;
+    #[record(fields(field(name = "entry", value(item(prim = "Nat64")))))]
+    struct Details {}
+    #[entity(store=RecordsStore, pk(field="id"),index(name="lookup",field="details.entry"),
+        fields(field(name="id",value(item(prim="Nat64"))),
+            field(name="details",value(item(is="Details")),references(entity="Entry",member="entry"))))]
+    struct Owner {}
+    let schema = Schema::new(&[Entry::SCHEMA, Owner::SCHEMA]).unwrap();
+    let view = super::inspection::entity_view(&schema, Owner::SCHEMA, Owner::SCHEMA.fields.iter());
+    let field = view.fields.iter().find(|f| f.name == "details").unwrap();
+    let relation = field.reference.as_ref().unwrap();
+    assert_eq!(relation.member.as_deref(), Some("entry"));
+    assert_eq!(relation.target, "Entry.id");
+    assert_eq!(relation.index, "lookup");
+    let row = Owner::insert().id(1).details(Details { entry: 2 });
+    let _ = ic_db::Batch::new().insert_input(row).unwrap();
+}
+
+#[test]
+fn inspection_preserves_compound_identity_order_and_reference_target() {
+    use super::schema::RecordsStore;
+    use ic_db::design::prelude::*;
+
+    #[entity(store=RecordsStore, pk(fields=["wallet","project"]),
+        fields(field(name="project",value(item(prim="Nat32"))),
+               field(name="wallet",value(item(prim="Nat64")))))]
+    struct Membership {}
+    #[entity(store=RecordsStore, pk(field="id"), index(fields=["owner","project"],references(entity="Membership")),
+        fields(field(name="id",value(item(prim="Nat8"))),field(name="owner",value(item(prim="Nat64"))),
+               field(name="project",value(item(prim="Nat32")))))]
+    struct Receipt {}
+    let schema = Schema::new(&[Membership::SCHEMA, Receipt::SCHEMA]).unwrap();
+    let inspect = |entity: &ic_db::EntitySchema| {
+        super::inspection::entity_view(&schema, entity, entity.fields.iter())
+    };
+    assert_eq!(inspect(Membership::SCHEMA).primary, ["wallet", "project"]);
+    let view = inspect(Receipt::SCHEMA);
+    assert_eq!(view.indexes[0].reference.as_deref(), Some("Membership"));
+    assert_eq!(view.indexes[0].fields, ["owner", "project"]);
+}

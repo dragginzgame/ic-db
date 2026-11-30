@@ -320,6 +320,14 @@ Index names default to their ordered field names joined by a comma, for example
 same fields require distinct names; uniqueness and membership remain part of each
 index's complete contract. No numeric authoring ID syntax remains supported.
 
+For a scalar reference inside a named record, the entity field declares the member and the target. Schema assembly resolves the complete member index and verifies the leaf type against the target primary key. The index already encodes absence at either the parent or the member, and the admitted fingerprint binds the field, target, selected index and indexed member path. Both commit and schema-copy validation read the reference from those index components. Target deletion seeks the same index under the usual batch bound. The frozen predecessor’s audit found that counting only successful lookups understated the work for repeated collection projections. IC DB’s direct scalar path yields at most one key per declaration per row and uses the existing final-state target set. [Frozen nested-relation audit](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/docs/reports/investigations/nested-relation-integrity-recovery.md) [Installed comparison](../../qualification/README.md#embedded-scalar-references)
+
+An entity can declare one scalar primary field or two ordered, required scalar fields. Each component uses the same self-delimiting ordered encoding as a scalar primary key. The concatenation orders rows lexicographically in declaration order. The widest pair is two Accounts at 124 bytes (two 29-byte principals with length bytes and 32-byte effective subaccounts). A nonunique secondary key appends the complete owner, and all secondary values store the owner. The complete physical key and cursor position remain bounded at 512 bytes. The schema fingerprint frames both names in order and binds each field's type. Scalar fingerprints retain their existing framing.
+
+A compound strong reference is declared on an unfiltered two-field index. Both required source fields must match the target key in order and type. Its ordinary index supplies reverse lookups. Batch preparation checks target existence and surviving dependents against the final batch state. Component fields may separately reference a scalar entity.
+
+Rekeying changes row identity. Schema copy rejects a changed primary field, type or order. For a populated scalar-key store, quiesce writes, export the source rows and inbound references with the old schema, construct an old-ID-to-new-pair mapping and check uniqueness. Import into fresh storage in dependency order or bounded final-state batches, remap each inbound reference, and verify counts and lookups before switching the application. Keep the source available for rollback and start new query continuations. IC DB has no automatic cross-store cutover or rekey operation. [Measured layouts](../../qualification/README.md#composite-primary-key-investigation)
+
 References name their target Rust type. Select a declared unfiltered reverse index
 leading with the reference field when unambiguous; use `index = "name"` to select
 among multiple candidates. Missing/ambiguous paths refuse during macro expansion;
@@ -704,7 +712,7 @@ payload, recursive graph/depth and exact-admission lessons (`6d421e3`,
 `icydb-core/src/db/schema/enum_catalog/codec/tests.rs`). It does not copy catalog
 publication, persisted variant assignments, per-slot framing or Wire conversion.
 Independent bytes/hashes and native/Wasm boundary, rollback and reopen witnesses
-qualify this implementation. Broader nested indexes, nested references, payload-enum/record/collection
+qualify this implementation. Broader nested indexes, references inside collections, payload-enum/record/collection
 keys and set elements, tuples and other retained types remain later increments.
 
 Named value wrappers use the existing field codecs. `#[list(item(...), max_items = N)]`
@@ -1514,7 +1522,11 @@ Canic still owns production authorization and endpoint composition. `make m3-cli
 checks the installed command and independent wrong-phase/upgrade behavior; this
 is an executable example of the selected contract, not another migration engine.
 
+A Boolean filtered index stores the field and required value in its schema fingerprint. Typed writes check the flag on the new row. Stored-row inspection uses the same flag when deriving old entries and validating owners. Schema copy rebuilds entries under the target declaration. Scalar reference deletion checks require a complete reverse path. Frozen IcyDB also binds filtered-index membership to schema field identity. IC DB admits one equality on a required top-level Bool and uses the existing sparse-entry representation. [Frozen schema predicate contract](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/schema/index_predicate/mod.rs)
+
 ## 5. Reads and query semantics
+
+The optional `explain` feature describes the admitted fetch plan from schema and request data. It uses the same physical bounds, clause coverage and ordering decisions as the engine. A bounded sort can therefore be explained before the caller knows whether the actual candidates will fit its work limit. The page owns the execution counters. Frozen IcyDB also kept explanation outside execution. IC DB exposes typed page diagnostics for its fluent interface. [Frozen explanation module](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/query/explain/mod.rs)
 
 Storage checks each encoded map key against the 512-byte bound before binary search. Every in-bound byte string admits a `StoreKey`, whose derived order compares its bytes lexicographically. The borrowed comparator therefore needs no allocation or field decoding. Row and index readers still validate the selected entry. Frozen IcyDB `6d421e3` compares decoded index components in `db/index/key/codec/mod.rs`; IC DB already encodes their ordering in the physical key. [Installed bulk-read measurements](../../qualification/README.md#borrowed-key-comparison-on-storage-0806)
 
@@ -2566,7 +2578,7 @@ retained capability scope. Later detail explains the implementation and evidence
 | Milestone | Delivered and checked | Remaining boundary |
 | --- | --- | --- |
 | M0 — Scope and feasibility | Entry review accepted; mechanism probes established the chosen write, schema, query and recovery contracts | Historical probes remain scoped evidence, not product qualification |
-| M1 — Persistent records | Attribute schemas, owned codecs, broad stored types, indexes, final-state batches, references, defaults and managed timestamps; reopen/rollback and selected resource/growth comparisons | Full type-operation combinations, broader member indexes, nested references, composite primary keys and additional authoring policies |
+| M1 — Persistent records | Attribute schemas, owned codecs, broad stored types, indexes, final-state batches, references, defaults and managed timestamps; reopen/rollback and selected resource/growth comparisons | Full type-operation combinations, broader member indexes, references inside collections, primary keys wider than two fields and additional authoring policies |
 | M2 — Fluent queries | Bounded predicates, projection, proven ordered paths, bounded complete sorting with per-field directions, live pages, canonical and first-occurrence DISTINCT, grouping, counts/extrema/sums/averages and retained exact aggregation | [Bounded query closeout](#m2-bounded-query-closeout). Larger or cross-message sorting needs a consumer requirement. M4 tracks production workload acceptance and per-entity Wasm cost. |
 | M3 — Schema maintenance | Identified whole-database copy, validation, cutover, cancellation and retired cleanup; upgrade recovery, successive migrations and [byte-limited copy recovery](../../qualification/README.md#byte-limited-migration-recovery-0276-worktree) on maximum-size rows | Added entities start empty; source entities and keys must survive. Broader resource envelopes and long-term allocation policy. Supplier-specific slot reuse remains deferred |
 | M4 — Product qualification | Completed the current mounted-host pass for mixed writes, upgrade, migration, retained counts under contention and [ordinary query calls](../../qualification/README.md#ordinary-query-calls-on-the-mounted-host). SQLite supplies the external query reference. The [qualification guide](../../qualification/README.md#sqlite-reference-and-ic-db-measurements) lists installed workloads and the indexed growth check. | Production workload acceptance remains open. The read-only fixture establishes handler instructions for the measured populations; individual query cycle charges are unavailable. Revisit when an application workload, an attributable charge, or a regression gives a concrete question. |

@@ -81,9 +81,9 @@ pub(super) fn admit(
     let Some(projected) = plan.projection else {
         return Ok(Strategy::Identity);
     };
-    let primary = 1 << plan.primary;
+    let primary = entity.primary_mask();
     // A selected column equal to the primary key also identifies its owner.
-    if projected & primary != 0 {
+    if projected & primary == primary {
         return Ok(Strategy::Identity);
     }
     let distinguished = projected
@@ -92,7 +92,7 @@ pub(super) fn admit(
                 .field_position(source)
                 .is_some_and(|i| projected & (1 << i) != 0)
         });
-    if distinguished & primary != 0 {
+    if distinguished & primary == primary {
         return Ok(Strategy::Identity);
     }
     // Fixed fields and projected fields together can identify one matching owner.
@@ -107,7 +107,7 @@ pub(super) fn admit(
     if request.single_result_probe.is_some() && request.cursor.is_none() && varying == 0 {
         return Ok(Strategy::FirstMatch);
     }
-    if constants & primary != 0 {
+    if constants & primary == primary {
         return Ok(Strategy::Identity);
     }
     let prefix_values = request

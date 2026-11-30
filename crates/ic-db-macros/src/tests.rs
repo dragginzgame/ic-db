@@ -1093,3 +1093,80 @@ fn newtype_validation_rejects_duplicate_incompatible_and_malformed_rules() {
         );
     }
 }
+
+#[test]
+fn filtered_indexes_admit_one_required_bool_and_cannot_own_reverse_references() {
+    let shape = quote!(fields(
+        field(name = "id", value(item(prim = "Nat64"))),
+        field(name = "flag", value(item(prim = "Bool"))),
+        field(name = "maybe", value(opt, item(prim = "Bool")))
+    ));
+    let item = quote!(
+        pub struct Row {}
+    );
+    for spec in [
+        quote!(filter(flag = true), unique),
+        quote!(filter(id = false)),
+        quote!(filter(maybe = true)),
+        quote!(filter(flag = 1)),
+        quote!(filter(missing = false)),
+        quote!(filter(flag = true, maybe = false)),
+    ] {
+        assert!(
+            expand(
+                quote!(pk(field="id"),index(field="id", #spec),#shape),
+                item.clone()
+            )
+            .is_err()
+        );
+    }
+    let fields = quote!(fields(
+        field(name = "id", value(item(prim = "Nat64"))),
+        field(name = "flag", value(item(prim = "Bool"))),
+        field(
+            name = "target",
+            value(item(prim = "Nat64")),
+            references(entity = "Target")
+        )
+    ));
+    let sparse = quote!(index(
+        name = "partial",
+        field = "target",
+        filter(flag = true)
+    ));
+    assert!(expand(quote!(pk(field="id"),#sparse,#fields), item.clone()).is_err());
+    assert!(
+        expand(
+            quote!(pk(field="id"),#sparse,index(field="target"),#fields),
+            item
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn composite_key_declarations_reject_ambiguous_and_unsupplied_identity() {
+    let fields = quote!(fields(
+        field(name = "a", value(item(prim = "Nat32"))),
+        field(name = "b", value(item(prim = "Nat32"))),
+        field(name = "c", value(opt, item(prim = "Nat32")))
+    ));
+    for key in [
+        quote!(pk(fields = [])),
+        quote!(pk(fields = ["a", "a"])),
+        quote!(pk(fields = ["a", "missing"])),
+        quote!(pk(fields = ["b", "c"])),
+        quote!(pk(fields = ["a", "b"], auto_increment)),
+        quote!(pk(fields = ["a", "b", "c"])),
+    ] {
+        assert!(
+            expand(
+                quote!(#key,#fields),
+                quote!(
+                    struct Pair {}
+                )
+            )
+            .is_err()
+        );
+    }
+}

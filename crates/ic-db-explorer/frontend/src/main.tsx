@@ -29,11 +29,12 @@ function Fields({
   store,
 }: {
   fields: Field[];
-  primary?: string;
+  primary?: string[];
   store: string;
 }) {
   return (
     <table>
+      {primary && primary.length > 1 && <caption>Primary key ({primary.join(", ")})</caption>}
       <thead>
         <tr>
           <th>Field</th>
@@ -50,12 +51,13 @@ function Fields({
               {field.optional ? "?" : ""}
             </td>
             <td>
-              {[field.name === primary && "Primary key", field.info]
+              {[primary?.includes(field.name) && "Primary key", field.info]
                 .filter(Boolean)
                 .join(" · ")}
               {field.reference && (
                 <>
-                  {(field.name === primary || field.info) && " · "}
+                  {(primary?.includes(field.name) || field.info) && " · "}
+                  {field.reference.member && `${field.reference.member} → `}
                   <EntityLink
                     store={store}
                     entity={field.reference.target.slice(
@@ -374,7 +376,7 @@ function StoreView({
     schema?.entities[0];
   const relations =
     schema?.entities.flatMap((source) =>
-      source.fields.flatMap((field) => {
+      [...source.fields.flatMap((field) => {
         if (!field.reference) return [];
         const target = field.reference.target;
         const targetEntity = target.slice(0, target.lastIndexOf("."));
@@ -383,13 +385,19 @@ function StoreView({
         return [
           {
             source: source.name,
-            field: field.name,
+            field: field.reference.member ? `${field.name}.${field.reference.member}` : field.name,
             targetEntity,
             target,
             index: field.reference.index,
           },
         ];
-      }),
+      }), ...source.indexes.flatMap((index) => {
+        const targetEntity = index.reference;
+        if (!targetEntity || (source.name !== entity?.name && targetEntity !== entity?.name)) return [];
+        const keys = schema.entities.find((item) => item.name === targetEntity)?.primary_key ?? [];
+        return [{source: source.name, field: index.fields.join(", "), targetEntity,
+          target: targetEntity + ".(" + keys.join(", ") + ")", index: index.name}];
+      })],
     ) ?? [];
   const lookup = useSelection().get("lookup");
   return (
@@ -489,6 +497,7 @@ function StoreView({
                           <code>{index.name}</code> · {index.fields.join(", ")}
                           {index.unique && " · unique"}
                           {index.present_only && " · present only"}
+                          {index.filter && ` · ${index.filter[0]} = ${index.filter[1]}`}
                         </li>
                       ))}
                     </ul>

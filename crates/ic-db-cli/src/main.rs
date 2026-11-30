@@ -604,9 +604,14 @@ fn print_schema(entities: Vec<EntityView>, types: Vec<TypeView>) {
         println!("{}", escape(&name));
         println!(
             "Primary key: {} (supplied by the application)\n",
-            escape(&primary)
+            escape(&primary.join(", "))
         );
-        fields.sort_by_key(|field| field.name != primary); // primary first, otherwise canonical order
+        fields.sort_by_key(|field| {
+            primary
+                .iter()
+                .position(|name| name == &field.name)
+                .unwrap_or(usize::MAX)
+        }); // primary first, otherwise canonical order
         let references = fields.iter().any(|field| field.reference.is_some());
         let rows: Vec<Vec<String>> = fields
             .into_iter()
@@ -618,7 +623,11 @@ fn print_schema(entities: Vec<EntityView>, types: Vec<TypeView>) {
                      info,
                      reference,
                  }| {
-                    let key = if name == primary { "Primary" } else { "-" };
+                    let key = if primary.contains(&name) {
+                        "Primary"
+                    } else {
+                        "-"
+                    };
                     let mut row = vec![
                         name,
                         kind,
@@ -628,8 +637,14 @@ fn print_schema(entities: Vec<EntityView>, types: Vec<TypeView>) {
                     ];
                     if references {
                         row.extend(match reference {
-                            Some(ic_db_cli::ReferenceView { target, index }) => {
-                                [target, format!("({})", index.replace(',', ", "))]
+                            Some(ic_db_cli::ReferenceView {
+                                target,
+                                index,
+                                member,
+                            }) => {
+                                let relation = member
+                                    .map_or_else(|| target.clone(), |m| format!("{m} → {target}"));
+                                [relation, format!("({})", index.replace(',', ", "))]
                             }
                             None => ["-".into(), "-".into()],
                         });
@@ -652,21 +667,25 @@ fn print_schema(entities: Vec<EntityView>, types: Vec<TypeView>) {
                 .into_iter()
                 .map(
                     |IndexView {
+                         reference,
                          name,
                          fields,
                          unique,
                          present_only,
+                         filter,
                      }| {
                         vec![
                             name,
-                            fields.join(", "),
+                            match reference {
+                                Some(target) => format!("{} → {target}", fields.join(", ")),
+                                None => fields.join(", "),
+                            },
                             if unique { "Yes" } else { "No" }.into(),
-                            if present_only {
-                                "All optional keys present"
-                            } else {
-                                "All rows"
-                            }
-                            .into(),
+                            match filter {
+                                Some((field, value)) => format!("{field} = {value}"),
+                                None if present_only => "All optional keys present".into(),
+                                None => "All rows".into(),
+                            },
                         ]
                     },
                 )

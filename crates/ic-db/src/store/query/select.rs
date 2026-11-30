@@ -119,7 +119,17 @@ impl<'a, E: SelectColumns, M: Memory> Query<'a, E, M> {
     }
 }
 
-impl<E: Entity, M: Memory, S: Selection<E>> SelectedQuery<'_, E, M, S> {
+impl<'a, E: Entity, M: Memory, S: Selection<E>> SelectedQuery<'a, E, M, S> {
+    /// Explain the selected page, including its projection and cursor admission.
+    /// # Errors
+    /// Returns the same planning errors as [`Self::fetch`].
+    #[cfg(feature = "explain")]
+    pub fn explain(&self) -> Result<super::explain::QueryPlan<'a>, Error> {
+        let positions = self.selection.positions();
+        self.query
+            .explain_page(Some(super::Projection::Columns(positions.as_ref())))
+    }
+
     /// Fetch the selected values with ordinary query bounds and continuation.
     /// # Errors
     /// Repeated columns refuse. Ordinary query, projection and cursor errors apply.

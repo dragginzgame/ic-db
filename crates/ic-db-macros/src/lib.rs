@@ -24,7 +24,9 @@ use syn::{Expr, ItemStruct, Lit, Meta, Token, parse::Parser, punctuated::Punctua
 
 use field::Field;
 
-/// Author a typed record with named fields, a supplied scalar key and indexes.
+/// Author a typed record with named fields, a primary key and indexes.
+/// Use `pk(fields = ["first", "second"])` to generate an entity-specific key
+/// with named fields. A matching two-field index can declare `references(entity = "Target")`.
 ///
 /// Each field has an associated name constant, e.g. `User::NAME` for `name`.
 /// Field types follow the implemented `ic_db::FieldType` contract, with explicit
@@ -151,21 +153,56 @@ fn owner_path(meta: &Meta) -> syn::Result<syn::Path> {
 }
 
 struct Index {
+    reference: Option<syn::Path>,
     name: String,
     fields: Vec<String>,
     unique: bool,
     present_only: bool,
+    filter: Option<(String, bool)>,
 }
 
 impl Index {
     fn parse(meta: &Meta) -> syn::Result<Self> {
+        let mut reference = None;
         let mut index_name = None;
         let mut names = None;
         let mut unique = false;
         let mut present_only = false;
+        let mut filter = None;
         for part in meta_items(meta)? {
             if part.path().is_ident("name") {
                 once(&mut index_name, text(&part)?, &part)?;
+            } else if part.path().is_ident("references") {
+                let target = field::parse_reference(&part)?;
+                if target.index.is_some() || target.member.is_some() {
+                    return Err(syn::Error::new_spanned(
+                        part,
+                        "a compound reference names its target entity",
+                    ));
+                }
+                once(&mut reference, target.target, &part)?;
+            } else if part.path().is_ident("filter") {
+                let Meta::List(list) = &part else {
+                    return Err(syn::Error::new_spanned(
+                        part,
+                        "expected filter(field = true or false)",
+                    ));
+                };
+                let condition: syn::MetaNameValue = list.parse_args()?;
+                let name = condition.path.get_ident().ok_or_else(|| {
+                    syn::Error::new_spanned(&condition.path, "expected a top-level field")
+                })?;
+                let Expr::Lit(syn::ExprLit {
+                    lit: Lit::Bool(value),
+                    ..
+                }) = &condition.value
+                else {
+                    return Err(syn::Error::new_spanned(
+                        condition.value,
+                        "expected a Boolean literal",
+                    ));
+                };
+                once(&mut filter, (name.to_string(), value.value), &part)?;
             } else if part.path().is_ident("fields") {
                 once(&mut names, fields(&part)?, &part)?;
             } else if part.path().is_ident("field") {
@@ -185,10 +222,12 @@ impl Index {
         }
         let fields = names.ok_or_else(|| syn::Error::new_spanned(meta, "index requires fields"))?;
         Ok(Self {
+            reference,
             name: index_name.unwrap_or_else(|| fields.join(",")),
             fields,
             unique,
             present_only,
+            filter,
         })
     }
 }
@@ -372,17 +411,20 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             let mut key = None;
             for part in meta_items(&meta)? {
                 if part.path().is_ident("field") {
-                    once(&mut key, text(&part)?, &part)?;
+                    once(&mut key, vec![text(&part)?], &part)?;
+                } else if part.path().is_ident("fields") {
+                    once(&mut key, fields(&part)?, &part)?;
                 } else if matches!(&part, Meta::Path(path) if path.is_ident("auto_increment")) {
                     once(&mut auto_increment, (), &part)?;
                 } else {
                     return Err(syn::Error::new_spanned(
                         part,
-                        "pk accepts field = \"name\" and optional auto_increment",
+                        "pk accepts field, or fields with two required names; auto_increment requires one integer field",
                     ));
                 }
             }
-            let key = key.ok_or_else(|| syn::Error::new_spanned(&meta, "pk requires field"))?;
+            let key =
+                key.ok_or_else(|| syn::Error::new_spanned(&meta, "pk requires field or fields"))?;
             once(&mut primary, key, &meta)?;
         } else if meta.path().is_ident("fields") {
             once(&mut authored, Field::parse_all(&meta)?, &meta)?;
@@ -417,7 +459,9 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     if names.len() != authored.len()
         || authored.is_empty()
         || authored.len() > 32
-        || !names.contains(&primary)
+        || !(1..=2).contains(&primary.len())
+        || primary.iter().any(|key| !names.contains(key))
+        || primary.first() == primary.get(1)
         || authored.iter().any(|field| field.name.len() > 64)
     {
         return Err(fail(
@@ -429,26 +473,61 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
         .map(|field| syn::parse_str(&field.name))
         .collect::<syn::Result<_>>()?;
     let field_constants = field_constants(&authored, &item.ident)?;
-    let (key_field, key_id) = authored
-        .iter().zip(&field_ids)
-        .find(|(field, _)| field.name == primary && field.required_key())
-        .ok_or_else(|| {
-            fail("primary key currently requires a non-optional integer, U256, Ulid, Principal, Account or Subaccount")
-        })?;
-    if key_field.default.is_some() {
-        return Err(fail(
-            "supplied primary keys cannot declare an insert default",
-        ));
-    }
     let auto_increment = auto_increment.is_some();
-    if auto_increment
-        && !matches!(key_field.kind, field::Kind::Integer(i) if !i.signed && matches!(i.bits, 32 | 64))
-    {
-        return Err(fail(
-            "auto_increment requires a primitive Nat32 or Nat64 primary key",
-        ));
+    let mut components = Vec::new();
+    for component in &primary {
+        let (field, id) = authored.iter().zip(&field_ids)
+            .find(|(field, _)| &field.name == component && field.required_key())
+            .ok_or_else(|| fail("primary key currently requires a non-optional integer, U256, Ulid, Principal, Account or Subaccount"))?;
+        if field.default.is_some() {
+            return Err(fail(
+                "supplied primary keys cannot declare an insert default",
+            ));
+        }
+        if auto_increment
+            && (primary.len() != 1
+                || !matches!(field.kind, field::Kind::Integer(i) if !i.signed && matches!(i.bits, 32 | 64)))
+        {
+            return Err(fail(
+                "auto_increment requires a primitive Nat32 or Nat64 primary key",
+            ));
+        }
+        components.push((id, field.rust_type()));
     }
-    let key_type = key_field.rust_type();
+    let (key_type, key_expr, key_declaration) = if let [(a, at), (b, bt)] = components.as_slice() {
+        let key = quote::format_ident!("{}Key", item.ident);
+        let entity = &item.ident;
+        let vis = &item.vis;
+        (
+            quote!(#key),
+            quote!(#key { #a: self.#a, #b: self.#b }),
+            quote! {
+                #[doc = "Ordered primary key."]
+                #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, ::ic_db::__private::serde::Serialize, ::ic_db::__private::serde::Deserialize)]
+                #[serde(crate = "::ic_db::__private::serde")]
+                #vis struct #key {
+                    #[doc = "Leading key component."] pub #a: #at,
+                    #[doc = "Trailing key component."] pub #b: #bt,
+                }
+                impl ::ic_db::__private::KeySealed for #key {}
+                impl ::ic_db::PrimaryKey for #key {
+                    fn into_row_key(self) -> ::ic_db::__private::RowKey {
+                        ::ic_db::__private::RowKey::Pair(self.#a.into(), self.#b.into())
+                    }
+                    fn from_row_key(key: ::ic_db::__private::RowKey) -> Result<Self, ::ic_db::Error> {
+                        let ::ic_db::__private::RowKey::Pair(a,b) = key else { return Err(::ic_db::Error::Corrupt); };
+                        Ok(Self { #a: a.try_into()?, #b: b.try_into()? })
+                    }
+                }
+                impl From<#key> for ::ic_db::Id<#entity> {
+                    fn from(value: #key) -> Self { Self::from_key(value) }
+                }
+            },
+        )
+    } else {
+        let (id, ty) = &components[0];
+        (quote!(#ty), quote!(self.#id), quote!())
+    };
     indexes.sort_by(|left, right| left.name.cmp(&right.name));
     if indexes.len() > 8
         || indexes.windows(2).any(|pair| pair[0].name == pair[1].name)
@@ -460,6 +539,7 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             "indexes require distinct names of 1..64 bytes (maximum eight); use name to disambiguate",
         ));
     }
+    let mut compound_targets = Vec::new();
     let mut descriptions = Vec::new();
     let mut encoded_indexes = Vec::new();
     for field in &mut authored {
@@ -472,9 +552,17 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
                 *selected = Some(field.name.clone());
                 continue;
             }
+            let path = reference.member.as_ref().map_or_else(
+                || field.name.clone(),
+                |member| format!("{}.{member}", field.name),
+            );
             let candidates: Vec<_> = indexes
                 .iter()
-                .filter(|index| !index.present_only && index.fields.first() == Some(&field.name))
+                .filter(|index| {
+                    !index.present_only
+                        && index.filter.is_none()
+                        && index.fields.first() == Some(&path)
+                })
                 .map(|index| index.name.as_str())
                 .collect();
             match (selected.as_deref(), candidates.as_slice()) {
@@ -486,10 +574,7 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
                         None => "requires one matching index".to_owned(),
                     };
                     let hint = if eligible.is_empty() {
-                        format!(
-                            "declare an unfiltered index beginning with {:?}",
-                            field.name
-                        )
+                        format!("declare an unfiltered index beginning with {:?}", path)
                     } else {
                         format!("select one with `index = ...` from {eligible:?}")
                     };
@@ -508,7 +593,48 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
         let unique = index.unique;
         let present_only = index.present_only;
         let names = &index.fields;
-        descriptions.push(quote! { ::ic_db::IndexSchema { id: ::ic_db::__private::handle(#index_name), name: #index_name, fields: &[#(#names),*], unique: #unique, present_only: #present_only } });
+        let mut filter_schema = quote!(None);
+        let mut membership = None;
+        if let Some((field, expected)) = &index.filter {
+            let (_, ident) = named_fields()
+                .find(|(f, _)| {
+                    f.name == *field
+                        && !f.optional
+                        && f.many.is_none()
+                        && matches!(f.kind, field::Kind::Bool)
+                })
+                .ok_or_else(|| fail("index filter requires a required primitive Bool field"))?;
+            if unique || names.iter().any(|name| name.contains('.')) {
+                return Err(fail(
+                    "filtered indexes require nonunique top-level key fields",
+                ));
+            }
+            filter_schema = quote!(Some((#field, #expected)));
+            membership = Some(if *expected {
+                quote!(row.#ident)
+            } else {
+                quote!(!row.#ident)
+            });
+        }
+        let reference = match &index.reference {
+            None => quote!(None),
+            Some(target) => {
+                if names.len() != 2
+                    || index.filter.is_some()
+                    || present_only
+                    || !names
+                        .iter()
+                        .all(|name| authored.iter().any(|f| f.name == *name && f.required_key()))
+                {
+                    return Err(fail(
+                        "a compound reference requires an unfiltered index over two required key fields",
+                    ));
+                }
+                compound_targets.push(target.clone());
+                quote!(Some(<#target as ::ic_db::__private::ReferenceTarget>::NAME))
+            }
+        };
+        descriptions.push(quote! { ::ic_db::IndexSchema { id: ::ic_db::__private::handle(#index_name), name: #index_name, fields: &[#(#names),*], unique: #unique, present_only: #present_only, filter: #filter_schema, reference: #reference } });
         if let [path] = index.fields.as_slice()
             && let Some((parent, member)) = path.split_once('.')
         {
@@ -570,8 +696,11 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
         if unique {
             unique_keys.add(&item, index_name, &components);
         }
-        encoded_indexes
-            .push(quote! { ::ic_db::__private::encode_index(&[#(#operands),*], #present_only) });
+        let encoded = quote!(::ic_db::__private::encode_index(&[#(#operands),*], #present_only));
+        encoded_indexes.push(match membership {
+            Some(condition) => quote!(if #condition { #encoded } else { None }),
+            None => encoded,
+        });
     }
     let lookup_keys = unique_keys.declarations;
     let name = &item.ident;
@@ -662,6 +791,7 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     let decode_managed = managed_check(quote!(row));
 
     Ok(quote! {
+        #key_declaration
         #insert_input
         #(#lookup_keys)*
         #attrs
@@ -687,12 +817,12 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             const FIELD_ORDER: &'static [u8] = &[#(#declaration_order),*];
             type Store = #store;
             type Key = #key_type;
-            fn declaration_path() -> &'static str { #(#reference_checks)* concat!(module_path!(), "::", stringify!(#name)) }
+            fn declaration_path() -> &'static str { #(#reference_checks)* #( { fn same_store<T: ::ic_db::Entity<Store = #store>>() {} let _ = same_store::<#compound_targets>; } )* concat!(module_path!(), "::", stringify!(#name)) }
             const SCHEMA: &'static ::ic_db::EntitySchema = &::ic_db::EntitySchema {
-                max_row_bytes: #max_row_bytes, id: ::ic_db::__private::handle(#logical_name), name: #logical_name, fields: &[#(#descriptions_fields),*], primary_key: #primary, auto_increment: #auto_increment,
+                max_row_bytes: #max_row_bytes, id: ::ic_db::__private::handle(#logical_name), name: #logical_name, fields: &[#(#descriptions_fields),*], primary_key: &[#(#primary),*], auto_increment: #auto_increment,
                 indexes: &[#(#descriptions),*],
             };
-            fn key(&self) -> Self::Key { self.#key_id }
+            fn key(&self) -> Self::Key { #key_expr }
 
             fn __row_info(&self) -> ::ic_db::__private::RowInfo {
                 let row = self;

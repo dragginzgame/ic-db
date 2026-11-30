@@ -125,7 +125,7 @@ fn describe_keeps_the_checked_text_rule_and_unique_index() {
     assert_eq!(description.fingerprint, schema.fingerprint());
     let json = serde_json::to_value(description).unwrap();
     let entity = &json["entities"][0];
-    assert_eq!(entity["primary_key"], "id");
+    assert_eq!(entity["primary_key"], serde_json::json!(["id"]));
     assert_eq!(
         entity["fields"][1]["value"]["Named"]["name"],
         "CollectionName"

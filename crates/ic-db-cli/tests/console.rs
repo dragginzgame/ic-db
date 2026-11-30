@@ -180,7 +180,7 @@ fn console_schema_json_is_complete_selected_and_pipeable() {
     assert_eq!(entities.len(), 1);
     let document = &entities[0];
     assert_eq!(document["name"], "Document");
-    assert_eq!(document["primary_key"], "id");
+    assert_eq!(document["primary_key"], serde_json::json!(["id"]));
     assert_eq!(
         all["entities"]
             .as_array()
@@ -201,7 +201,7 @@ fn console_schema_json_is_complete_selected_and_pipeable() {
         .unwrap();
     assert_eq!(
         reference["reference"],
-        serde_json::json!({"target": "Entry.id", "index": "entry_id,score"})
+        serde_json::json!({"target": "Entry.id", "index": "entry_id,score", "member": null})
     );
     assert!(
         document["indexes"]

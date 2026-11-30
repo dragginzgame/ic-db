@@ -26,7 +26,7 @@ static PARENT: EntitySchema = EntitySchema {
         optional: false,
         reference: None,
     }],
-    primary_key: "id",
+    primary_key: &["id"],
     auto_increment: false,
     indexes: &[],
 };
@@ -56,14 +56,16 @@ static CHILD: EntitySchema = EntitySchema {
             }),
         },
     ],
-    primary_key: "id",
+    primary_key: &["id"],
     auto_increment: false,
     indexes: &[IndexSchema {
+        reference: None,
         id: crate::schema::handle("parent"),
         name: "parent",
         fields: &["parent"],
         unique: false,
         present_only: false,
+        filter: None,
     }],
 };
 

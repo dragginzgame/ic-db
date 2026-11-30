@@ -48,7 +48,7 @@ fn exercise<E: Entity + Clone + PartialEq + Debug>(
     for (offset, &id) in ids.iter().enumerate() {
         let suffix = db
             .query::<E>()
-            .filter(E::SCHEMA.primary_key, ic_db::Comparison::Ge, id)
+            .filter(E::SCHEMA.primary_key[0], ic_db::Comparison::Ge, id)
             .count()
             .unwrap();
         assert_eq!(
@@ -160,7 +160,7 @@ fn exercise<E: Entity + Clone + PartialEq + Debug>(
         let count = db
             .query::<E>()
             .using_index("next,id", &prefix)
-            .filter_in(E::SCHEMA.primary_key, &candidates)
+            .filter_in(E::SCHEMA.primary_key[0], &candidates)
             .work_limit(2)
             .count_validated()
             .unwrap();

@@ -16,6 +16,11 @@ category = "tests"
 crate-type = ["cdylib"]
 
 [features]
+link-identity = []
+native-link = ["link-identity"]
+packed-link = ["link-identity"]
+embedded-reference = []
+filtered-queue = []
 integer-identity = ["ic-db/test-support"]
 ranked-listing = []
 aggregate-workload = []

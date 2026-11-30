@@ -7,6 +7,8 @@ use cursor::Resume;
 mod distinct;
 mod get_many;
 pub use get_many::{GetMany, SelectedGetMany};
+#[cfg(feature = "explain")]
+pub mod explain;
 mod order;
 mod predicate;
 mod probe;
@@ -28,10 +30,7 @@ use super::{
 };
 use crate::{
     Entity, EntitySchema, Error, FieldType, IndexSchema, IndexValue, TypeBody, TypeSchema, Value,
-    codec::Decoder,
-    key,
-    named_schema::TypeGraph,
-    primary::{PrimaryKey, RowKey},
+    codec::Decoder, key, named_schema::TypeGraph, primary::PrimaryKey,
 };
 use ic_storage::Memory;
 use std::{
@@ -379,6 +378,12 @@ struct Predicate<'a> {
 }
 
 impl<'a> Predicate<'a> {
+    fn matches_flag(&self, field: &str, expected: bool) -> bool {
+        self.field == field
+            && self.comparison == Comparison::Eq
+            && matches!(self.operand, QueryOperand::Literal(IndexValue::Bool(actual)) if actual == expected)
+    }
+
     // The opposite operand of a field-to-field comparison, in either spelling.
     fn compared_field(&self, name: &str) -> Option<&'a str> {
         let QueryOperand::Field(right) = self.operand else {
@@ -761,7 +766,8 @@ impl<'a> Request<'a> {
             .as_deref()
             .and_then(|order| order.last())
             .is_some_and(|term| {
-                term.field == entity.primary_key && term.direction == SortDirection::Descending
+                Some(&term.field) == entity.primary_key.last()
+                    && term.direction == SortDirection::Descending
             })
     }
 }
@@ -928,10 +934,12 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// Restrict this query to the entity's primary key. Accepts a raw key or its entity-typed ID.
     #[must_use]
     pub fn by_id(self, id: impl Into<crate::Id<E>>) -> Self {
-        self.eq(
-            E::SCHEMA.primary_key,
-            id.into().key().into_row_key().index_value(),
-        )
+        let (first, second) = id.into().key().into_row_key().components();
+        let query = self.eq(E::SCHEMA.primary_key[0], first.index_value());
+        match second {
+            Some(component) => query.eq(E::SCHEMA.primary_key[1], component.index_value()),
+            None => query,
+        }
     }
 
     /// Require an exact field value. Equivalent to `filter(field, Comparison::Eq, value)`.
@@ -1798,7 +1806,7 @@ impl<'a> Plan<'a> {
             cursor_prefix_len: ENTITY_PREFIX_BYTES,
             fixed_components: 0,
             terms: Vec::new(),
-            selected: 1 << primary,
+            selected: entity.primary_mask(),
             span_fields: 0,
             binding: [0; 32],
             projection: projection.map(|output| output.mask(entity)).transpose()?,
@@ -1977,7 +1985,6 @@ fn execute_inner<M: Memory>(
         None
     };
     let candidate_bytes = candidate_byte_limit(entity.max_row_bytes);
-    let primary_type = entity.fields[plan.primary].value;
     let needs_spans = plan.index.is_some()
         || plan.span_fields != 0
         || match &aggregate {
@@ -1997,10 +2004,10 @@ fn execute_inner<M: Memory>(
         let mut read_bytes = stored_key.len();
         let (owner, bytes) = if plan.index.is_some() {
             read_bytes += stored_value.len();
-            read_index_owner(map, entity.id, primary_type, &stored_value)?
+            read_index_owner(map, entity, &stored_value)?
         } else {
             (
-                RowKey::decode(&stored_key[ENTITY_PREFIX_BYTES..], primary_type)?,
+                entity.decode_key(&stored_key[ENTITY_PREFIX_BYTES..])?,
                 stored_value,
             )
         };
@@ -2019,7 +2026,7 @@ fn execute_inner<M: Memory>(
             &mut values,
             needs_spans.then_some(&mut spans),
         )?;
-        let row_key = RowKey::from_index(values[plan.primary])?;
+        let row_key = entity.row_identity(&values)?;
         if plan.index.is_some() {
             let info = index_info.get_or_insert_with(|| crate::__private::RowInfo::new(row_key));
             info.key = row_key;

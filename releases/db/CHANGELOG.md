@@ -1,5 +1,14 @@
 # IC DB changelog
 
+## [0.46.0] - Unreleased
+
+### ✨ Added
+
+- Declare two required fields as a typed primary key, page their ordered values and enforce compound references through a reverse index. [#47](https://github.com/dragginzgame/ic-db/issues/47)
+- Enforce a scalar reference inside a directly embedded record with `references(member = "parent", entity = "Parent")` and a complete member index. [#46](https://github.com/dragginzgame/ic-db/issues/46)
+- Declare a nonunique index with `filter(pending = true)` to index matching rows. Handwritten `IndexSchema` descriptors specify `filter: None` for complete indexes. [#45](https://github.com/dragginzgame/ic-db/issues/45)
+- Inspect a fluent fetch plan before executing it with the optional `explain` feature. [#44](https://github.com/dragginzgame/ic-db/issues/44)
+
 ## [0.45.0] - 2026-11-30
 
 ### ✨ Added
@@ -33,4 +42,4 @@
 
 ## [0.42.5] - 2026-11-29
 
-See the [historical changelog](../../CHANGELOG.md).
+See the [historical changelog](../history.md).

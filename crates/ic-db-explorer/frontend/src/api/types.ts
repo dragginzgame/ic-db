@@ -3,17 +3,19 @@ export interface Field {
   type: string;
   optional: boolean;
   info: string;
-  reference?: { target: string; index: string } | null;
+  reference?: { target: string; index: string; member?: string | null } | null;
 }
 export interface Entity {
   name: string;
-  primary_key: string;
+  primary_key: string[];
   fields: Field[];
   indexes: {
     name: string;
     fields: string[];
     unique: boolean;
     present_only: boolean;
+    reference?: string | null;
+    filter?: [string, boolean] | null;
   }[];
 }
 export interface Schema {

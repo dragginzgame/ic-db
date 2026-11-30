@@ -168,7 +168,10 @@ fn admit(source: &Schema, target: &Schema, transition: &SchemaTransition) -> Res
             .ok_or(Error::InvalidTransition)?;
         if source.auto_increment != target.auto_increment
             || source.primary_key != target.primary_key
-            || source.key_type()? != target.key_type()?
+            || source.primary_key.iter().any(|name| {
+                source.field_by_name(name).map(|f| f.value)
+                    != target.field_by_name(name).map(|f| f.value)
+            })
             || managed_roles(source) != managed_roles(target)
         {
             return Err(Error::InvalidTransition);
@@ -695,7 +698,7 @@ fn validate_page<M: Memory>(
                         }
                     }
                     let mut required = BTreeSet::new();
-                    collect_references(entity, &info, &mut required)?;
+                    collect_references(schema, entity, &info, &mut required)?;
                     for (target, id) in required {
                         validate_reference_target(map, schema, target, id)?;
                     }

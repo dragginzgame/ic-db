@@ -523,3 +523,230 @@ fn embedded_time_bounds_seek_the_ulid_primary_key() {
         assert_eq!(cursor.is_some(), (page_number + 1) * 2 < expected.len());
     }
 }
+
+#[entity(store = ic_db::testing::FixtureStore, pk(field = "id"),
+    fields(field(name = "id", value(item(prim = "Principal")))))]
+struct Wallet {}
+
+#[entity(store = ic_db::testing::FixtureStore, pk(fields = ["wallet", "project"]),
+    index(field = "wallet"), index(field = "rank"),
+    fields(field(name = "rank", value(item(prim = "Nat8"))),
+           field(name = "project", value(item(prim = "Principal"))),
+           field(name = "wallet", value(item(prim = "Principal")), references(entity = "Wallet"))))]
+struct Membership {}
+
+#[entity(store = ic_db::testing::FixtureStore, pk(fields = ["ledger", "account"]),
+    index(fields = ["owner", "project"], references(entity = "Membership")),
+    fields(field(name = "account", value(item(prim = "Account"))),
+           field(name = "ledger", value(item(prim = "Ulid"))),
+           field(name = "owner", value(item(prim = "Principal"))),
+           field(name = "project", value(item(prim = "Principal")))))]
+struct Balance {}
+
+#[test]
+fn composite_identity_orders_pages_and_enforces_whole_references_in_final_batch_state() {
+    let schema = || Schema::new(&[Wallet::SCHEMA, Membership::SCHEMA, Balance::SCHEMA]).unwrap();
+    let runtime = host(VectorMemory::default());
+    let slot = StableKey::parse("test.db.v1").unwrap();
+    let db = Database::create(runtime.open_memory(&slot).unwrap(), schema(), [4; 16]).unwrap();
+    let session = ic_db::DatabaseSession::new(db);
+    let wallet = Principal::from_slice(&[4]);
+    let key = |peer| MembershipKey {
+        wallet,
+        project: Principal::from_slice(&[peer]),
+    };
+    let row = |peer| Membership {
+        wallet,
+        project: key(peer).project,
+        rank: 1,
+    };
+    assert!(matches!(
+        session.insert(&row(0)),
+        Err(Error::ReferenceViolation)
+    ));
+    session.insert(&Wallet { id: wallet }).unwrap();
+    for peer in [8, 1, 4] {
+        session.insert(&row(peer)).unwrap();
+    }
+    assert!(matches!(session.insert(&row(1)), Err(Error::Exists)));
+    assert_eq!(session.get::<Membership>(key(1)).unwrap(), Some(row(1)));
+    assert_eq!(session.get::<Membership>(key(2)).unwrap(), None);
+    assert_eq!(
+        session
+            .get_many::<Membership>(&[key(1), key(2), key(8)])
+            .select(|cols| cols.project)
+            .fetch()
+            .unwrap(),
+        [Some(key(1).project), None, Some(key(8).project)]
+    );
+    let page = || {
+        session
+            .query::<Membership>()
+            .eq("wallet", wallet)
+            .order_asc("project")
+            .limit(2)
+    };
+    let first = page().fetch().unwrap();
+    assert_eq!(first.rows, [row(1), row(4)]);
+    assert_eq!(
+        page()
+            .after(Some(&first.next.unwrap()))
+            .fetch()
+            .unwrap()
+            .rows,
+        [row(8)]
+    );
+    assert_eq!(
+        session
+            .query::<Membership>()
+            .by_id(key(4))
+            .work_limit(1)
+            .fetch()
+            .unwrap()
+            .rows,
+        [row(4)]
+    );
+    let ranked = || {
+        session
+            .query::<Membership>()
+            .using_index("rank", &[1u8.into()])
+            .limit(2)
+    };
+    let first = ranked().fetch().unwrap();
+    assert_eq!(first.rows, [row(1), row(4)]);
+    assert_eq!(
+        ranked().after(first.next.as_ref()).fetch().unwrap().rows,
+        [row(8)]
+    );
+    let balance = Balance {
+        ledger: Ulid::MAX,
+        account: Account {
+            owner: wallet,
+            subaccount: Some([0xff; 32]),
+        },
+        owner: wallet,
+        project: key(4).project,
+    };
+    session.insert(&balance).unwrap();
+    assert!(matches!(
+        session.delete::<Membership>(key(4)),
+        Err(Error::ReferenceViolation)
+    ));
+    assert!(matches!(
+        session.delete::<Wallet>(wallet),
+        Err(Error::ReferenceViolation)
+    ));
+    let mut batch = Batch::new();
+    batch.delete::<Membership>(key(4)).unwrap();
+    let mut changed = balance.clone();
+    changed.project = key(7).project;
+    batch.replace(&changed).unwrap();
+    assert!(matches!(
+        session.commit(batch),
+        Err(Error::ReferenceViolation)
+    ));
+    assert_eq!(
+        session.get::<Balance>(balance.key()).unwrap(),
+        Some(balance.clone())
+    );
+    let mut batch = Batch::new();
+    batch.delete::<Membership>(key(4)).unwrap();
+    batch.replace(&changed).unwrap();
+    batch.insert(&row(7)).unwrap();
+    session.commit(batch).unwrap();
+    drop(session);
+    let db = Database::open(runtime.open_memory(&slot).unwrap(), schema()).unwrap();
+    assert_eq!(db.get::<Balance>(balance.key()).unwrap(), Some(changed));
+    assert_eq!(db.get::<Membership>(key(4)).unwrap(), None);
+    assert_eq!(
+        db.page::<Membership>(Some(key(1)), 2).unwrap().rows,
+        [row(7), row(8)]
+    );
+}
+
+#[test]
+fn component_order_binds_the_manifest_and_invalid_pairs_refuse_at_admission() {
+    fn schema(keys: &'static [&'static str]) -> Result<Schema, Error> {
+        let membership = Box::leak(Box::new(ic_db::EntitySchema {
+            primary_key: keys,
+            ..*Membership::SCHEMA
+        }));
+        Schema::new(&[Wallet::SCHEMA, membership])
+    }
+    for keys in [
+        &[][..],
+        &["wallet", "wallet"],
+        &["wallet", "absent"],
+        &["wallet", "project", "rank"],
+    ] {
+        assert!(matches!(schema(keys), Err(Error::InvalidSchema)));
+    }
+    let original = || schema(&["wallet", "project"]).unwrap();
+    let swapped = || schema(&["project", "wallet"]).unwrap();
+    assert_ne!(original().fingerprint(), swapped().fingerprint());
+    let runtime = host(VectorMemory::default());
+    let slot = StableKey::parse("test.db.v1").unwrap();
+    drop(Database::create(runtime.open_memory(&slot).unwrap(), original(), [8; 16]).unwrap());
+    assert!(matches!(
+        Database::open(runtime.open_memory(&slot).unwrap(), swapped()),
+        Err(Error::IncompatibleSchema)
+    ));
+    Database::open(runtime.open_memory(&slot).unwrap(), original()).unwrap();
+}
+
+#[test]
+fn composite_owner_suffix_and_cursor_use_the_same_complete_physical_identity() {
+    let schemas = || Schema::new(&[Wallet::SCHEMA, Membership::SCHEMA]).unwrap();
+    let runtime = host(VectorMemory::default());
+    let slot = StableKey::parse("test.db.v1").unwrap();
+    let mut db = Database::create(runtime.open_memory(&slot).unwrap(), schemas(), [8; 16]).unwrap();
+    let wallet = Principal::from_slice(&[255; 29]);
+    let mut batch = Batch::new();
+    batch.insert(&Wallet { id: wallet }).unwrap();
+    for project in [
+        Principal::from_slice(&[]),
+        Principal::from_slice(&[255; 29]),
+    ] {
+        batch
+            .insert(&Membership {
+                wallet,
+                project,
+                rank: 3,
+            })
+            .unwrap();
+    }
+    db.commit(batch).unwrap();
+    let query = || {
+        db.query::<Membership>()
+            .using_index("rank", &[3u8.into()])
+            .limit(1)
+    };
+    let cursor = query().fetch().unwrap().next.unwrap().to_bytes();
+    let index = Membership::SCHEMA
+        .indexes
+        .iter()
+        .find(|i| i.name == "rank")
+        .unwrap();
+    let mut physical = vec![3];
+    physical.extend(Membership::SCHEMA.id.to_be_bytes());
+    physical.extend(index.id.to_be_bytes());
+    physical.push(3);
+    let mut owner = vec![29];
+    owner.extend([255; 29]);
+    owner.push(0);
+    physical.extend(&owner);
+    assert_eq!(&cursor[34..], physical);
+    for invalid in [
+        &cursor[..cursor.len() - 1],
+        &[&cursor[..], &[0]].concat()[..],
+    ] {
+        let cursor = ic_db::QueryCursor::from_bytes(invalid).unwrap();
+        assert!(matches!(
+            query().after(&cursor).fetch(),
+            Err(Error::InvalidCursor)
+        ));
+    }
+    drop(db);
+    let raw = RawMap::load(runtime.open_memory(&slot).unwrap());
+    assert_eq!(raw.get(&physical).unwrap(), owner);
+}

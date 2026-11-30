@@ -200,9 +200,22 @@ async fn product_records_and_message_boundary() {
         .await
         .unwrap();
     // Decode positionally so this independent wire check catches changes to fixture field order.
-    type FieldView = (String, String, bool, String, Option<(String, String)>);
-    type IndexView = (String, Vec<String>, bool, bool);
-    type EntityView = (String, String, Vec<FieldView>, Vec<IndexView>);
+    type FieldView = (
+        String,
+        String,
+        bool,
+        String,
+        Option<(String, String, Option<String>)>,
+    );
+    type IndexView = (
+        Option<String>,
+        String,
+        Vec<String>,
+        bool,
+        bool,
+        Option<(String, bool)>,
+    );
+    type EntityView = (String, Vec<String>, Vec<FieldView>, Vec<IndexView>);
     type TypeView = (String, String, Vec<(String, String, bool, String)>);
     let (admitted, entities, types): (Status, Vec<EntityView>, Vec<TypeView>) =
         wire_frame::response(2, &reply);
@@ -275,7 +288,7 @@ async fn product_records_and_message_boundary() {
         "Nat64".into(),
         true,
         String::new(),
-        Some(("OptionalLink.id".into(), "next,id".into()))
+        Some(("OptionalLink.id".into(), "next,id".into(), None))
     )));
     assert_eq!(entity("IdentityRow").0, "IdentityRow");
     assert!(
@@ -362,14 +375,16 @@ async fn product_records_and_message_boundary() {
     );
     assert!(entity("WideNumbers").3.is_empty());
     assert_eq!(entity("Entry").0, "Entry");
-    assert_eq!(entity("Entry").1, "id");
+    assert_eq!(entity("Entry").1, ["id"]);
     assert_eq!(
         entity("Entry").3,
         vec![(
+            None,
             "category,id".into(),
             vec!["category".into(), "id".into()],
             false,
-            false
+            false,
+            None
         )]
     );
     assert_eq!(entity("Document").0, "Document");
@@ -381,7 +396,7 @@ async fn product_records_and_message_boundary() {
                 "Nat64".into(),
                 false,
                 String::new(),
-                Some(("Entry.id".into(), "entry_id,score".into()))
+                Some(("Entry.id".into(), "entry_id,score".into(), None))
             ),
             ("id".into(), "Nat64".into(), false, String::new(), None),
             (
@@ -420,22 +435,28 @@ async fn product_records_and_message_boundary() {
         entity("Document").3,
         vec![
             (
+                None,
                 "entry_id,priority".into(),
                 vec!["entry_id".into(), "priority".into()],
                 false,
-                false
+                false,
+                None
             ),
             (
+                None,
                 "entry_id,score".into(),
                 vec!["entry_id".into(), "score".into()],
                 false,
-                false
+                false,
+                None
             ),
             (
+                None,
                 "published,title".into(),
                 vec!["published".into(), "title".into()],
                 false,
-                false
+                false,
+                None
             ),
         ]
     );

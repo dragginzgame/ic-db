@@ -88,7 +88,7 @@ fn point_members<'a>(
     request: &Request<'_>,
     allow_row_checks: bool,
 ) -> Option<impl ExactSizeIterator<Item = ProbeKey<'a>>> {
-    if plan.terms.len() < 2 {
+    if entity.primary_key.len() != 1 || plan.terms.len() < 2 {
         return None;
     }
     let (position, repeat_owner) = match plan.index {
@@ -100,7 +100,7 @@ fn point_members<'a>(
         // Non-unique keys end with the owner ID, even when it is also a declared field.
         Some(index) if !index.unique => match index.fields.get(plan.fixed_components..)? {
             [] => (plan.primary, false),
-            [last] if *last == entity.primary_key => (plan.primary, true),
+            [last] if *last == entity.primary_key[0] => (plan.primary, true),
             _ => return None,
         },
         Some(_) => return None,

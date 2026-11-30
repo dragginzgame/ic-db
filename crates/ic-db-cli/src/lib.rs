@@ -214,7 +214,7 @@ pub struct EntityView {
     pub name: String,
     /// Primary key field.
     #[serde(rename = "primary_key")]
-    pub primary: String,
+    pub primary: Vec<String>,
     /// Stored fields.
     pub fields: Vec<FieldView>,
     /// Declared indexes.
@@ -244,6 +244,8 @@ pub struct ReferenceView {
     pub target: String,
     /// Supporting index name.
     pub index: String,
+    /// Referencing scalar member for a directly embedded record.
+    pub member: Option<String>,
 }
 
 ///
@@ -252,6 +254,8 @@ pub struct ReferenceView {
 ///
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
 pub struct IndexView {
+    /// Target of a strong reference over all index components.
+    pub reference: Option<String>,
     /// Index name.
     pub name: String,
     /// Component fields in index order.
@@ -260,6 +264,8 @@ pub struct IndexView {
     pub unique: bool,
     /// Whether rows with absent components are excluded.
     pub present_only: bool,
+    /// Required Boolean membership condition, when declared.
+    pub filter: Option<(String, bool)>,
 }
 
 ///

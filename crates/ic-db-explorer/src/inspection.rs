@@ -11,7 +11,7 @@ pub(super) fn entity_view<'a>(
     let fields = fields
         .map(|field| {
             let (kind, mut info) = type_view(field.value);
-            if entity.auto_increment && field.name == entity.primary_key {
+            if entity.auto_increment && entity.primary_key.contains(&field.name) {
                 info = joined_info(info, "auto-increment");
             }
             if let Some(default) = field.default {
@@ -39,22 +39,24 @@ pub(super) fn entity_view<'a>(
                 kind,
                 optional: field.optional,
                 info,
-                reference: field.reference.map(|reference| ReferenceView {
-                    target: {
-                        let target = schema
-                            .entities()
-                            .iter()
-                            .find(|target| target.id == reference.entity)
-                            .unwrap();
-
-                        format!("{}.{}", target.name, target.primary_key)
-                    },
-                    index: entity
+                reference: field.reference.map(|reference| {
+                    let index = entity
                         .indexes
                         .iter()
-                        .find(|index| index.id == reference.index)
-                        .map_or(field.name, |index| index.name)
-                        .into(),
+                        .find(|index| index.id == reference.index);
+                    let target = schema
+                        .entities()
+                        .iter()
+                        .find(|target| target.id == reference.entity)
+                        .unwrap();
+                    ReferenceView {
+                        target: format!("{}.{}", target.name, target.primary_key.join(",")),
+                        index: index.map_or(field.name, |index| index.name).into(),
+                        member: index
+                            .and_then(|index| index.fields.first()?.split_once('.'))
+                            .filter(|(parent, _)| *parent == field.name)
+                            .map(|(_, member)| member.into()),
+                    }
                 }),
             }
         })
@@ -63,16 +65,22 @@ pub(super) fn entity_view<'a>(
         .indexes
         .iter()
         .map(|index| IndexView {
+            reference: index.reference.map(str::to_owned),
             name: index.name.into(),
             fields: index.fields.iter().map(|name| (*name).into()).collect(),
             unique: index.unique,
             present_only: index.present_only,
+            filter: index.filter.map(|(flag, value)| (flag.into(), value)),
         })
         .collect();
 
     EntityView {
         name: entity.name.into(),
-        primary: entity.primary_key.into(),
+        primary: entity
+            .primary_key
+            .iter()
+            .map(|name| (*name).into())
+            .collect(),
         fields,
         indexes,
     }

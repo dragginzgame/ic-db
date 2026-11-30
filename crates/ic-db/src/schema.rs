@@ -182,6 +182,8 @@ pub struct ReferenceSchema {
 /// A compiled index over supported exact scalar components.
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct IndexSchema {
+    /// Target entity when the complete index tuple is a strong reference.
+    pub reference: Option<&'static str>,
     /// Generated storage handle; use the name when selecting an index.
     #[doc(hidden)]
     pub id: u32,
@@ -193,6 +195,8 @@ pub struct IndexSchema {
     pub unique: bool,
     /// Unique membership requires every optional component to be present.
     pub present_only: bool,
+    /// Include only rows matching this required Boolean field and value.
+    pub filter: Option<(&'static str, bool)>,
 }
 
 impl IndexSchema {
@@ -216,8 +220,8 @@ pub struct EntitySchema {
     pub fields: &'static [FieldSchema],
     /// Allocate consecutive integer primary keys on typed insertion.
     pub auto_increment: bool,
-    /// Name of the primary key field.
-    pub primary_key: &'static str,
+    /// Names of the primary key fields in physical order.
+    pub primary_key: &'static [&'static str],
     /// Indexes ordered by logical name.
     pub indexes: &'static [IndexSchema],
 }
@@ -237,7 +241,27 @@ impl EntitySchema {
             let mut fields = BTreeSet::new();
             let mut has_optional = false;
             name(bytes, index.name)?;
-            bytes.push(u8::from(index.unique) | (u8::from(index.present_only) << 1));
+            bytes.push(
+                u8::from(index.unique)
+                    | (u8::from(index.present_only) << 1)
+                    | (u8::from(index.filter.is_some()) << 2)
+                    | (u8::from(index.reference.is_some()) << 3),
+            );
+            if let Some(target) = index.reference {
+                name(bytes, target)?;
+            }
+            if let Some((flag, expected)) = index.filter {
+                if index.unique
+                    || index.fields.iter().any(|field| field.contains('.'))
+                    || !self
+                        .field_by_name(flag)
+                        .is_some_and(|f| !f.optional && f.value == FieldType::Bool)
+                {
+                    return Err(Error::InvalidSchema);
+                }
+                name(bytes, flag)?;
+                bytes.push(u8::from(expected));
+            }
             bytes.extend((index.fields.len() as u32).to_le_bytes());
             for field in index.fields {
                 if !fields.insert(field) {
@@ -278,7 +302,7 @@ impl EntitySchema {
     }
 
     pub(crate) fn primary_position(&self) -> Option<usize> {
-        self.field_position(self.primary_key)
+        self.field_position(self.primary_key.first()?)
     }
 
     pub(crate) fn field_position(&self, name: &str) -> Option<usize> {
@@ -311,6 +335,27 @@ impl EntitySchema {
         })
     }
 
+    // The selected reverse index owns the member path and its optional key framing.
+    pub(crate) fn reference_source(
+        &self,
+        field: &FieldSchema,
+        index: &IndexSchema,
+    ) -> Result<FieldSchema, Error> {
+        let &path = index.fields.first().ok_or(Error::InvalidSchema)?;
+        if path == field.name {
+            return Ok(*field);
+        }
+        let (parent, member) = self.record_member(path).ok_or(Error::InvalidSchema)?;
+        if self.fields[parent].name != field.name {
+            return Err(Error::InvalidSchema);
+        }
+        Ok(FieldSchema {
+            name: path,
+            optional: field.optional || member.field().optional,
+            ..*member.field()
+        })
+    }
+
     pub(crate) fn index_by_name(&self, name: &str) -> Option<&IndexSchema> {
         self.indexes.iter().find(|index| index.name == name)
     }
@@ -319,8 +364,8 @@ impl EntitySchema {
         self.fields.iter().any(|field| field.managed.is_some())
     }
 
-    pub(crate) fn key_type(&self) -> Result<FieldType, Error> {
-        self.field_by_name(self.primary_key)
+    pub(crate) fn leading_key_type(&self) -> Result<FieldType, Error> {
+        self.field_by_name(self.primary_key.first().ok_or(Error::Corrupt)?)
             .filter(|field| !field.optional)
             .map(|f| f.value)
             .ok_or(Error::Corrupt)
@@ -332,10 +377,51 @@ impl EntitySchema {
         let mut spans = [(0, 0); MAX_FIELDS];
         self.inspect_fields(bytes, self.key_fields(), &mut values, Some(&mut spans))?;
 
-        let key = RowKey::from_index(values[self.primary_position().ok_or(Error::Corrupt)?])?;
+        let key = self.row_identity(&values)?;
         let mut info = RowInfo::new(key);
         self.fill_index_info(&values, bytes, &spans, &mut info)?;
         Ok(info)
+    }
+
+    pub(crate) fn primary_mask(&self) -> u32 {
+        self.primary_key
+            .iter()
+            .filter_map(|name| self.field_position(name))
+            .fold(0, |mask, i| mask | (1 << i))
+    }
+
+    pub(crate) fn row_identity(&self, values: &[IndexValue<'_>]) -> Result<RowKey, Error> {
+        let component = |name| {
+            crate::primary::KeyComponent::from_index(
+                values[self.field_position(name).ok_or(Error::Corrupt)?],
+            )
+        };
+        match self.primary_key {
+            [one] => Ok(RowKey::Single(component(one)?)),
+            [a, b] => Ok(RowKey::Pair(component(a)?, component(b)?)),
+            _ => Err(Error::Corrupt),
+        }
+    }
+
+    pub(crate) fn decode_key(&self, bytes: &[u8]) -> Result<RowKey, Error> {
+        use crate::primary::KeyComponent;
+        let first = self.leading_key_type()?;
+        match self.primary_key {
+            [_] => RowKey::decode(bytes, first),
+            [_, tail] => {
+                let mut remaining = bytes;
+                crate::key::consume(&mut remaining, first)?;
+                let leading = &bytes[..bytes.len() - remaining.len()];
+                Ok(RowKey::Pair(
+                    KeyComponent::decode(leading, first)?,
+                    KeyComponent::decode(
+                        remaining,
+                        self.field_by_name(tail).ok_or(Error::Corrupt)?.value,
+                    )?,
+                ))
+            }
+            _ => Err(Error::Corrupt),
+        }
     }
 
     pub(crate) fn key_fields(&self) -> u32 {
@@ -343,8 +429,11 @@ impl EntitySchema {
             .iter()
             .enumerate()
             .fold(0, |mask, (position, field)| {
-                if field.name == self.primary_key
-                    || self.indexes.iter().any(|i| i.fields.contains(&field.name))
+                if self.primary_key.contains(&field.name)
+                    || self.indexes.iter().any(|i| {
+                        i.fields.contains(&field.name)
+                            || i.filter.is_some_and(|(flag, _)| flag == field.name)
+                    })
                 {
                     mask | (1 << position)
                 } else {
@@ -401,6 +490,13 @@ impl EntitySchema {
     ) -> Result<(), Error> {
         info.indexes.resize_with(self.indexes.len(), || None);
         for (encoded, index) in info.indexes.iter_mut().zip(self.indexes) {
+            if let Some((flag, expected)) = index.filter {
+                let position = self.field_position(flag).ok_or(Error::Corrupt)?;
+                if keys[position] != IndexValue::Bool(expected) {
+                    *encoded = None;
+                    continue;
+                }
+            }
             let mut components = [key::IndexComponent {
                 value: IndexValue::Absent,
                 optional: false,
@@ -520,7 +616,13 @@ impl Schema {
                 || !(1..=crate::codec::MAX_ROW_BYTES).contains(&entity.max_row_bytes)
                 || entity.fields.len() > MAX_FIELDS
                 || entity.indexes.len() > 8
-                || !entity.key_type().is_ok_and(RowKey::supports)
+                || !(1..=2).contains(&entity.primary_key.len())
+                || entity.primary_key.first() == entity.primary_key.get(1)
+                || entity.primary_key.iter().any(|name| {
+                    !entity.field_by_name(name).is_some_and(|f| {
+                        !f.optional && crate::primary::KeyComponent::supports(f.value)
+                    })
+                })
                 || entity
                     .fields
                     .windows(2)
@@ -547,59 +649,90 @@ impl Schema {
                 )?;
                 types.include(field.value)?;
                 if let Some(reference) = field.reference {
+                    let (source, reverse_name) =
+                        if let FieldType::List { max_items, .. } = field.value {
+                            list_fanout += max_items;
+                            if list_fanout > 32
+                                || reference.index != handle(field.name)
+                                || !list_indexes.insert(reference.index)
+                            {
+                                return Err(Error::InvalidSchema.into());
+                            }
+                            (*field, field.name)
+                        } else {
+                            let index = entity
+                                .indexes
+                                .iter()
+                                .find(|index| {
+                                    index.id == reference.index
+                                        && !index.present_only
+                                        && index.filter.is_none()
+                                })
+                                .ok_or(Error::InvalidSchema)?;
+                            (entity.reference_source(field, index)?, index.name)
+                        };
                     let Some(target) = entities.iter().find(|target| {
                         target.id == reference.entity && target.name == reference.entity_name
                     }) else {
                         return Err(reference_error(
                             entity.name,
-                            field,
+                            &source,
                             reference.entity_name,
                             None,
                         ));
                     };
-                    let key_type = target.key_type().map_err(|_| Error::InvalidSchema)?;
-                    let referenced_type = match field.value {
+                    let key_type = target
+                        .leading_key_type()
+                        .map_err(|_| Error::InvalidSchema)?;
+                    let referenced_type = match source.value {
                         FieldType::List { item, .. } => *item,
                         scalar => scalar,
                     };
-                    if referenced_type != key_type {
+                    if target.primary_key.len() != 1 || referenced_type != key_type {
                         return Err(reference_error(
                             entity.name,
-                            field,
+                            &source,
                             target.name,
-                            Some((target.primary_key, key_type)),
+                            Some((target.primary_key[0], key_type)),
                         ));
                     }
-                    if let FieldType::List { max_items, .. } = field.value {
-                        list_fanout += max_items;
-                        if list_fanout > 32
-                            || reference.index != handle(field.name)
-                            || !list_indexes.insert(reference.index)
-                        {
-                            return Err(Error::InvalidSchema.into());
-                        }
-                        name(&mut bytes, target.name)?;
-                        name(&mut bytes, field.name)?;
-                        continue;
-                    }
-                    if !RowKey::supports(field.value) {
-                        return Err(Error::InvalidSchema.into());
-                    }
-                    let index = entity
-                        .indexes
-                        .iter()
-                        .find(|index| {
-                            index.id == reference.index
-                                && !index.present_only
-                                && index.fields.first() == Some(&field.name)
-                        })
-                        .ok_or(Error::InvalidSchema)?;
                     name(&mut bytes, target.name)?;
-                    name(&mut bytes, index.name)?;
+                    name(&mut bytes, reverse_name)?;
                 }
             }
-            name(&mut bytes, entity.primary_key)?;
+            // Zero is outside the scalar name-length domain and introduces exactly two names.
+            if entity.primary_key.len() > 1 {
+                bytes.extend(0u32.to_le_bytes());
+            }
+            for name_part in entity.primary_key {
+                name(&mut bytes, name_part)?;
+            }
             entity.encode_indexes(&mut bytes)?;
+            for index in entity.indexes {
+                if let Some(name) = index.reference {
+                    let target = entities
+                        .iter()
+                        .find(|e| e.name == name)
+                        .ok_or(Error::InvalidSchema)?;
+                    if target.primary_key.len() != 2
+                        || index.fields.len() != 2
+                        || index.filter.is_some()
+                        || index.present_only
+                        || !index
+                            .fields
+                            .iter()
+                            .zip(target.primary_key)
+                            .all(|(source, key)| {
+                                entity
+                                    .field_by_name(source)
+                                    .zip(target.field_by_name(key))
+                                    .is_some_and(|(s, t)| !s.optional && s.value == t.value)
+                            })
+                    {
+                        return Err(Error::InvalidSchema.into());
+                    }
+                }
+            }
         }
         types.encode(&mut bytes)?;
         // Versioned policy trailer only for schemas that declare defaults. Existing
@@ -617,7 +750,7 @@ impl Schema {
             bytes.extend(b"ic-db:insert-defaults:v1\0");
             bytes.extend((defaults.len() as u32).to_le_bytes());
             for (entity, field, value) in defaults {
-                if field.name == entity.primary_key {
+                if entity.primary_key.contains(&field.name) {
                     return Err(Error::InvalidSchema.into());
                 }
                 name(&mut bytes, entity.name)?;
@@ -636,7 +769,7 @@ impl Schema {
                         || field.optional
                         || field.default.is_some()
                         || field.reference.is_some()
-                        || field.name == entity.primary_key
+                        || entity.primary_key.contains(&field.name)
                         || seen[managed.slot()]
                     {
                         return Err(Error::InvalidSchema.into());
@@ -656,7 +789,12 @@ impl Schema {
             }
         }
         for entity in entities.iter().filter(|entity| entity.auto_increment) {
-            if !matches!(entity.key_type()?, FieldType::Nat32 | FieldType::Nat64) {
+            if entity.primary_key.len() != 1
+                || !matches!(
+                    entity.leading_key_type()?,
+                    FieldType::Nat32 | FieldType::Nat64
+                )
+            {
                 return Err(Error::InvalidSchema.into());
             }
             bytes.extend(b"ic-db:auto-increment:v1\0");

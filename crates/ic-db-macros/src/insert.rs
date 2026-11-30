@@ -130,7 +130,7 @@ impl Literal {
 pub(super) fn emit<'a>(
     item: &ItemStruct,
     fields: impl Clone + Iterator<Item = (&'a Field, &'a syn::Ident)>,
-    primary: &str,
+    primary: &[String],
     auto_increment: bool,
 ) -> TokenStream {
     let entity = &item.ident;
@@ -138,11 +138,14 @@ pub(super) fn emit<'a>(
     let input = format_ident!("{}Insert", entity);
     let (ids, types): (Vec<_>, Vec<_>) = fields
         .clone()
-        .filter(|(field, _)| field.managed.is_none() && !(auto_increment && field.name == primary))
+        .filter(|(field, _)| {
+            field.managed.is_none()
+                && !(auto_increment && primary == std::slice::from_ref(&field.name))
+        })
         .map(|(field, id)| (id, field.rust_type()))
         .unzip();
     let resolved = fields.map(|(field, id)| {
-        if auto_increment && field.name == primary {
+        if auto_increment && primary == std::slice::from_ref(&field.name) {
             return quote!(#id: _identity.ok_or(::ic_db::Error::ManagedField)?.try_into().map_err(|_| ::ic_db::Error::ArithmeticOverflow)?);
         }
         if field.managed.is_some() {
@@ -166,7 +169,7 @@ pub(super) fn emit<'a>(
                     value
                 }
             }
-            None if name == primary
+            None if primary == std::slice::from_ref(name)
                 && matches!(field.kind, Kind::Scalar(crate::field::Scalar::Ulid)) =>
             {
                 quote!(::ic_db::__private::insert_ulid(_time)?)

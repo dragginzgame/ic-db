@@ -81,6 +81,7 @@ pub(super) struct Field {
     pub reference: Option<Reference>,
 }
 pub(super) struct Reference {
+    pub member: Option<String>,
     pub target: syn::Path,
     pub index: Option<String>,
 }
@@ -177,7 +178,14 @@ impl Field {
                 "managed fields require a nonoptional scalar Timestamp without a default or reference",
             ));
         }
-        if reference.is_some() && !kind.primary_key() {
+        if reference.as_ref().is_some_and(|r| r.member.is_some()) {
+            if many.is_some() || !matches!(kind, Kind::Named(_, false)) {
+                return Err(syn::Error::new_spanned(
+                    meta,
+                    "member reference requires one directly embedded named record",
+                ));
+            }
+        } else if reference.is_some() && !kind.primary_key() {
             return Err(syn::Error::new_spanned(
                 meta,
                 "references currently require an integer, U256, Ulid, Principal, Account or Subaccount",
@@ -292,6 +300,7 @@ impl Field {
             Some(Reference {
                 target: entity,
                 index,
+                ..
             }) => {
                 let index = index.as_ref().expect("reverse index was resolved");
 
@@ -424,23 +433,29 @@ impl Field {
         (quote!(writer.#method(*value)?), quote!(reader.#method()))
     }
 }
-fn parse_reference(part: &Meta) -> syn::Result<Reference> {
+pub(super) fn parse_reference(part: &Meta) -> syn::Result<Reference> {
     let mut entity = None;
+    let mut member = None;
     let mut index = None;
     for option in meta_items(part)? {
         if option.path().is_ident("entity") {
             let target = syn::parse_str(&text(&option)?)?;
             once(&mut entity, target, &option)?;
+        } else if option.path().is_ident("member") {
+            let name = text(&option)?;
+            syn::parse_str::<syn::Ident>(&name)?;
+            once(&mut member, name, &option)?;
         } else if option.path().is_ident("index") {
             once(&mut index, text(&option)?, &option)?;
         } else {
             return Err(syn::Error::new_spanned(
                 option,
-                "references accepts an entity type path and optional index name",
+                "references accepts an entity type path, optional record member and optional index name",
             ));
         }
     }
     Ok(Reference {
+        member,
         target: entity.ok_or_else(|| {
             syn::Error::new_spanned(part, "references requires an entity type path")
         })?,

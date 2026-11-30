@@ -1,7 +1,7 @@
 //! Positional primary-key lookups over a live database or session.
 
 use super::{Database, Projection, QuerySource, SelectColumns, Selection};
-use crate::{Entity, EntitySchema, Error, Id, IndexValue, PrimaryKey, primary::RowKey};
+use crate::{Entity, EntitySchema, Error, Id, IndexValue, PrimaryKey};
 use ic_storage::{DefaultMemoryImpl, Memory};
 
 /// A bulk lookup that reads whole rows by default. Call `select` for individual columns.
@@ -84,12 +84,12 @@ impl<E: SelectColumns, S: Selection<E>, M: Memory> SelectedGetMany<'_, E, S, M> 
         let positions = selection.positions();
         let positions = positions.as_ref();
         Projection::Columns(positions).mask(E::SCHEMA)?;
-        let primary = E::SCHEMA.primary_position().ok_or(Error::Corrupt)?;
+        let primary = E::SCHEMA.primary_mask();
         self.lookup.fetch_with(|entity, key, bytes| {
             let mut spans = [(0, 0); crate::schema::MAX_FIELDS];
             let mut values = [IndexValue::Absent; crate::schema::MAX_FIELDS];
-            entity.inspect_fields(bytes, 1 << primary, &mut values, Some(&mut spans))?;
-            if RowKey::from_index(values[primary])? != key.into_row_key() {
+            entity.inspect_fields(bytes, primary, &mut values, Some(&mut spans))?;
+            if entity.row_identity(&values)? != key.into_row_key() {
                 return Err(Error::Corrupt);
             }
             selection.decode_spans(bytes, &spans)

@@ -79,7 +79,7 @@ pub(super) fn select<'a>(
             let field = super::ResolvedField::resolve(entity, name)?;
             if (field.member.is_none() && !key::supports(entity.fields[field.position].value))
                 || order[..i].iter().any(|term| term.field == name)
-                || (name == entity.primary_key && i + 1 != order.len())
+                || (entity.primary_key == [name] && i + 1 != order.len())
             {
                 return Err(Error::InvalidQuery);
             }
@@ -89,7 +89,10 @@ pub(super) fn select<'a>(
             };
         }
     }
-    let single_row = equality(entity, request, entity.primary_key).is_some();
+    let single_row = entity
+        .primary_key
+        .iter()
+        .all(|name| equality(entity, request, name).is_some());
     let primary_direction = request.primary_descending(entity);
     let direction = |index, fixed| {
         if single_row {
@@ -146,7 +149,7 @@ pub(super) fn select<'a>(
     let mut best: Option<(IndexPath<'_>, bool)> = None;
     for index in entity.indexes {
         let values = leading_equalities(entity, request, index);
-        if (primary_fits && values.is_empty())
+        if (primary_fits && values.is_empty() && index.filter.is_none())
             || !complete_membership(entity, index, index.fields, &values, request)
         {
             continue;
@@ -190,14 +193,18 @@ pub(super) fn select<'a>(
             varying.push(positions[i]);
         }
     }
-    let primary = entity.primary_position().ok_or(Error::InvalidQuery)?;
-    if varying.last().map(|order| order.field.position) != Some(primary) {
-        varying.push(SortField {
-            field: super::ResolvedField::direct(primary),
-            descending: false,
-        });
+    for name in entity.primary_key {
+        let position = entity.field_position(name).ok_or(Error::InvalidSchema)?;
+        if !varying
+            .iter()
+            .any(|order| order.field.member.is_none() && order.field.position == position)
+        {
+            varying.push(SortField {
+                field: super::ResolvedField::direct(position),
+                descending: false,
+            });
+        }
     }
-
     Ok(Path::Filtered {
         sort: Some(varying),
     })
@@ -233,7 +240,10 @@ pub(super) fn select_unique_aggregate_path<'a>(
 ) -> Result<(), Error> {
     if plan.index.is_none()
         && !request.predicates.is_empty()
-        && equality(entity, request, entity.primary_key).is_none()
+        && !entity
+            .primary_key
+            .iter()
+            .all(|name| equality(entity, request, name).is_some())
         && let Some(path) = unique_lookup(entity, request)?
     {
         plan.use_index(entity, path);
@@ -281,7 +291,9 @@ pub(super) fn select_filtered_path<'a>(
                 fixed_prefix_value(entity, request, plan, field)
             }));
     }
-    let primary = equality(entity, request, entity.primary_key);
+    let primary = (entity.primary_key.len() == 1)
+        .then(|| equality(entity, request, entity.primary_key[0]))
+        .flatten();
     if covers_keys(
         entity,
         request,
@@ -289,7 +301,7 @@ pub(super) fn select_filtered_path<'a>(
         CoveragePath::Primary {
             fixed: primary.is_some(),
         },
-        &|field| primary.filter(|_| field == entity.primary_key),
+        &|field| primary.filter(|_| entity.primary_key == [field]),
     ) {
         return Ok(true);
     }
@@ -330,7 +342,12 @@ pub(super) fn select_filtered_path<'a>(
         let (fixed, width, name) = rank(index, path.fixed);
         let bounded = super::range::has_secondary_bound(entity, plan, &path, can_probe);
         // A complete sparse traversal already skips rows with absent components.
-        if values.is_empty() && !bounded && !covered && !index.present_only {
+        if values.is_empty()
+            && !bounded
+            && !covered
+            && !index.present_only
+            && index.filter.is_none()
+        {
             continue;
         }
         let score = CandidateRank {
@@ -378,17 +395,30 @@ fn covers_keys<'a>(
         .clauses()
         .zip(plan.clauses())
         .all(|(clause, terms)| {
-            let key_proves_clause = clause.iter().zip(terms).any(|(p, term)| {
-                // Every entry in an admitted sparse path has all its components.
-                (term.tests_presence
-                    && (entity.field_is_required(p.field)
-                        || index.is_some_and(|i| i.present_only && i.fields.contains(&p.field))))
-                    || fixed_comparison(entity, p, lookup) == Some(true)
-            });
-
-            key_proves_clause
-                || super::range::key_range_proves_clause(entity, index, fixed, terms, prefix_len)
+            clause_covered(entity, (index, fixed, prefix_len), clause, terms, lookup)
         })
+}
+
+pub(super) fn clause_covered<'a>(
+    entity: &EntitySchema,
+    (index, fixed, prefix_len): (Option<&IndexSchema>, usize, usize),
+    clause: &[Predicate<'_>],
+    terms: &[super::Term<'_>],
+    lookup: &dyn Fn(&str) -> Option<IndexValue<'a>>,
+) -> bool {
+    let key_proves_clause = clause.iter().zip(terms).any(|(p, term)| {
+        // Every entry in an admitted sparse path has all its components.
+        (term.tests_presence
+            && (entity.field_is_required(p.field)
+                || index.is_some_and(|i| i.present_only && i.fields.contains(&p.field))))
+            || index
+                .and_then(|i| i.filter)
+                .is_some_and(|(flag, expected)| p.matches_flag(flag, expected))
+            || fixed_comparison(entity, p, lookup) == Some(true)
+    });
+
+    key_proves_clause
+        || super::range::key_range_proves_clause(entity, index, fixed, terms, prefix_len)
 }
 
 fn leading_equalities<'a>(
@@ -501,6 +531,13 @@ pub(super) fn complete_membership(
     values: &[IndexValue<'_>],
     request: &Request<'_>,
 ) -> bool {
+    if let Some((flag, expected)) = index.filter
+        && !request
+            .clauses()
+            .any(|clause| matches!(clause, [p] if p.matches_flag(flag, expected)))
+    {
+        return false;
+    }
     !index.present_only
         || index.fields.iter().all(|name| {
             entity.field_by_name(name).is_some_and(|field| {
@@ -526,7 +563,11 @@ fn scan_direction(
         fields[..prefix_len].contains(name) || equality(entity, request, name).is_some()
     };
     // A fixed primary key admits at most one record, so every admitted order fits.
-    if fields[..prefix_len].contains(&entity.primary_key) {
+    if entity
+        .primary_key
+        .iter()
+        .all(|name| fields[..prefix_len].contains(name))
+    {
         return Some(primary_direction);
     }
     // Once the requested order distinguishes a complete unique tuple, no
@@ -558,18 +599,43 @@ fn scan_direction(
     }
     // The primary key uniquely determines all later components. Compare both
     // sequences only up to it, stripping fields constant across matching rows.
+    if entity.primary_key.len() > 1 {
+        fn normalized<'a>(
+            fields: &[&'a str],
+            primary: &[&'a str],
+            fixed: impl Fn(&&str) -> bool,
+        ) -> Vec<&'a str> {
+            let mut sequence = Vec::new();
+            for &name in fields.iter().chain(primary.iter()) {
+                if !fixed(&name) && !sequence.contains(&name) {
+                    sequence.push(name);
+                }
+                if primary
+                    .iter()
+                    .all(|key| fixed(key) || sequence.contains(key))
+                {
+                    break;
+                }
+            }
+            sequence
+        }
+        let requested: Vec<_> = order.iter().map(|term| term.field).collect();
+        return (normalized(&requested, entity.primary_key, fixed)
+            == normalized(fields, entity.primary_key, fixed))
+        .then_some(primary_direction);
+    }
     let wanted = order
         .iter()
         .map(|term| term.field)
-        .take_while(|name| *name != entity.primary_key)
+        .take_while(|name| *name != entity.primary_key[0])
         .filter(|name| !fixed(name))
-        .chain(std::iter::once(entity.primary_key));
+        .chain(std::iter::once(entity.primary_key[0]));
     let supplied = fields
         .iter()
         .copied()
-        .take_while(|name| *name != entity.primary_key)
+        .take_while(|name| *name != entity.primary_key[0])
         .filter(|name| !fixed(name))
-        .chain(std::iter::once(entity.primary_key));
+        .chain(std::iter::once(entity.primary_key[0]));
 
     wanted.eq(supplied).then_some(primary_direction)
 }

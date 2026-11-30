@@ -2935,6 +2935,8 @@ fn optional_membership_admission_and_corrupt_presence_fail_closed() {
             .indexes
             .iter()
             .map(|value| ic_db::IndexSchema {
+                reference: None,
+                filter: value.filter,
                 id: value.id,
                 name: value.name,
                 fields: value.fields,
@@ -3688,4 +3690,128 @@ fn native_fixture_reopens_application_storage_after_refusals() {
     let db = fixture.open(schema).unwrap();
     assert_eq!(db.get::<TokenRow>(1).unwrap().unwrap().token, 7);
     assert!(db.get::<TokenRow>(2).unwrap().is_none());
+}
+
+#[test]
+fn owners_outside_a_filtered_index_still_restrict_target_deletion() {
+    #[entity(store=ic_db::testing::FixtureStore, pk(field="id"),
+       index(name="open",field="parent_id",filter(active=true)), index(field="parent_id"),
+       fields(field(name="id",value(item(prim="Nat64"))),field(name="active",value(item(prim="Bool"))),
+           field(name="parent_id",value(item(prim="Nat64")),references(entity="Parent"))))]
+    struct Link {}
+    let schema = Schema::new(&[Parent::SCHEMA, Link::SCHEMA]).unwrap();
+    let fixture = ic_db::testing::Fixture::new("link.rows.v1");
+    let mut db = fixture.create(schema, [2; 16]).unwrap();
+    let mut batch = Batch::new();
+    batch.insert(&Parent { id: 1 }).unwrap();
+    batch
+        .insert_input(Link::insert().id(1).active(false).parent_id(1))
+        .unwrap();
+    db.commit(batch).unwrap();
+    let mut deletion = Batch::new();
+    deletion.delete::<Parent>(1).unwrap();
+    assert!(matches!(
+        db.commit(deletion),
+        Err(Error::ReferenceViolation)
+    ));
+    assert!(
+        db.index_prefix::<Link>("open", &[1_u64.into()], 1)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn embedded_reference_uses_final_batch_state_and_survives_reopen() {
+    #[record(fields(field(name = "parent", value(opt, item(prim = "Nat64")))))]
+    struct Details {}
+    #[entity(store=ic_db::testing::FixtureStore,pk(field="id"),
+        index(name="by_parent",field="details.parent"),
+        fields(field(name="id",value(item(prim="Nat64"))),
+            field(name="details",value(opt,item(is="Details")),references(member="parent",entity="Parent"))))]
+    struct Owner {}
+    let schema = Schema::new(&[Parent::SCHEMA, Owner::SCHEMA]).unwrap();
+    // The contract binds both the target width and the enforced relation, even
+    // when row layouts and the physical member index are otherwise identical.
+    let mut id = Parent::SCHEMA.fields[0];
+    id.value = ic_db::FieldType::Nat32;
+    let narrow_target = Box::leak(Box::new(ic_db::EntitySchema {
+        fields: Box::leak(Box::new([id])),
+        ..*Parent::SCHEMA
+    }));
+    assert!(matches!(
+        Schema::new(&[narrow_target, Owner::SCHEMA]),
+        Err(Error::InvalidSchema)
+    ));
+    let mut plain = Owner::SCHEMA.fields.to_vec();
+    plain
+        .iter_mut()
+        .find(|field| field.name == "details")
+        .unwrap()
+        .reference = None;
+    let unchecked = Box::leak(Box::new(ic_db::EntitySchema {
+        fields: Box::leak(plain.into_boxed_slice()),
+        ..*Owner::SCHEMA
+    }));
+    assert_ne!(
+        schema.fingerprint(),
+        Schema::new(&[Parent::SCHEMA, unchecked])
+            .unwrap()
+            .fingerprint()
+    );
+    let fixture = ic_db::testing::Fixture::new("nested.refs.v1");
+    let mut db = fixture.create(schema.clone(), [4; 16]).unwrap();
+    let details = |parent| {
+        Some(Details {
+            parent: Some(parent),
+        })
+    };
+    let owner = |parent| Owner {
+        id: 7,
+        details: details(parent),
+    };
+    let mut missing = Batch::new();
+    missing.insert(&owner(0)).unwrap();
+    assert!(matches!(db.commit(missing), Err(Error::ReferenceViolation)));
+    let mut create = Batch::new();
+    create
+        .insert_input(Owner::insert().id(7).details(details(0)))
+        .unwrap();
+    create.insert(&Parent { id: 0 }).unwrap();
+    db.commit(create).unwrap();
+    let mut repoint = Batch::new();
+    repoint.delete::<Parent>(0).unwrap();
+    repoint.replace(&owner(5)).unwrap();
+    repoint.insert(&Parent { id: 5 }).unwrap();
+    db.commit(repoint).unwrap();
+    drop(db);
+    let mut db = fixture.open(schema).unwrap();
+    let mut blocked = Batch::new();
+    blocked.delete::<Parent>(5).unwrap();
+    assert!(matches!(db.commit(blocked), Err(Error::ReferenceViolation)));
+    assert_eq!(
+        db.index_prefix::<Owner>("by_parent", &[5_u64.into()], 2)
+            .unwrap(),
+        [owner(5)]
+    );
+    let mut unlink = Batch::new();
+    unlink.delete::<Parent>(5).unwrap();
+    unlink
+        .replace(&Owner {
+            id: 7,
+            details: Some(Details { parent: None }),
+        })
+        .unwrap();
+    db.commit(unlink).unwrap();
+    db.upsert(&Owner {
+        id: 7,
+        details: None,
+    })
+    .unwrap();
+    assert_eq!(
+        db.index_prefix::<Owner>("by_parent", &[ic_db::IndexValue::Absent], 2)
+            .unwrap()
+            .len(),
+        1
+    );
 }

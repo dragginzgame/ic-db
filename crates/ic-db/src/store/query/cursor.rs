@@ -4,7 +4,7 @@ use super::{
     ENTITY_PREFIX_BYTES, INDEX_PREFIX_BYTES, MemberNeedle, Plan, Projection, Request, TermOperand,
     consume_index_component, distinct,
 };
-use crate::{EntitySchema, Error, key, primary::RowKey};
+use crate::{EntitySchema, Error};
 use sha2::{Digest, Sha256};
 
 /// A bounded logical position, bound to database, schema, query and direction.
@@ -261,17 +261,17 @@ impl Plan<'_> {
                 consume_index_component(entity, index, name, &mut remaining)?;
             }
             if !index.unique {
-                key::consume(&mut remaining, entity.key_type()?)?;
+                entity.decode_key(remaining)?;
+                remaining = &[];
             }
             if !remaining.is_empty() {
                 return Err(Error::InvalidCursor);
             }
         } else {
-            RowKey::decode(
+            entity.decode_key(
                 bytes
                     .get(ENTITY_PREFIX_BYTES..)
                     .ok_or(Error::InvalidCursor)?,
-                entity.key_type()?,
             )?;
         }
 

@@ -27,6 +27,122 @@ as users and mappings in existing fixtures do not prescribe product entities or
 establish application compatibility. The private Toko GitHub repository is a
 separate tier-2 coverage target; the obsolete local checkout is not evidence.
 
+## Composite primary key investigation
+
+IC DB supports a scalar primary field or a pair of required primary fields. Choose the pair when it identifies the row throughout its lifetime. An independent scalar ID can retain its identity through a change to a compound unique key. [Implementation issue](https://github.com/dragginzgame/ic-db/issues/47)
+
+### Installed native composite layout
+
+The same PocketIC driver inserted 128 associations keyed by two Nat32 values, read an exact hit and miss, paged a fixed owner in peer order, then inserted 128 referencing receipts. Both layouts include a status index and an index for incoming references. The query resumed its existing cursor after a stopped canister upgrade between pages two and three. The two principals and ULID/Account cases are separately covered by native integrity tests.
+
+| Measurement | Nat64 ID + compound unique | Native pair |
+| --- | ---: | ---: |
+| Insert rows 32–63, IC instructions | 15,121,892 | 9,266,618 |
+| Same update, charged cycles | 22,116,550 | 16,261,272 |
+| Exact hit / miss, IC instructions | 638,159 / 567,334 | 529,630 / 527,920 |
+| First five-row page, IC instructions | 997,009 | 674,270 |
+| Serialized continuation, bytes | 51 | 47 |
+| Insert receipts 32–63, IC instructions | 13,882,575 | 12,856,590 |
+| Association row / index bytes | 3,840 / 6,528 | 2,816 / 3,328 |
+| Row / index bytes including receipts | 6,528 / 9,728 | 5,504 / 6,528 |
+| Uncompressed Wasm / code-section bytes | 381,151 / 355,262 | 380,680 / 354,855 |
+
+Each call opens the store. Byte counts sum the occupied keys and values, excluding tree overhead and reserved pages. The Wasm comparison is between matched layouts built with the new engine and identical exports. Wider natural keys increase the owner bytes carried by other indexes. These measurements apply to the eight-byte pair.
+
+### Check against a consumer schema
+
+At Toko commit `7b9c1c71`, all 69 entity declarations in the shared canister schema specify a single primary field. Seventeen declare a two-field unique index. These declarations show how the consumer uses today's API. Two different modeling needs are visible in the schema and call sites:
+
+- Discovery records one association per `(wallet, project)`, both Principals. Its write operation explicitly chooses that pair for insert-if-absent. The ledger maintains a balance per `(collection_id, account)`, a ULID and an Account, and looks up that pair to update a quantity. Both are candidates for expressing the pair as the row identity while preserving the named fields and their types. [Association schema](https://github.com/dragginzgame/toko/blob/7b9c1c71d266901a8dcb604479840ec03369bedf/crates/toko-schema/src/canister/discovery_shard/entity.rs#L12) · [Association write](https://github.com/dragginzgame/toko/blob/7b9c1c71d266901a8dcb604479840ec03369bedf/apps/toko/discovery_shard/src/ops/mod.rs#L17) · [Balance schema](https://github.com/dragginzgame/toko/blob/7b9c1c71d266901a8dcb604479840ec03369bedf/crates/toko-schema/src/canister/project_ledger/entity.rs#L32) · [Balance update](https://github.com/dragginzgame/toko/blob/7b9c1c71d266901a8dcb604479840ec03369bedf/apps/toko/project_ledger/src/ops/mutations.rs#L52)
+- A generator layer has its own ULID. Its position is unique within a generator, and parts reference the layer by ID. That ID can survive reordering. Token holdings provide another boundary: the unique `(token_id, copy_number)` constraint applies only when a copy number exists. A primary key must identify every row. Both cases justify keeping scalar primary keys and alternate unique constraints. [Layer and part](https://github.com/dragginzgame/toko/blob/7b9c1c71d266901a8dcb604479840ec03369bedf/crates/toko-schema/src/canister/project/generator_studio.rs#L39) · [Token holding](https://github.com/dragginzgame/toko/blob/7b9c1c71d266901a8dcb604479840ec03369bedf/crates/toko-schema/src/canister/project_ledger/entity.rs#L296)
+
+A first design should specify typed lookup and reference construction, component order and immutability, schema inspection, and explicit migration from a surrogate ID. Include heterogeneous types and the existing encoded-key size limit. Existing deployments can keep their current declarations. Toko provides examples for evaluating this general contract. No consumer migration is implied.
+
+### Installed comparison
+
+The benchmark inserts 128 links across eight owners and 16 peers in interleaved owner order. Both builds include one nonunique status index. The baseline supplies an independent Nat64 ID and a unique index on `(owner, peer)`. The packed layout derives both Nat32 values from its Nat64 ID. Both return the same logical record. This tests the cost of these two application layouts using released key types. It does not measure a hypothetical tuple codec, independent per-component references, or general composite-key support.
+
+| Measured on PocketIC | Scalar ID + unique pair | Packed Nat64 pair |
+| --- | ---: | ---: |
+| First insert, instructions / cycles | 745,280 / 7,739,705 | 661,717 / 7,656,138 |
+| Insert row 128, instructions / cycles | 1,220,121 / 8,214,584 | 906,032 / 7,900,491 |
+| Insert rows 65–96, instructions / cycles | 16,160,415 / 23,154,959 | 9,336,301 / 16,330,841 |
+| Exact lookup hit, instructions | 602,922 | 489,082 |
+| Exact lookup miss, instructions | 549,421 | 503,630 |
+| Traverse one owner's 16 links over four pages, instructions | 3,511,346 | 2,413,472 |
+| Serialized continuation, bytes | 51 | 47 |
+| Row entries / occupied key and value bytes | 128 / 3,840 | 128 / 2,816 |
+| Secondary entries / occupied key and value bytes | 256 / 6,528 | 128 / 3,328 |
+| Uncompressed Wasm / code section, bytes | 374,994 / 349,511 | 374,221 / 348,899 |
+
+Each call opens the store. Exact reads use the generated compound unique lookup or a direct primary-key get. The range is `owner == 3` ordered by peer, or the inclusive packed primary-key range from `(3, 0)` through `(3, u32::MAX)`. The driver checks every logical result and continuation against the expected order. Cycles are whole update-call balance deltas. Storage totals exclude tree overhead, metadata and reserved pages. The Wasms have the same exported methods. Their size difference includes the generated entity, lookup and query code reachable for each layout and gives no estimate of the code size of a general tuple-key implementation.
+
+### Where the tradeoff changes
+
+- **Stable identity and references.** An independent ID lets the pair change under a unique constraint while references to the row keep working. A change to a packed identity requires a new row key and repointing incoming references. An `Id<Link>` works with the packed scalar today. Packing also removes the separately declared owner and peer fields, so this compact layout cannot enforce independent foreign keys on those components. Retaining them would require storage and an invariant that they agree with the packed ID.
+- **Key width and additional indexes.** Both primary keys in this fixture are eight bytes, so every status entry has the same width. For a 16-byte natural identity replacing an eight-byte ID, each *other* nonunique secondary entry costs 16 extra bytes under the current codec, eight each in the key suffix and the owner value. Each other unique entry costs eight extra bytes in its owner value. A direct reference field also carries a wider key. For two Nat64 components the eliminated unique-pair entry would save 33 bytes per row (nine namespace bytes, 16 component bytes, eight owner bytes). Three other nonunique indexes alone would more than offset that saving. This is byte accounting under fixed-width assumptions, not an installed measurement.
+- **Schema compatibility.** The original packed comparison admitted one nonoptional primary field. Typed IDs, generated accessors, reference checks and cursors all use that admitted scalar encoding. Schema copy preserves row identity and primary-key type. A deployed surrogate-to-natural rekey needs an explicit migration of rows and inbound references even when both representations use Nat64. Existing cursors cannot be carried across the change.
+- **Measurement scope.** The installed native comparison above covers equal-width keys with secondary indexes and incoming references. Installed costs for wider Principal and Account pairs remain unmeasured.
+
+Frozen IcyDB keeps primary-key component encoding separate from relation indexing. IC DB's existing scalar contract provides the direct-lookup control here. [Frozen primary-key component encoder](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/data/structural_field/primary_key_component/encode.rs)
+
+From the repository root:
+
+```sh
+out="$PWD/qualification/target/evidence/link-identity"
+mkdir -p "$out"
+for layout in link-identity packed-link native-link; do
+  cargo build --manifest-path qualification/Cargo.toml --locked -p ic-db-records-benchmark-canister --features "$layout" --target wasm32-unknown-unknown --release || exit 1
+  cp qualification/target/wasm32-unknown-unknown/release/ic_db_records_benchmark_canister.wasm "$out/$layout.wasm"
+done
+IC_DB_LINK_DIR="$out" bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test link_identity -- --ignored --nocapture
+```
+
+## Embedded scalar references
+
+Two fresh PocketIC canisters run the same Wasm and store schema. One layout stores an optional Nat64 reference at the top level. The other stores that optional Nat64 inside a required one-member record. Each layout has one nonunique reverse index. The driver measures a full write including store open and batch commit. Cycles cover the whole update call. Before testing restricted deletion, the driver traps after a successful repoint, verifies that all stable bytes match the pre-call backing, then upgrades.
+
+| Operation | Flat instructions | Embedded instructions | Flat cycles | Embedded cycles |
+| --- | ---: | ---: | ---: | ---: |
+| Refuse insert with missing target | 528,058 | 529,890 | 7,532,730 | 7,534,564 |
+| Insert target and owner in one batch | 860,400 | 861,678 | 7,865,110 | 7,866,390 |
+| Refuse deletion of referenced target after upgrade | 572,767 | 598,434 | 7,578,439 | 7,604,108 |
+| Repoint owner, insert new target, delete old target | 1,066,996 | 1,074,212 | 8,072,054 | 8,079,272 |
+| Unlink owner and delete target | 972,723 | 979,049 | 7,977,781 | 7,984,109 |
+
+The layouts returned the same outcomes. The embedded path cost 0.15% more instructions for the successful insert and 4.48% more for the refused deletion in this fixture. Native tests also exercise an optional parent record, absent members, a zero-valued key, and reopening the reference index.
+
+```sh
+cargo build --manifest-path qualification/Cargo.toml --locked -p ic-db-records-benchmark-canister --features embedded-reference --target wasm32-unknown-unknown --release
+IC_DB_REFERENCE_WASM="$PWD/qualification/target/wasm32-unknown-unknown/release/ic_db_records_benchmark_canister.wasm" \
+  bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test embedded_reference -- --ignored --nocapture
+```
+
+## Filtered queue index
+
+The installed fixture compares `(pending, priority)` with `(priority) filter(pending = true)` on two fresh canisters running the same Wasm. Both use Nat64 row IDs and Nat32 priorities. The driver inserts 96 completed and four pending rows, moves one completed row into the queue and one pending row out, and reads the queue in priority and ID order with a two-row page limit. It traps after a further change, compares all stable bytes, upgrades, and checks the ordered IDs again.
+
+| Operation | Compound instructions | Filtered instructions | Compound cycles | Filtered cycles |
+| --- | ---: | ---: | ---: | ---: |
+| Insert third batch of 32 completed rows | 10,216,549 | 5,603,348 | 17,219,492 | 12,606,293 |
+| Insert four pending rows | 1,818,352 | 1,743,367 | 8,821,216 | 8,746,233 |
+| Move one row into queue | 1,060,136 | 888,038 | 8,063,002 | 7,890,906 |
+| Move one row out of queue | 1,099,766 | 957,193 | 8,102,630 | 7,960,059 |
+
+The compound index held 100 entries totaling 3,000 key and value bytes. The filtered index held four totaling 116 bytes. This counts occupied index entries and excludes tree overhead and reserved stable pages. The three pre-upgrade page calls (two result pages and the final empty page) totaled 2,010,351 instructions for the compound index and 1,963,489 for the filtered index. Page costs include reopening the store. The comparison supports the filtered declaration for a sparse queue with frequent completed-row writes.
+
+For the ordinary unfiltered fluent workload, the benchmark Wasm grew from 359,933 to 360,911 bytes (+978), including 944 additional code-section bytes. Across its 18 query calls, instructions changed by +146 to +272 relative to the query-explanation worktree.
+
+```sh
+cargo build --manifest-path qualification/Cargo.toml --locked -p ic-db-records-benchmark-canister --features filtered-queue --target wasm32-unknown-unknown --release
+IC_DB_QUEUE_WASM="$PWD/qualification/target/wasm32-unknown-unknown/release/ic_db_records_benchmark_canister.wasm" \
+  bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test filtered_queue -- --ignored --nocapture
+```
+
+## Query explanations with diagnostics disabled
+
+Before and after adding the optional `explain` feature, `make m2-fluent-workload` produced a 359,933-byte uncompressed benchmark Wasm with a 335,131-byte code section. All 18 installed fluent query calls returned the same results and instruction counts across the settled and post-upgrade runs. These measurements cover the ordinary fetch path with the feature disabled.
+
 ## Auto-increment integer keys
 
 The installed fixture compares the second committed insert into five otherwise matching entities with one nonunique index. Each case starts with its own canister. The call opens the store, stages the input and commits. Write counts and bytes come from the stable-memory interface. Key lengths are measured from the stored row and index entries.

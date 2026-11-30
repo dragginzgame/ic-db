@@ -854,7 +854,7 @@ dependencies = [
  "ic-storage",
  "postcard",
  "serde",
- "sha2 0.11.2",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -895,7 +895,7 @@ dependencies = [
  "ic-storage",
  "memchr",
  "serde",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "ulid",
 ]
 
@@ -971,7 +971,7 @@ dependencies = [
  "postcard",
  "rusqlite",
  "serde",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "tokio",
  "toko-tooling",
  "wasmparser",
@@ -1100,7 +1100,7 @@ version = "0.80.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e4663171264c16016311a52ef2e4da62b653f409c162f45cc1e6812e07601b8"
 dependencies = [
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.18",
 ]
 
@@ -2336,9 +2336,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
