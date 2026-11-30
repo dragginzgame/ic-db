@@ -666,8 +666,20 @@ fn composite_identity_orders_pages_and_enforces_whole_references_in_final_batch_
 
 #[test]
 fn component_order_binds_the_manifest_and_invalid_pairs_refuse_at_admission() {
-    fn schema(keys: &'static [&'static str]) -> Result<Schema, Error> {
+    fn schema(keys: &'static [&'static str], use_secondary: bool) -> Result<Schema, Error> {
+        let mut fields = Membership::SCHEMA.fields.to_vec();
+        let wallet = fields
+            .iter_mut()
+            .find(|field| field.name == "wallet")
+            .unwrap();
+        let lookup = Membership::SCHEMA
+            .indexes
+            .iter()
+            .find(|index| index.name == "wallet")
+            .unwrap();
+        wallet.reference.as_mut().unwrap().index = use_secondary.then_some(lookup.id);
         let membership = Box::leak(Box::new(ic_db::EntitySchema {
+            fields: fields.leak(),
             primary_key: keys,
             ..*Membership::SCHEMA
         }));
@@ -679,10 +691,18 @@ fn component_order_binds_the_manifest_and_invalid_pairs_refuse_at_admission() {
         &["wallet", "absent"],
         &["wallet", "project", "rank"],
     ] {
-        assert!(matches!(schema(keys), Err(Error::InvalidSchema)));
+        assert!(matches!(schema(keys, false), Err(Error::InvalidSchema)));
     }
-    let original = || schema(&["wallet", "project"]).unwrap();
-    let swapped = || schema(&["project", "wallet"]).unwrap();
+    assert!(matches!(
+        schema(&["wallet", "project"], true),
+        Err(Error::InvalidSchema)
+    ));
+    assert!(matches!(
+        schema(&["project", "wallet"], false),
+        Err(Error::InvalidSchema)
+    ));
+    let original = || schema(&["wallet", "project"], false).unwrap();
+    let swapped = || schema(&["project", "wallet"], true).unwrap();
     assert_ne!(original().fingerprint(), swapped().fingerprint());
     let runtime = host(VectorMemory::default());
     let slot = StableKey::parse("test.db.v1").unwrap();
@@ -749,4 +769,59 @@ fn composite_owner_suffix_and_cursor_use_the_same_complete_physical_identity() {
     drop(db);
     let raw = RawMap::load(runtime.open_memory(&slot).unwrap());
     assert_eq!(raw.get(&physical).unwrap(), owner);
+}
+
+#[entity(store = ic_db::testing::FixtureStore, pk(fields = ["wallet_id", "page"]),
+    fields(field(name = "wallet_id", value(item(prim = "Principal")), references(entity = "Wallet")),
+           field(name = "page", value(item(prim = "Nat32")))))]
+struct WalletPage {}
+
+#[test]
+fn primary_reverse_prefix_distinguishes_adjacent_parents_and_surviving_pages() {
+    let schema = || Schema::new(&[Wallet::SCHEMA, WalletPage::SCHEMA]).unwrap();
+    let runtime = host(VectorMemory::default());
+    let slot = StableKey::parse("test.db.v1").unwrap();
+    let mut db = Database::create(runtime.open_memory(&slot).unwrap(), schema(), [4; 16]).unwrap();
+    let first = Principal::from_slice(&[7]);
+    let adjacent = Principal::from_slice(&[7, 0]);
+    let mut seed = Batch::new();
+    seed.insert(&Wallet { id: first }).unwrap();
+    seed.insert(&Wallet { id: adjacent }).unwrap();
+    for wallet_id in [first, adjacent] {
+        seed.insert_input(WalletPage::insert().wallet_id(wallet_id).page(1))
+            .unwrap();
+    }
+    db.commit(seed).unwrap();
+    drop(db);
+    let mut db = Database::open(runtime.open_memory(&slot).unwrap(), schema()).unwrap();
+    let mut replaced = Batch::new();
+    replaced.delete::<Wallet>(first).unwrap();
+    replaced
+        .replace(&WalletPage {
+            wallet_id: first,
+            page: 1,
+        })
+        .unwrap();
+    assert!(matches!(
+        db.commit(replaced),
+        Err(Error::ReferenceViolation)
+    ));
+
+    let mut remove = Batch::new();
+    remove.delete::<Wallet>(first).unwrap();
+    remove
+        .delete::<WalletPage>(WalletPageKey {
+            wallet_id: first,
+            page: 1,
+        })
+        .unwrap();
+    db.commit(remove).unwrap();
+    assert!(
+        db.get::<WalletPage>(WalletPageKey {
+            wallet_id: adjacent,
+            page: 1
+        })
+        .unwrap()
+        .is_some()
+    );
 }

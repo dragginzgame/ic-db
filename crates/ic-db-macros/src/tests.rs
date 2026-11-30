@@ -419,15 +419,23 @@ fn references_require_a_bounded_reverse_access_path() {
         )
         .is_err()
     );
+    assert!(
+        expand(
+            quote!(
+                pk(field = "id"),
+                fields(field(
+                    name = "id",
+                    value(item(prim = "Nat64")),
+                    references(entity = "Target")
+                ))
+            ),
+            quote!(
+                struct Row {}
+            )
+        )
+        .is_ok()
+    );
     for args in [
-        quote!(
-            pk(field = "id"),
-            fields(field(
-                name = "id",
-                value(item(prim = "Nat64")),
-                references(entity = "Target")
-            ))
-        ),
         quote!(
             pk(field = "id"),
             index(field = "id"),
@@ -551,12 +559,17 @@ fn optional_membership_is_explicit_and_cannot_hide_reverse_references() {
         expand(
             quote!(
                 pk(field = "id"),
-                index(fields = ["id", "alias"], unique, present_only),
+                index(
+                    name = "sparse",
+                    fields = ["id", "alias"],
+                    unique,
+                    present_only
+                ),
                 fields(
                     field(
                         name = "id",
                         value(item(prim = "Nat64")),
-                        references(entity = "Self")
+                        references(entity = "Self", index = "sparse")
                     ),
                     field(
                         name = "alias",
@@ -577,6 +590,18 @@ fn names_and_reverse_selection_are_unambiguous() {
     let field = quote!(field(name = "id", value(item(prim = "Nat64"))));
     let reference = quote!(fields(#field,field(name="target",value(item(prim="Nat64")),references(entity="Target"))));
     for (args, message) in [
+        (
+            quote!(
+                pk(field = "id"),
+                index(name = "by_id", field = "id"),
+                fields(field(
+                    name = "id",
+                    value(item(prim = "Nat64")),
+                    references(entity = "Target", index = "by_id")
+                ))
+            ),
+            "reference Row.id uses the primary key; remove `index` from `references`",
+        ),
         (
             quote!(pk(field="id"), index(fields=["id","target"]), #reference),
             r#"reference Row.target requires one matching index; declare an unfiltered index beginning with "target""#,

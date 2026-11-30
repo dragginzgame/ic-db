@@ -556,6 +556,15 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
                 || field.name.clone(),
                 |member| format!("{}.{member}", field.name),
             );
+            if primary.first() == Some(&path) {
+                if selected.is_some() {
+                    return Err(fail(&format!(
+                        "reference {}.{} uses the primary key; remove `index` from `references`",
+                        item.ident, field.name
+                    )));
+                }
+                continue;
+            }
             let candidates: Vec<_> = indexes
                 .iter()
                 .filter(|index| {

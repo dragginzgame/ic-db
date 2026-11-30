@@ -1,5 +1,12 @@
 # IC DB changelog
 
+## [0.47.0] - Unreleased
+
+### 🔄 Changed
+
+- Strong references on a scalar primary key or the leading component of a composite primary key use the row key for restricted deletion. Omit the explicit reverse index selector on those fields. Handwritten `ReferenceSchema.index` descriptors use `None` for the primary key and `Some(handle)` for an indexed lookup.
+- Stores whose previous schema selected a secondary index for these references have a new schema fingerprint. Export affected data with the previous release and import into fresh storage before cutover.
+
 ## [0.46.0] - 2026-11-30
 
 ### ✨ Added

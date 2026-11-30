@@ -27,6 +27,35 @@ as users and mappings in existing fixtures do not prescribe product entities or
 establish application compatibility. The private Toko GitHub repository is a
 separate tier-2 coverage target; the obsolete local checkout is not evidence.
 
+## Primary-key-backed reverse references
+
+The installed fixture compares the same parent and two child entities with and without explicit secondary indexes on the referencing field. Both layouts use the primary key for integrity checks. The comparison measures the cost of retaining a secondary query index. Each journey starts with fresh storage, rejects insertion without a parent, inserts the parent and children, then upgrades the canister. The first deletion leaves one child and must fail. Retrying with all children in the batch must succeed. Instruction counts include opening the store. Cycles measure the complete update.
+
+| Operation | With index, instructions | Without index, instructions | With index, cycles | Without index, cycles |
+| --- | ---: | ---: | ---: | ---: |
+| Insert one scalar-key child | 755,443 | 675,071 | 7,753,783 | 7,673,411 |
+| Reject parent deletion with scalar child | 554,214 | 534,118 | 7,553,516 | 7,533,420 |
+| Delete parent and scalar child | 865,513 | 781,869 | 7,864,201 | 7,780,557 |
+| Insert 31 composite-key children | 7,875,428 | 4,081,396 | 14,873,849 | 11,079,817 |
+| Reject deletion of parent and 30 children | 3,618,873 | 2,466,671 | 10,618,256 | 9,466,054 |
+| Delete parent and all 31 children | 8,509,839 | 4,780,686 | 15,508,608 | 11,779,455 |
+
+After upgrade, the scalar case had one fewer secondary entry (33 key/value bytes). The composite case had 31 fewer (1,271 bytes). These counts exclude allocator overhead. The matched release Wasms were 313,508 and 313,225 bytes, respectively, with code sections of 290,393 and 290,159 bytes.
+
+To reproduce from the repository root with the prepared simulator:
+
+```sh
+export IC_DB_REVERSE_DIR="$PWD/qualification/target/evidence/primary-reference"
+mkdir -p "$IC_DB_REVERSE_DIR"
+for layout in primary-reference secondary-reference-control; do
+    cargo build --manifest-path qualification/Cargo.toml --locked --release \
+        --target wasm32-unknown-unknown -p ic-db-records-benchmark-canister --features "$layout" || exit 1
+    cp qualification/target/wasm32-unknown-unknown/release/ic_db_records_benchmark_canister.wasm "$IC_DB_REVERSE_DIR/$layout.wasm"
+done
+bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked \
+    -p ic-db-m0-rollback-driver --test primary_reference -- --ignored --nocapture
+```
+
 ## Composite primary key investigation
 
 IC DB supports a scalar primary field or a pair of required primary fields. Choose the pair when it identifies the row throughout its lifetime. An independent scalar ID can retain its identity through a change to a compound unique key. [Implementation issue](https://github.com/dragginzgame/ic-db/issues/47)

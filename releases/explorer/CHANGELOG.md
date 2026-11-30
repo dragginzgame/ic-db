@@ -1,5 +1,11 @@
 # IC DB Explorer changelog
 
+## [0.5.0] - Unreleased
+
+### ✨ Added
+
+- Show the primary key and its ordered fields as the lookup path for primary-key-backed references in IC DB 0.47 schemas.
+
 ## [0.4.0] - 2026-11-30
 
 ### ✨ Added

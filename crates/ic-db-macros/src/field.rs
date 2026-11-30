@@ -302,12 +302,15 @@ impl Field {
                 index,
                 ..
             }) => {
-                let index = index.as_ref().expect("reverse index was resolved");
+                let index = index.as_ref().map_or_else(
+                    || quote!(None),
+                    |name| quote!(Some(::ic_db::__private::handle(#name))),
+                );
 
                 quote!(Some(::ic_db::ReferenceSchema {
                     entity: ::ic_db::__private::handle(<#entity as ::ic_db::__private::ReferenceTarget>::NAME),
                     entity_name: <#entity as ::ic_db::__private::ReferenceTarget>::NAME,
-                    index: ::ic_db::__private::handle(#index)
+                    index: #index
                 }))
             }
         };

@@ -1153,7 +1153,7 @@ fn references_use_final_batch_state_and_restricted_indexed_deletion() {
         fields[1].reference = target.map(|entity| ic_db::ReferenceSchema {
             entity_name: "Node",
             entity,
-            index: Child::SCHEMA.indexes[0].id,
+            index: Some(Child::SCHEMA.indexes[0].id),
         });
         // Metadata-only sensitivity control; never persist through a mismatched codec.
         let altered = Box::leak(Box::new(EntitySchema {

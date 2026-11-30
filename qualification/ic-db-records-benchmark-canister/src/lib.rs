@@ -7,6 +7,7 @@ mod count_profile;
 #[cfg(feature = "ranked-listing")]
 mod ranked_listing;
 #[cfg(any(
+    feature = "primary-reference",
     feature = "link-identity",
     feature = "count-profile",
     feature = "integer-identity",
@@ -23,6 +24,8 @@ mod filtered_queue;
 mod integer_identity;
 #[cfg(feature = "link-identity")]
 mod link_identity;
+#[cfg(feature = "primary-reference")]
+mod primary_reference;
 
 use ic_db_qualification_transport as transport;
 
@@ -450,6 +453,12 @@ type Row = (u64, u64, u64);
 fn compiled() -> Schema {
     Schema::new(&[
         Entry::SCHEMA,
+        #[cfg(feature = "primary-reference")]
+        primary_reference::Parent::SCHEMA,
+        #[cfg(feature = "primary-reference")]
+        primary_reference::Single::SCHEMA,
+        #[cfg(feature = "primary-reference")]
+        primary_reference::Pages::SCHEMA,
         #[cfg(feature = "link-identity")]
         link_identity::Link::SCHEMA,
         #[cfg(feature = "link-identity")]

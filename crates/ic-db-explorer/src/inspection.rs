@@ -43,7 +43,7 @@ pub(super) fn entity_view<'a>(
                     let index = entity
                         .indexes
                         .iter()
-                        .find(|index| index.id == reference.index);
+                        .find(|index| Some(index.id) == reference.index);
                     let target = schema
                         .entities()
                         .iter()
@@ -51,7 +51,11 @@ pub(super) fn entity_view<'a>(
                         .unwrap();
                     ReferenceView {
                         target: format!("{}.{}", target.name, target.primary_key.join(",")),
-                        index: index.map_or(field.name, |index| index.name).into(),
+                        index: if reference.index.is_none() {
+                            format!("Primary key ({})", entity.primary_key.join(", "))
+                        } else {
+                            index.map_or(field.name, |index| index.name).into()
+                        },
                         member: index
                             .and_then(|index| index.fields.first()?.split_once('.'))
                             .filter(|(parent, _)| *parent == field.name)

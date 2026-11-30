@@ -38,22 +38,32 @@ fn inspection_exposes_the_embedded_source_and_named_lookup() {
 
 #[test]
 fn inspection_preserves_compound_identity_order_and_reference_target() {
-    use super::schema::RecordsStore;
+    use super::schema::{Entry, RecordsStore};
     use ic_db::design::prelude::*;
 
-    #[entity(store=RecordsStore, pk(fields=["wallet","project"]),
+    #[entity(store=RecordsStore, pk(fields=["wallet","project"]), index(field="wallet"),
         fields(field(name="project",value(item(prim="Nat32"))),
-               field(name="wallet",value(item(prim="Nat64")))))]
+               field(name="wallet",value(item(prim="Nat64")),references(entity="Entry"))))]
     struct Membership {}
     #[entity(store=RecordsStore, pk(field="id"), index(fields=["owner","project"],references(entity="Membership")),
         fields(field(name="id",value(item(prim="Nat8"))),field(name="owner",value(item(prim="Nat64"))),
                field(name="project",value(item(prim="Nat32")))))]
     struct Receipt {}
-    let schema = Schema::new(&[Membership::SCHEMA, Receipt::SCHEMA]).unwrap();
+    let schema = Schema::new(&[Entry::SCHEMA, Membership::SCHEMA, Receipt::SCHEMA]).unwrap();
     let inspect = |entity: &ic_db::EntitySchema| {
         super::inspection::entity_view(&schema, entity, entity.fields.iter())
     };
-    assert_eq!(inspect(Membership::SCHEMA).primary, ["wallet", "project"]);
+    let membership = inspect(Membership::SCHEMA);
+    assert_eq!(membership.primary, ["wallet", "project"]);
+    assert_eq!(membership.indexes[0].name, "wallet");
+    let wallet = membership
+        .fields
+        .iter()
+        .find(|field| field.name == "wallet")
+        .unwrap();
+    let relation = wallet.reference.as_ref().unwrap();
+    assert_eq!(relation.target, "Entry.id");
+    assert_eq!(relation.index, "Primary key (wallet, project)");
     let view = inspect(Receipt::SCHEMA);
     assert_eq!(view.indexes[0].reference.as_deref(), Some("Membership"));
     assert_eq!(view.indexes[0].fields, ["owner", "project"]);

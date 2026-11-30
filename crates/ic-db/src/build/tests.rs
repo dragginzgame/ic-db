@@ -52,7 +52,7 @@ static CHILD: EntitySchema = EntitySchema {
             reference: Some(ReferenceSchema {
                 entity_name: "Parent",
                 entity: crate::schema::handle("Parent"),
-                index: crate::schema::handle("parent"),
+                index: Some(crate::schema::handle("parent")),
             }),
         },
     ],

@@ -310,7 +310,7 @@ a range comparison or a text match proves presence; `Ne` with a present value
 does not. Every alternative in a proving OR clause must exclude absence on the
 same field. This also applies to `using_index`; incomplete paths still refuse.
 
-For a queue, `index(name = "ready", field = "priority", filter(pending = true))` stores one entry per pending row. Use `.eq("pending", true).order_asc("priority")` to page through it. A replacement that changes the flag adds or removes the entry in the same commit. The filter accepts one required top-level primitive Bool, and the index accepts nonunique top-level key fields. For fluent reads, including an explicit `using_index`, the planner requires a matching literal equality in a mandatory clause. A scalar reference still needs a complete reverse index. Adding or changing a filter on an existing store requires a schema transition.
+For a queue, `index(name = "ready", field = "priority", filter(pending = true))` stores one entry per pending row. Use `.eq("pending", true).order_asc("priority")` to page through it. A replacement that changes the flag adds or removes the entry in the same commit. The filter accepts one required top-level primitive Bool, and the index accepts nonunique top-level key fields. For fluent reads, including an explicit `using_index`, the planner requires a matching literal equality in a mandatory clause. Adding or changing a filter on an existing store requires a schema transition.
 
 Use an ordinary named record for selective output, with exact matching field
 names, types, optionality and bounds:
@@ -796,23 +796,34 @@ its field. The engine maintains one reverse link per distinct target in that lis
 The sum of declared list-reference item limits on one entity may be at most 32.
 Unlinking the last dependant and deleting its target can share one batch.
 
-An entity can enforce one scalar reference inside a directly embedded named record. Suppose `Details.parent` is an optional Nat64 and `Parent.id` is a Nat64. Declare the relation on the entity field that embeds `Details`:
+An entity can enforce one scalar reference inside a directly embedded named record. `member` names the field inside the record that stores the target key. Here `Details.parent_id` holds an optional `Parent.id` of type Nat64.
 
 ```rust
+#[record(fields(field(name = "parent_id", value(opt, item(prim = "Nat64")))))]
+pub struct Details {}
+
 #[entity(
     store = RecordsStore,
     pk(field = "id"),
-    index(name = "by_parent", field = "details.parent"),
+    index(name = "by_parent", field = "details.parent_id"),
     fields(
         field(name = "id", value(item(prim = "Nat64"))),
         field(name = "details", value(opt, item(is = "Details")),
-              references(member = "parent", entity = "Parent")),
+              references(member = "parent_id", entity = "Parent")),
     )
 )]
 pub struct Owner {}
 ```
 
 The database uses `by_parent` for both queries and restricted deletion. An absent record or member has no target. The record can be reused elsewhere with different integrity rules. This declaration accepts one direct member per embedded field. Collections, indirect records and deeper member paths remain outside this form.
+A top-level scalar reference can use the referencing entity’s primary key for restricted deletion.
+For example, a page with `pk(fields = ["parent_id", "page"])` and `references(entity = "Parent")`
+on `parent_id` needs no separate index on that field. A scalar `pk(field = "parent_id")` also works.
+The primary key supplies this lookup even when secondary indexes exist for queries. Omit
+`index` from `references(...)` on the leading primary field. For a populated store whose
+previous schema used a secondary index for this reference, export with the previous version
+and import into fresh storage before cutover. Keeping the index still changes the admitted fingerprint.
+
 Schemas no longer require numeric entity or index IDs. Entity names default to
 the Rust type name; index names default to ordered fields such as `"category,id"`.
 Optional `name` overrides provide stable explicit identities. References use
@@ -1222,6 +1233,12 @@ In `#[entity(...)]`, put the store and primary key before the field list.
 When using `timestamps`, write it as the next entity option on its own line
 immediately after the closing `),` of `fields(...)`. This is a formatting
 convention. The macro accepts entity options in any order.
+
+Use the `_id` suffix for a scalar field that stores another entity’s ID,
+including an optional field or an embedded record member. Name it for the
+relationship, for example `parent_id` or `owner_id`. For `Details.parent_id`,
+write `references(member = "parent_id", entity = "Parent")` and use
+`details.parent_id` as the index path. IC DB resolves the declared name exactly.
 
 ## Build a shared schema in its owning crate
 

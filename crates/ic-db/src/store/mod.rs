@@ -141,11 +141,15 @@ fn collect_references(
     }
     for field in entity.fields {
         if let Some(reference) = field.reference {
+            let Some(reverse_index) = reference.index else {
+                required.insert((reference.entity, RowKey::Single(info.key.components().0)));
+                continue;
+            };
             if matches!(field.value, FieldType::List { .. }) {
                 required.extend(
                     info.list_links
                         .iter()
-                        .filter(|(index, _)| *index == reference.index)
+                        .filter(|(index, _)| *index == reverse_index)
                         .map(|(_, key)| (reference.entity, *key)),
                 );
                 continue;
@@ -153,7 +157,7 @@ fn collect_references(
             let position = entity
                 .indexes
                 .iter()
-                .position(|index| index.id == reference.index)
+                .position(|index| index.id == reverse_index)
                 .ok_or(Error::Corrupt)?;
             let mut bytes = info
                 .indexes
@@ -1083,7 +1087,12 @@ impl<M: Memory> Database<M> {
             for entity in self.schema.entities() {
                 let scalar = entity.fields.iter().filter_map(|field| {
                     let reference = field.reference.filter(|value| value.entity == target)?;
-                    Some(reference_prefix(entity, field, reference.index, id))
+                    Some(match reference.index {
+                        Some(index) => reference_prefix(entity, field, index, id)
+                            .and_then(StoreKey::new)
+                            .map(|prefix| (prefix, false)),
+                        None => Ok((row_key(entity.id, id), true)),
+                    })
                 });
                 let composite = entity
                     .indexes
@@ -1096,11 +1105,21 @@ impl<M: Memory> Database<M> {
                     .map(|index| {
                         let mut prefix = index_prefix(entity.id, index.id);
                         id.append_to(&mut prefix);
-                        Ok(prefix)
+                        StoreKey::new(prefix).map(|prefix| (prefix, false))
                     });
-                for prefix in scalar.chain(composite) {
-                    let prefix = prefix?;
-                    let prefix = StoreKey::new(prefix)?;
+                for path in scalar.chain(composite) {
+                    let (prefix, primary) = path?;
+                    if primary && entity.primary_key.len() == 1 {
+                        if !removes.contains(&prefix)
+                            && let Some(bytes) = self.map.get(&prefix)
+                        {
+                            if entity.inspect_row(&bytes)?.key != id {
+                                return Err(Error::Corrupt);
+                            }
+                            return Err(Error::ReferenceViolation);
+                        }
+                        continue;
+                    }
                     if let Some((start, next)) = &gap
                         && start <= &prefix
                         && next
@@ -1128,7 +1147,14 @@ impl<M: Memory> Database<M> {
                             }
                             continue;
                         }
-                        validate_index_owner(&self.map, entity, entry.key(), &entry.value())?;
+                        if primary {
+                            let owner = entity.decode_key(&entry.key()[ENTITY_PREFIX_BYTES..])?;
+                            if entity.inspect_row(&entry.value())?.key != owner {
+                                return Err(Error::Corrupt);
+                            }
+                        } else {
+                            validate_index_owner(&self.map, entity, entry.key(), &entry.value())?;
+                        }
 
                         return Err(Error::ReferenceViolation);
                     }
@@ -1534,7 +1560,9 @@ fn validate_index_entry(
             .fields
             .iter()
             .find_map(|field| match (field.reference, field.value) {
-                (Some(reference), FieldType::List { item, .. }) if reference.index == index => {
+                (Some(reference), FieldType::List { item, .. })
+                    if reference.index == Some(index) =>
+                {
                     Some(*item)
                 }
                 _ => None,

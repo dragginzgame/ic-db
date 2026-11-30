@@ -328,9 +328,18 @@ A compound strong reference is declared on an unfiltered two-field index. Both r
 
 Rekeying changes row identity. Schema copy rejects a changed primary field, type or order. For a populated scalar-key store, quiesce writes, export the source rows and inbound references with the old schema, construct an old-ID-to-new-pair mapping and check uniqueness. Import into fresh storage in dependency order or bounded final-state batches, remap each inbound reference, and verify counts and lookups before switching the application. Keep the source available for rollback and start new query continuations. IC DB has no automatic cross-store cutover or rekey operation. [Measured layouts](../../qualification/README.md#composite-primary-key-investigation)
 
-References name their target Rust type. Select a declared unfiltered reverse index
-leading with the reference field when unambiguous; use `index = "name"` to select
-among multiple candidates. Missing/ambiguous paths refuse during macro expansion;
+References name their target Rust type. A top-level reference on the leading
+primary field always uses the row key. An explicit reverse index selector on
+that field is invalid. Other scalar references use an unfiltered secondary index
+leading with the referencing path. Use `index = "name"` to select among multiple
+eligible secondary indexes. A scalar primary key gives
+an exact lookup. For a composite primary key, deletion seeks the parent prefix
+and skips only complete row keys removed by the batch, up to the batch bound.
+This preserves the predecessor’s distinction between dependents that share a
+parent while eliminating secondary entries for these layouts.
+[Frozen reverse-delete regressions](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/relation/reverse_index/tests/delete_validation.rs)
+
+Missing or ambiguous paths refuse during macro expansion;
 missing target declarations refuse schema admission. This does not create indexes
 or authorize unbounded reverse scans. For example, `references(entity = "User")`
 uses Rust resolution, including imports and `Self`.
@@ -4832,8 +4841,7 @@ Cycles and self references are valid when their final targets exist. No recursiv
 cascade or implicit requirement that a parent have children is introduced.
 Optional absence has no target; present zero still references the ordinary typed
 integer zero or all-zero ULID.
-An optional reference must use an unfiltered reverse index, just like a required
-reference. Its presence byte is part of the existing component encoding; reverse
+An optional scalar reference must use an unfiltered reverse index. Its presence byte is part of the existing component encoding; reverse
 checks use the present-target prefix and never interpret absent entries as edges.
 Unlinking, repointing or deleting all surviving dependants may accompany target
 deletion in the same batch. Every reference is checked independently, even when

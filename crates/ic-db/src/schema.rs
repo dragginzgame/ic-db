@@ -162,11 +162,11 @@ pub struct FieldSchema {
     pub value: FieldType,
     /// Whether absence is a stored value, distinct from empty/zero/false.
     pub optional: bool,
-    /// Present targets must exist; deletion is restricted through a declared index.
+    /// Present targets must exist. Surviving dependents restrict target deletion.
     pub reference: Option<ReferenceSchema>,
 }
 
-/// A required or optional typed reference using an ordinary reverse-lookup index.
+/// A required or optional typed reference with a bounded reverse lookup.
 /// An absent optional value has no target; zero remains an ordinary target key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ReferenceSchema {
@@ -175,8 +175,8 @@ pub struct ReferenceSchema {
     /// Generated target storage handle.
     #[doc(hidden)]
     pub entity: u32,
-    /// Index on this entity whose first component is the referencing field.
-    pub index: u32,
+    /// Reverse index handle, or None for a reference through the leading primary field.
+    pub index: Option<u32>,
 }
 
 /// A compiled index over supported exact scalar components.
@@ -540,7 +540,7 @@ impl EntitySchema {
                     }
                     for _ in 0..count {
                         info.list_links.push((
-                            reference.index,
+                            reference.index.ok_or(Error::Corrupt)?,
                             RowKey::from_index(IndexValue::read(&mut reader, *item)?)?,
                         ));
                     }
@@ -653,23 +653,28 @@ impl Schema {
                         if let FieldType::List { max_items, .. } = field.value {
                             list_fanout += max_items;
                             if list_fanout > 32
-                                || reference.index != handle(field.name)
-                                || !list_indexes.insert(reference.index)
+                                || reference.index != Some(handle(field.name))
+                                || !list_indexes.insert(handle(field.name))
                             {
                                 return Err(Error::InvalidSchema.into());
                             }
-                            (*field, field.name)
+                            (*field, Some(field.name))
+                        } else if entity.primary_key.first() == Some(&field.name) {
+                            if reference.index.is_some() {
+                                return Err(Error::InvalidSchema.into());
+                            }
+                            (*field, None)
                         } else {
                             let index = entity
                                 .indexes
                                 .iter()
                                 .find(|index| {
-                                    index.id == reference.index
+                                    Some(index.id) == reference.index
                                         && !index.present_only
                                         && index.filter.is_none()
                                 })
                                 .ok_or(Error::InvalidSchema)?;
-                            (entity.reference_source(field, index)?, index.name)
+                            (entity.reference_source(field, index)?, Some(index.name))
                         };
                     let Some(target) = entities.iter().find(|target| {
                         target.id == reference.entity && target.name == reference.entity_name
@@ -697,7 +702,12 @@ impl Schema {
                         ));
                     }
                     name(&mut bytes, target.name)?;
-                    name(&mut bytes, reverse_name)?;
+                    if let Some(name_of_index) = reverse_name {
+                        name(&mut bytes, name_of_index)?;
+                    } else {
+                        // A named reverse path always has a nonzero name length.
+                        bytes.extend(0_u32.to_le_bytes());
+                    }
                 }
             }
             // Zero is outside the scalar name-length domain and introduces exactly two names.
