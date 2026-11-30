@@ -59,6 +59,13 @@ try {
   await page.getByRole("link", { name: "Editor.AuditEvent.source_id" }).waitFor();
   await page.getByRole("searchbox", { name: "Filter entities" }).fill("Generation.AuditEvent");
   assert.equal(await page.getByRole("navigation", { name: "Entities" }).getByRole("button").count(), 1);
+  const stale = new URL(page.url());
+  stale.searchParams.set("entity", "Old.AuditEvent");
+  await page.goto(stale.href);
+  await page.getByRole("alert").filter({ hasText: "Old.AuditEvent" }).waitFor();
+  assert.equal(await page.locator("article h1").count(), 0);
+  await page.getByRole("button", { name: "Editor.AuditEvent" }).click();
+  await page.getByRole("heading", { name: "Editor.AuditEvent", exact: true }).waitFor();
   assert.ok(!requests.some((path) => path.startsWith("/api/records")));
   for (const path of [
     "api/records?entity=Entry",

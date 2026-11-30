@@ -1499,6 +1499,14 @@ batch, dependent first. The second reopens the same allocation, reads the last
 entity, verifies that deleting its referenced ability refuses intact, then deletes
 both together. All intervening entities have just a primary key and no rows.
 
+The current workload also seeds 512 additional abilities before upgrade and
+deletes all 512 in one atomic batch afterward. It verifies every deletion outside
+the instruction counter. At DB 0.48.0 the measured commit used 116,557,703
+instructions at width 32 and 125,279,376 at width 128 (+7.48%). Both stores
+had one incoming relation and identical row data. This measures the complete
+commit, including ordinary row and index work. Per-update cycle totals also
+include setup or verification and cannot be attributed to the delete alone.
+
 Measured 2026-11-20 with PocketIC 16.1.0. The 32-entity case used the original
 32-entity admission limit. The same build refused 33 during schema generation with `InvalidSchema`.
 For the other three measurements, a disposable source copy changed only the

@@ -56,7 +56,7 @@ async fn wide_store_on_replica() {
         let before = pic.cycle_balance(id).await;
         let reply = pic.update_call(id, id, "exercise", request).await.unwrap();
         let cycles = before - pic.cycle_balance(id).await;
-        let (observed, work): (u64, [u64; 6]) = wire_frame::response(1, &reply);
+        let (observed, work): (u64, [u64; 7]) = wire_frame::response(1, &reply);
         assert_eq!(observed, width);
         eprintln!("width={width} create={create} instructions={work:?} update_cycles={cycles}");
     }

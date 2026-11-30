@@ -638,10 +638,12 @@ fn print_schema(entities: Vec<EntityView>, types: Vec<TypeView>) {
                     if references {
                         row.extend(match reference {
                             Some(ic_db_cli::ReferenceView {
-                                target,
+                                target_entity,
+                                target_field,
                                 index,
                                 member,
                             }) => {
+                                let target = format!("{target_entity}.{target_field}");
                                 let relation = member
                                     .map_or_else(|| target.clone(), |m| format!("{m} → {target}"));
                                 [relation, format!("({})", index.replace(',', ", "))]

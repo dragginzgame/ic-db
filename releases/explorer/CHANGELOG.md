@@ -1,5 +1,11 @@
 # IC DB Explorer changelog
 
+## [0.6.0] - Unreleased
+
+### 🔄 Changed
+
+- Stale entity links identify the missing entity and keep the store browser available. Relation navigation uses explicit target names and derives relations once per loaded schema.
+
 ## [0.5.1] - 2026-11-30
 
 ### ✨ Added

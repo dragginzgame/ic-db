@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { Entity, Field, Page, Schema } from "./api/types";
 import { Pane } from "./components/Pane";
@@ -60,12 +60,9 @@ function Fields({
                   {field.reference.member && `${field.reference.member} → `}
                   <EntityLink
                     store={store}
-                    entity={field.reference.target.slice(
-                      0,
-                      field.reference.target.lastIndexOf("."),
-                    )}
+                    entity={field.reference.target_entity}
                   >
-                    {field.reference.target}
+                    {referenceLabel(field.reference)}
                   </EntityLink>
                 </>
               )}
@@ -347,6 +344,37 @@ function EntityTables({ entity, store }: { entity: Entity; store: string }) {
   );
 }
 
+function referenceLabel(ref: NonNullable<Field["reference"]>) {
+  return `${ref.target_entity}.${ref.target_field}`;
+}
+
+function schemaRelations(entities: Entity[]) {
+  const keys = new Map(entities.map((e) => [e.name, e.primary_key]));
+  return entities.flatMap((source) => [
+    ...source.fields.flatMap((field) => {
+      const ref = field.reference;
+      if (!ref) return [];
+      return [{
+        source: source.name,
+        field: ref.member ? `${field.name}.${ref.member}` : field.name,
+        targetEntity: ref.target_entity,
+        target: referenceLabel(ref),
+        index: ref.index,
+      }];
+    }),
+    ...source.indexes.flatMap((index) => {
+      if (!index.reference) return [];
+      return [{
+        source: source.name,
+        field: index.fields.join(", "),
+        targetEntity: index.reference,
+        target: `${index.reference}.(${keys.get(index.reference)!.join(", ")})`,
+        index: index.name,
+      }];
+    }),
+  ]);
+}
+
 function StoreView({
   store,
   selected,
@@ -370,35 +398,13 @@ function StoreView({
       });
     return () => controller.abort();
   }, [store]);
-  const entity =
-    schema?.entities.find((item) => item.name === selected) ??
-    schema?.entities.find((item) => item.name === "Entry") ??
-    schema?.entities[0];
-  const relations =
-    schema?.entities.flatMap((source) =>
-      [...source.fields.flatMap((field) => {
-        if (!field.reference) return [];
-        const target = field.reference.target;
-        const targetEntity = target.slice(0, target.lastIndexOf("."));
-        if (source.name !== entity?.name && targetEntity !== entity?.name)
-          return [];
-        return [
-          {
-            source: source.name,
-            field: field.reference.member ? `${field.name}.${field.reference.member}` : field.name,
-            targetEntity,
-            target,
-            index: field.reference.index,
-          },
-        ];
-      }), ...source.indexes.flatMap((index) => {
-        const targetEntity = index.reference;
-        if (!targetEntity || (source.name !== entity?.name && targetEntity !== entity?.name)) return [];
-        const keys = schema.entities.find((item) => item.name === targetEntity)?.primary_key ?? [];
-        return [{source: source.name, field: index.fields.join(", "), targetEntity,
-          target: targetEntity + ".(" + keys.join(", ") + ")", index: index.name}];
-      })],
-    ) ?? [];
+  const entity = selected === null
+    ? schema?.entities.find((item) => item.name === "Entry") ?? schema?.entities[0]
+    : schema?.entities.find((item) => item.name === selected);
+  const allRelations = useMemo(() => schemaRelations(schema?.entities ?? []), [schema]);
+  const relations = allRelations.filter((ref) =>
+    ref.source === entity?.name || ref.targetEntity === entity?.name
+  );
   const lookup = useSelection().get("lookup");
   return (
     <>
@@ -505,7 +511,8 @@ function StoreView({
                 )}
               </>
             ) : (
-              <p>No entities in this schema.</p>
+              selected === null ? <p>No entities in this schema.</p> :
+                <p role="alert">Entity “{selected}” was not found in this store.</p>
             )}
             {schema.types.length > 0 && (
               <details>

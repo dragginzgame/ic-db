@@ -1,5 +1,11 @@
 # IC DB changelog
 
+## [0.49.0] - Unreleased
+
+### 🔄 Changed
+
+- Schema inspection returns separate target entity and primary-key field names. The local fixture frame version advances with the positional response format.
+
 ## [0.48.0] - 2026-11-30
 
 ### ✨ Added

@@ -50,7 +50,8 @@ pub(super) fn entity_view<'a>(
                         .find(|target| target.id == reference.entity)
                         .unwrap();
                     ReferenceView {
-                        target: format!("{}.{}", target.name, target.primary_key.join(",")),
+                        target_entity: target.name.into(),
+                        target_field: target.primary_key[0].into(),
                         index: if reference.index.is_none() {
                             format!("Primary key ({})", entity.primary_key.join(", "))
                         } else {

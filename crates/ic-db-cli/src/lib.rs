@@ -240,8 +240,10 @@ pub struct FieldView {
 /// Target and supporting index of an inspected reference.
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
 pub struct ReferenceView {
-    /// Qualified target field.
-    pub target: String,
+    /// Store-local name of the referenced entity.
+    pub target_entity: String,
+    /// Scalar primary-key field on that entity.
+    pub target_field: String,
     /// Supporting index name.
     pub index: String,
     /// Referencing scalar member for a directly embedded record.

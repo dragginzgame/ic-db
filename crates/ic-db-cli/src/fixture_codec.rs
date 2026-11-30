@@ -23,8 +23,8 @@ pub type Error = &'static str;
 pub fn header(method: u64, direction: Direction) -> [u8; HEADER_BYTES] {
     let mut bytes = [0; HEADER_BYTES];
     bytes[0] = match direction {
-        Direction::Request => 0xd2,
-        Direction::Response => 0xd3,
+        Direction::Request => 0xd4,
+        Direction::Response => 0xd5,
     };
     bytes[1..].copy_from_slice(&method.to_le_bytes());
     bytes

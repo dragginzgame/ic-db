@@ -28,7 +28,7 @@ fn measured<T>(work: impl FnOnce() -> T) -> (T, u64) {
     max_bytes = 128,
     on_error = crate::transport::endpoint_error
 )]
-fn exercise(create: bool) -> (u64, [u64; 6]) {
+fn exercise(create: bool) -> (u64, [u64; 7]) {
     let [store] = Game::STORES else {
         panic!("expected one store")
     };
@@ -54,7 +54,12 @@ fn exercise(create: bool) -> (u64, [u64; 6]) {
         batch.insert(&Spell { id: 9, ability: 7 }).unwrap();
         batch.insert(&Ability { id: 7 }).unwrap();
         let ((), commit) = measured(|| db.commit(batch).unwrap());
-        return (width, [admission, creation, commit, 0, 0, 0]);
+        let mut seed = Batch::new();
+        for id in 1000..1512 {
+            seed.insert(&Ability { id }).unwrap();
+        }
+        db.commit(seed).unwrap();
+        return (width, [admission, creation, commit, 0, 0, 0, 0]);
     }
 
     let (mut db, reopen) = measured(|| Database::open(memory, schema).unwrap());
@@ -72,5 +77,13 @@ fn exercise(create: bool) -> (u64, [u64; 6]) {
     let ((), cleanup) = measured(|| db.commit(delete).unwrap());
     assert!(db.get::<Spell>(9).unwrap().is_none());
     assert!(db.get::<Ability>(7).unwrap().is_none());
-    (width, [admission, reopen, 0, lookup, restricted, cleanup])
+    let mut deletes = Batch::new();
+    for id in 1000..1512 {
+        deletes.delete::<Ability>(id).unwrap();
+    }
+    let ((), bulk_delete) = measured(|| db.commit(deletes).unwrap());
+    for id in 1000..1512 {
+        assert!(db.get::<Ability>(id).unwrap().is_none());
+    }
+    (width, [admission, reopen, 0, lookup, restricted, cleanup, bulk_delete])
 }

@@ -35,6 +35,8 @@ use field::Field;
 /// `present_only`, omitting a row when any optional key component is absent. Unsupported shapes
 /// refuse explicitly; this is not a retirement of the broader planned type surface.
 /// Entity names default to the type name; `name = "StableName"` overrides it.
+/// With `namespace = "Generator"`, a `Bookmark` entity is named `Generator.Bookmark`.
+/// Omit the namespace for a root entity. Declare each component without dots.
 /// A nonunique single-component index can name a required or optional indexable scalar
 /// in a required or optional record, e.g. `index(field = "labels.text")`.
 /// Index names default to comma-separated ordered fields; `name` overrides them.
@@ -42,7 +44,10 @@ use field::Field;
 /// with named fields for `session.get_unique(&key)`. A sparse unique key takes
 /// the present component types. Equivalent unique indexes share a key type.
 /// Required or optional supported key fields may declare `references(entity = "path::Target")`;
-/// scalar references select the sole eligible leading index, or use `index = "name"`.
+/// A reference on the leading primary-key field uses the primary key for reverse lookups.
+/// For example, with `pk(fields = ["parent_id", "child_id"])`, the `parent_id` field
+/// can declare `references(entity = "Parent")` without a secondary index. Other scalar
+/// references select the sole eligible leading secondary index, or use `index = "name"`.
 /// List references maintain their own reverse entries and accept a combined bound of 32 items
 /// per entity. Use `max_row_bytes` to set this entity’s encoded row budget (default 4096, maximum 32768).
 /// `None` has no target; every `Some(id)` requires that target in the final batch state.
@@ -338,6 +343,32 @@ fn declaration_name(name: Option<String>, ident: &syn::Ident, kind: &str) -> syn
     Ok(name)
 }
 
+fn entity_name(
+    local: Option<String>,
+    namespace: Option<String>,
+    ident: &syn::Ident,
+) -> syn::Result<String> {
+    let fail = |message| syn::Error::new_spanned(ident, message);
+    let logical_name = declaration_name(local, ident, "entity")?;
+    if logical_name.contains('.') {
+        return Err(fail(
+            "entity name cannot contain a dot; declare its namespace separately",
+        ));
+    }
+    if let Some(namespace) = namespace {
+        if namespace.is_empty() || namespace.contains('.') {
+            return Err(fail("namespace must be one nonempty name without dots"));
+        }
+        let qualified = format!("{namespace}.{logical_name}");
+        if qualified.len() > 64 {
+            return Err(fail("qualified entity name exceeds 64 UTF-8 bytes"));
+        }
+        Ok(qualified)
+    } else {
+        Ok(logical_name)
+    }
+}
+
 fn declaration(item: Tokens, kind: &str) -> syn::Result<ItemStruct> {
     let item: ItemStruct = syn::parse2(item)?;
     if !matches!(&item.fields, syn::Fields::Named(fields) if fields.named.is_empty())
@@ -438,24 +469,7 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
         }
     }
     let fail = |message| syn::Error::new_spanned(&item.ident, message);
-    let logical_name = declaration_name(logical_name, &item.ident, "entity")?;
-    if logical_name.contains('.') {
-        return Err(fail(
-            "entity name cannot contain a dot; declare its namespace separately",
-        ));
-    }
-    let logical_name = if let Some(namespace) = namespace {
-        if namespace.is_empty() || namespace.contains('.') {
-            return Err(fail("namespace must be one nonempty name without dots"));
-        }
-        let qualified = format!("{namespace}.{logical_name}");
-        if qualified.len() > 64 {
-            return Err(fail("qualified entity name exceeds 64 UTF-8 bytes"));
-        }
-        qualified
-    } else {
-        logical_name
-    };
+    let logical_name = entity_name(logical_name, namespace, &item.ident)?;
     let store = store.ok_or_else(|| fail("entity requires store = StoreType"))?;
     let primary = primary.ok_or_else(|| fail("entity requires pk"))?;
     let mut authored = authored.ok_or_else(|| fail("entity requires fields"))?;
