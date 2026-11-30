@@ -1,6 +1,6 @@
 # IC DB changelog
 
-## [0.42.6] - Unreleased
+## [0.43.0] - Unreleased
 
 ### 🔄 Changed
 
