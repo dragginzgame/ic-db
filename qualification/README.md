@@ -27,6 +27,26 @@ as users and mappings in existing fixtures do not prescribe product entities or
 establish application compatibility. The private Toko GitHub repository is a
 separate tier-2 coverage target; the obsolete local checkout is not evidence.
 
+## Auto-increment integer keys
+
+The installed fixture compares the second committed insert into five otherwise matching entities with one nonunique index. Each case starts with its own canister. The call opens the store, stages the input and commits. Write counts and bytes come from the stable-memory interface. Key lengths are measured from the stored row and index entries.
+
+| Primary key | Instructions | Cycles | Stable writes | Bytes written | Row / index key bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Generated Nat32 | 826,946 | 7,832,249 | 5 | 1,510 | 9 / 14 |
+| Supplied Nat32 | 806,520 | 7,811,823 | 5 | 1,510 | 9 / 14 |
+| Generated Nat64 | 834,564 | 7,839,867 | 5 | 1,582 | 13 / 18 |
+| Supplied Nat64 | 812,816 | 7,818,119 | 5 | 1,582 | 13 / 18 |
+| Generated ULID | 823,744 | 7,830,944 | 5 | 1,726 | 21 / 26 |
+
+The same driver traps after the third insert, compares all stable bytes to their pre-call contents, upgrades the canister and retries. Run from the repository root:
+
+```sh
+cargo build --manifest-path qualification/Cargo.toml --locked -p ic-db-records-benchmark-canister --features integer-identity --target wasm32-unknown-unknown --release
+IC_DB_IDENTITY_WASM="$PWD/qualification/target/wasm32-unknown-unknown/release/ic_db_records_benchmark_canister.wasm" \
+  bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test integer_identity -- --ignored --nocapture
+```
+
 ## SQLite reference and IC DB measurements
 
 SQLite is the only external database used for result comparisons. Run `make m2-sqlite-reference` for native result checks, including 195 scalar cases at three populations on balanced and skewed data. After `make m0-setup`, run `make m2-listing-costs`, `make m2-sort-costs` and `make m2-ranked-listing` for installed listings, ordering and ranking against SQLite.
@@ -245,7 +265,7 @@ node -e 'const m = new WebAssembly.Module(require("node:fs").readFileSync(proces
 | Native database fixture | `testing::Fixture` supplies vector-backed memory to the product's native `Database`. On Wasm that handle requires IC stable memory. |
 | ULID issuance | IC time, canister identity/version and the management entropy call come from Platform on Wasm. Native issuance needs the system clock and OS entropy. Both call the same generator. |
 | Fixture ingress, traps, time and measurements | Platform type-checks fixture dispatch on native and Wasm. A measured request requires the installed IC instruction meter; the native decoder reports that the meter is unavailable. Installed dispatch supplies the instruction meter to measured handlers and captures message time for retained console jobs. Native tests call database operations directly, supply fixed job timestamps and panic on traps. Its private handlers have no generated IC entrypoints on native, which accounts for the target-specific dead-code lint expectation. |
-| Mixed-lifecycle endpoints | Canic 0.288.0 type-checks the mounted inspection, query and write handlers and their caller guard on native builds. PocketIC supplies the caller and instruction meter during installed execution. |
+| Mixed-lifecycle endpoints | Canic 0.289.0 type-checks the mounted inspection, query and write handlers and their caller guard on native builds. PocketIC supplies the caller and instruction meter during installed execution. |
 
 ## External simulator ownership (0.19)
 

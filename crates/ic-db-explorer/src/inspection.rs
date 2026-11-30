@@ -11,6 +11,9 @@ pub(super) fn entity_view<'a>(
     let fields = fields
         .map(|field| {
             let (kind, mut info) = type_view(field.value);
+            if entity.auto_increment && field.name == entity.primary_key {
+                info = joined_info(info, "auto-increment");
+            }
             if let Some(default) = field.default {
                 let value = match default {
                     ic_db::LiteralDefault::Nat(v) => v.to_string(),

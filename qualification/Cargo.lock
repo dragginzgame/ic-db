@@ -208,9 +208,9 @@ dependencies = [
 
 [[package]]
 name = "canic"
-version = "0.288.0"
+version = "0.289.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7484740dc04bbe7eaadaf2febd6b8e0947fc8cebaddb07c76322a163fcd907b"
+checksum = "8a7e06640c2cc8345aaf37a8a9de78fe2febc23b362c1e34f748a82a73f9d797"
 dependencies = [
  "canic-macros",
  "ic-auth-wire",
@@ -232,9 +232,9 @@ dependencies = [
 
 [[package]]
 name = "canic-macros"
-version = "0.288.0"
+version = "0.289.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5fddf4fb3c9ec6a5125fa9ba41a8b98e89a3dcb7c4a3ca8ad5a171b8337441b6"
+checksum = "336668572f1bbfb7bfba452b79fddb4fe245bef85077f76a991e3c8780f9bab6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1106,9 +1106,9 @@ dependencies = [
 
 [[package]]
 name = "ic-jobs"
-version = "0.39.16"
+version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02a823f9467375532af977381d0b6583f65138958ad4b0cf3fa7ac2335397482"
+checksum = "29b7ca131d57bb6269b2146122073272d159074d4c28952418012bf8a46935bf"
 dependencies = [
  "chrono",
  "ic-metrics",

@@ -204,7 +204,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         start(
             jobs,
             expected,
-            read_revision(&self.db.read()?.map, E::SCHEMA.id)?,
+            read_revision(&self.db.read()?.map, E::SCHEMA)?,
             now,
             expires,
             &Accumulator::Scalar(&mut reducer),
@@ -399,7 +399,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         start(
             jobs,
             binding(&plan, &reducer)?,
-            read_revision(&self.db.read()?.map, E::SCHEMA.id)?,
+            read_revision(&self.db.read()?.map, E::SCHEMA)?,
             now,
             expires,
             &Accumulator::Scalar(&mut reducer),
@@ -569,7 +569,7 @@ fn prepare<M: Memory>(
         record.meta.phase = JobOutcome::Expired;
         record.meta.sequence += 1;
     } else if matches!(record.meta.phase, JobOutcome::Running) {
-        if read_revision(map, entity.id)? != record.meta.revision {
+        if read_revision(map, entity)? != record.meta.revision {
             record.meta.phase = JobOutcome::Invalidated;
             record.meta.sequence += 1;
         } else if sequence == record.meta.sequence {

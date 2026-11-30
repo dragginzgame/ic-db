@@ -233,7 +233,7 @@ impl SchemaTransition {
         limit: usize,
         bytes: usize,
     ) -> Result<QueryPage<Vec<u8>>, Error> {
-        let revision = read_revision(map, entity.id)?;
+        let revision = read_revision(map, entity)?;
         let mut hash = Sha256::new();
         hash.update(b"ic-db:maintenance-source:v1\0");
         hash.update(self.freeze(incarnation)?);

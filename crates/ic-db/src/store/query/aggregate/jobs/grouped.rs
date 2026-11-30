@@ -297,7 +297,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         start(
             jobs,
             job.binding,
-            read_revision(&self.db.read()?.map, E::SCHEMA.id)?,
+            read_revision(&self.db.read()?.map, E::SCHEMA)?,
             now,
             expires,
             &Accumulator::Groups(&mut job.groups),

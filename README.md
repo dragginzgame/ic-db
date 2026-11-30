@@ -952,6 +952,20 @@ boundary. Changing an existing field to the checked type changes the schema
 fingerprint. For a populated store, use an explicit transition and resolve any
 anonymous owners before publishing the target.
 
+For an entity-local sequence, declare `pk(field = "id", auto_increment)` on a
+required primitive `Nat32` or `Nat64` field. A session insert such as
+`db.insert_input(Log::insert().message(message))?` returns the row with its
+assigned ID. A mounted batch’s `insert_input` returns a provisional row so another
+row in the batch can reference it. With a raw `Database` and a detached `Batch`,
+use `db.stage_insert(&mut batch, input)?`, then commit that batch to the store.
+
+IDs start at one for each entity in each store. A successful commit advances
+the counter. Failed batches consume no IDs, deleting rows preserves the counter,
+and exhaustion returns `ArithmeticOverflow`. Rebuild a provisional batch if
+another batch committed its ID first. Explicit-key inserts are refused;
+replacement and upsert can update an existing row. Supplied-key entities and
+ULID issuance keep their existing policies.
+
 Integer primary keys use the same `pk(field = "id")` declaration. Lookups, deletes
 and page cursors use the exact Rust field type; references do not implicitly
 widen or change signedness. `SignedKey` and `WideKey` demonstrate Int128/U256

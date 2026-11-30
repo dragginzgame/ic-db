@@ -214,7 +214,9 @@ pub struct EntitySchema {
     pub name: &'static str,
     /// Fields in canonical name order.
     pub fields: &'static [FieldSchema],
-    /// Supplied scalar primary-key field; its type must implement `PrimaryKey`.
+    /// Allocate consecutive integer primary keys on typed insertion.
+    pub auto_increment: bool,
+    /// Name of the primary key field.
     pub primary_key: &'static str,
     /// Indexes ordered by logical name.
     pub indexes: &'static [IndexSchema],
@@ -653,6 +655,13 @@ impl Schema {
                 bytes.push(managed.slot() as u8 + 1);
             }
         }
+        for entity in entities.iter().filter(|entity| entity.auto_increment) {
+            if !matches!(entity.key_type()?, FieldType::Nat32 | FieldType::Nat64) {
+                return Err(Error::InvalidSchema.into());
+            }
+            bytes.extend(b"ic-db:auto-increment:v1\0");
+            name(&mut bytes, entity.name)?;
+        }
         let mut hash = Sha256::new();
         hash.update(b"ic-db:store-v1:compiled-schema:v1\0");
         hash.update(bytes);
@@ -741,6 +750,7 @@ impl Schema {
         if current.max_row_bytes != proposed.max_row_bytes
             || current.name != proposed.name
             || current.fields != proposed.fields
+            || current.auto_increment != proposed.auto_increment
             || current.primary_key != proposed.primary_key
             || current.indexes != proposed.indexes
         {

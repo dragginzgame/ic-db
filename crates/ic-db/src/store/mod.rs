@@ -232,6 +232,7 @@ enum WriteMode {
     Insert,
     Replace,
     Upsert,
+    Issued,
     CopyInsert([Option<crate::Timestamp>; 2]),
 }
 
@@ -259,9 +260,10 @@ impl Batch {
 
     /// Insert a typed record. Primary-key/uniqueness admission happens at commit.
     /// # Errors
-    /// Refuses managed-field entities (use `insert_input`), encoding or batch capacity.
+    /// For managed fields, use `insert_input`. For auto-increment keys, use
+    /// [`Database::stage_insert`]. Encoding and batch capacity errors also refuse the insert.
     pub fn insert<E: Entity>(&mut self, row: &E) -> Result<(), Error> {
-        if E::SCHEMA.has_managed() {
+        if E::SCHEMA.auto_increment || E::SCHEMA.has_managed() {
             return Err(Error::ManagedField);
         }
 
@@ -275,13 +277,32 @@ impl Batch {
     /// from the local stream at the operation time. No defaults run during replacement.
     /// # Errors
     /// Refuses missing required values, field/row bounds or batch capacity.
-    /// A refused input appends no mutation to the batch.
+    /// A refused input appends no mutation to the batch. For an auto-increment key,
+    /// use the owning store’s `stage_insert` or its mounted batch.
     pub fn insert_input<I: crate::InsertInput>(&mut self, input: I) -> Result<I::Entity, Error> {
+        self.materialize(input, None)
+    }
+
+    fn materialize<I: crate::InsertInput>(
+        &mut self,
+        input: I,
+        identity: Option<u64>,
+    ) -> Result<I::Entity, Error> {
+        if I::Entity::SCHEMA.auto_increment != identity.is_some() {
+            return Err(Error::ManagedField);
+        }
         let time = *self
             .operation_time
             .get_or_insert_with(crate::Timestamp::now);
-        let row = input.__into_entity(Some(time))?;
-        self.save(&row, WriteMode::Insert)?;
+        let row = input.__into_entity(Some(time), identity)?;
+        self.save(
+            &row,
+            if identity.is_some() {
+                WriteMode::Issued
+            } else {
+                WriteMode::Insert
+            },
+        )?;
 
         Ok(row)
     }
@@ -387,7 +408,14 @@ fn initialize_map<M: Memory>(
     let mut map = Map::create(memory);
     map.insert(manifest_key(), manifest);
     for entity in schema.entities() {
-        map.insert(entity_state_key(entity.id), EntityState::default().encode());
+        map.insert(
+            entity_state_key(entity.id),
+            EntityState {
+                high_water: entity.auto_increment.then_some(0),
+                ..EntityState::default()
+            }
+            .encode(),
+        );
     }
 
     Ok(map)
@@ -489,7 +517,7 @@ impl<M: Memory> Database<M> {
     #[inline(never)]
     fn admitted_state(&self, proposed: &EntitySchema) -> Result<EntityState, Error> {
         let entity = self.schema.admits(proposed)?;
-        read_entity_state(&self.map, entity.id)
+        read_entity_state(&self.map, entity)
     }
 
     /// Inspect the maintained whole-entity count by exact admitted schema name.
@@ -504,7 +532,7 @@ impl<M: Memory> Database<M> {
             .entity_by_name(name)
             .ok_or(Error::UnknownEntity)?;
 
-        Ok(read_entity_state(&self.map, entity.id)?.count)
+        Ok(read_entity_state(&self.map, entity)?.count)
     }
 
     /// Read a typed primary key without planning a scan.
@@ -762,6 +790,36 @@ impl<M: Memory> Database<M> {
         })
     }
 
+    /// Stage a typed insert in a detached batch, resolving integer identities from this store.
+    /// The returned key can be referenced by other mutations in the same batch.
+    /// # Errors
+    /// Refuses invalid input or an exhausted sequence. If another batch commits the
+    /// same allocation first, rebuild the stale batch after its commit is refused.
+    pub fn stage_insert<I: crate::InsertInput>(
+        &self,
+        batch: &mut Batch,
+        input: I,
+    ) -> Result<I::Entity, Error> {
+        let entity = I::Entity::SCHEMA;
+        if !entity.auto_increment {
+            return batch.insert_input(input);
+        }
+        let previous = batch.mutations.iter().rev().find(|m| {
+            m.entity.id == entity.id && matches!(m.kind, Kind::Put(WriteMode::Issued, ..))
+        });
+        let last = if let Some(mutation) = previous {
+            numeric_identity(mutation.key)?
+        } else {
+            self.admitted_state(entity)?
+                .high_water
+                .ok_or(Error::Corrupt)?
+        };
+        batch.materialize(
+            input,
+            Some(last.checked_add(1).ok_or(Error::ArithmeticOverflow)?),
+        )
+    }
+
     pub(crate) fn insert_if_absent<K: UniqueKey>(
         &mut self,
         input: impl crate::InsertInput<Entity = K::Entity>,
@@ -772,7 +830,7 @@ impl<M: Memory> Database<M> {
             .filter(|i| i.unique)
             .ok_or(Error::InvalidQuery)?;
         let mut batch = Batch::new();
-        let row = batch.insert_input(input)?;
+        let row = self.stage_insert(&mut batch, input)?;
         let prefix = index_prefix(entity.id, index.id);
         let applied = observe!(commit, {
             self.commit_batch(
@@ -838,8 +896,14 @@ impl<M: Memory> Database<M> {
             }
             let old = self.map.get(&key);
             match (&mutation.kind, &old) {
-                (Kind::Put(WriteMode::Insert | WriteMode::CopyInsert(_), ..), Some(_)) => {
+                (
+                    Kind::Put(WriteMode::Insert | WriteMode::Issued | WriteMode::CopyInsert(_), ..),
+                    Some(_),
+                ) => {
                     return Err(Error::Exists);
+                }
+                (Kind::Put(WriteMode::Upsert, ..), None) if mutation.entity.auto_increment => {
+                    return Err(Error::ManagedField);
                 }
                 (Kind::Put(WriteMode::Replace, ..), None) => return Err(Error::Missing),
                 (Kind::Delete, None) => continue,
@@ -884,12 +948,26 @@ impl<M: Memory> Database<M> {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::btree_map::Entry::Vacant(entry) => {
                     entry.insert(PendingEntityState {
-                        original: read_entity_state(&self.map, mutation.entity.id)?,
+                        state: read_entity_state(&self.map, mutation.entity)?,
                         changed: false,
                         delta: 0,
                     })
                 }
             };
+            if let Some(high) = &mut pending.state.high_water {
+                let id = numeric_identity(mutation.key)?;
+                match &mutation.kind {
+                    Kind::Put(WriteMode::Issued, ..) => {
+                        if high.checked_add(1) != Some(id) {
+                            return Err(Error::Exists);
+                        }
+                        *high = id;
+                    }
+                    Kind::Put(WriteMode::Insert, ..) => return Err(Error::ManagedField),
+                    _ if id == 0 || id > *high => return Err(Error::Corrupt),
+                    _ => {}
+                }
+            }
             if let (Kind::Put(_, bytes, _), Some(old)) = (&mutation.kind, &old)
                 && bytes == old
             {
@@ -1142,12 +1220,12 @@ fn entity_state_key(entity: u32) -> StoreKey {
     StoreKey::new(prefix(1, entity, &[])).expect("entity state key fits")
 }
 
-fn read_revision<M: Memory>(map: &Map<M>, entity: u32) -> Result<u64, Error> {
+fn read_revision<M: Memory>(map: &Map<M>, entity: &EntitySchema) -> Result<u64, Error> {
     Ok(read_entity_state(map, entity)?.revision)
 }
 
 struct PendingEntityState {
-    original: EntityState,
+    state: EntityState,
     changed: bool,
     delta: i64,
 }
@@ -1157,7 +1235,7 @@ impl PendingEntityState {
         if !self.changed {
             return Ok(None);
         }
-        let mut state = self.original;
+        let mut state = self.state;
         state.revision = state.revision.checked_add(1).ok_or(Error::Limit)?;
         state.count = if self.delta >= 0 {
             state
@@ -1174,31 +1252,61 @@ impl PendingEntityState {
     }
 }
 
-/// One atomic metadata record; neither value is reconstructed during ordinary open.
+/// Atomic entity metadata read directly from storage during ordinary open.
 #[derive(Default)]
 struct EntityState {
     revision: u64,
     count: u64,
+    high_water: Option<u64>,
 }
 impl EntityState {
     fn encode(&self) -> Vec<u8> {
         let mut bytes = self.revision.to_le_bytes().to_vec();
         bytes.extend(self.count.to_le_bytes());
+        if let Some(high) = self.high_water {
+            bytes.extend(high.to_le_bytes());
+        }
 
         bytes
     }
 }
-fn read_entity_state<M: Memory>(map: &Map<M>, entity: u32) -> Result<EntityState, Error> {
-    let bytes = map.get(&entity_state_key(entity)).ok_or(Error::Corrupt)?;
+fn numeric_identity(key: RowKey) -> Result<u64, Error> {
+    match key {
+        RowKey::Nat32(id) => Ok(u64::from(id)),
+        RowKey::Nat64(id) => Ok(id),
+        _ => Err(Error::InvalidSchema),
+    }
+}
+fn read_entity_state<M: Memory>(map: &Map<M>, entity: &EntitySchema) -> Result<EntityState, Error> {
+    let bytes = map
+        .get(&entity_state_key(entity.id))
+        .ok_or(Error::Corrupt)?;
     let (revision, count) = bytes.split_first_chunk::<8>().ok_or(Error::Corrupt)?;
     let revision = u64::from_le_bytes(*revision);
-    let count = u64::from_le_bytes(count.try_into().map_err(|_| Error::Corrupt)?);
+    let (count, tail) = count.split_first_chunk::<8>().ok_or(Error::Corrupt)?;
+    let count = u64::from_le_bytes(*count);
+    let high_water = if entity.auto_increment {
+        let high = u64::from_le_bytes(tail.try_into().map_err(|_| Error::Corrupt)?);
+        if high < count || (entity.key_type()? == FieldType::Nat32 && high > u64::from(u32::MAX)) {
+            return Err(Error::Corrupt);
+        }
+        Some(high)
+    } else {
+        if !tail.is_empty() {
+            return Err(Error::Corrupt);
+        }
+        None
+    };
     // The first insertion advances the revision in the same batch.
     if revision == 0 && count != 0 {
         return Err(Error::Corrupt);
     }
 
-    Ok(EntityState { revision, count })
+    Ok(EntityState {
+        revision,
+        count,
+        high_water,
+    })
 }
 
 fn row_key(entity: u32, id: RowKey) -> StoreKey {

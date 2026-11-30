@@ -166,7 +166,8 @@ fn admit(source: &Schema, target: &Schema, transition: &SchemaTransition) -> Res
         let target = target
             .entity_by_name(source.name)
             .ok_or(Error::InvalidTransition)?;
-        if source.primary_key != target.primary_key
+        if source.auto_increment != target.auto_increment
+            || source.primary_key != target.primary_key
             || source.key_type()? != target.key_type()?
             || managed_roles(source) != managed_roles(target)
         {
@@ -253,7 +254,23 @@ impl<M: Memory> Maintenance<M> {
         let source_gate = identity.encode(AllocationRole::Source)?;
         let phase = TargetProgress::Copying(0, None);
         let target_gate = identity.encode(AllocationRole::Target(&phase))?;
-        let map = crate::store::initialize_map(memory, &target, target_gate)?;
+        let identities = source
+            .entities()
+            .iter()
+            .filter(|e| e.auto_increment)
+            .map(|e| Ok((e.id, read_entity_state(&self.map, e)?.high_water)))
+            .collect::<Result<Vec<_>, Error>>()?;
+        let mut map = crate::store::initialize_map(memory, &target, target_gate)?;
+        for (id, high_water) in identities {
+            map.insert(
+                entity_state_key(id),
+                super::super::EntityState {
+                    high_water,
+                    ..Default::default()
+                }
+                .encode(),
+            );
+        }
         self.map.insert(manifest_key(), source_gate);
 
         Ok(SchemaCopy {
@@ -619,13 +636,15 @@ fn validate_page<M: Memory>(
     // Frozen allocations cannot change mid-pass.
     if after.is_none() {
         for entity in schema.entities() {
-            let state = read_entity_state(map, entity.id)?;
+            let state = read_entity_state(map, entity)?;
 
-            if peer_schema.entity_by_id(entity.id).is_some() {
-                if state.count != read_entity_state(peer_map, entity.id)?.count {
+            if let Some(peer) = peer_schema.entity_by_id(entity.id) {
+                let other = read_entity_state(peer_map, peer)?;
+                if state.count != other.count || state.high_water != other.high_water {
                     return Err(Error::Corrupt);
                 }
-            } else if state.count != 0 || state.revision != 0 {
+            } else if state.count != 0 || state.revision != 0 || state.high_water.unwrap_or(0) != 0
+            {
                 // Only an added target entity can lack a peer. No copy operation owns its rows.
                 return Err(Error::Corrupt);
             }
@@ -647,7 +666,7 @@ fn validate_page<M: Memory>(
 
             match key.first() {
                 Some(1) if *key == entity_state_key(entity.id) => {
-                    if bytes.len() != 16 {
+                    if bytes.len() != if entity.auto_increment { 24 } else { 16 } {
                         return Err(Error::Corrupt);
                     }
                 }

@@ -194,10 +194,22 @@ impl DatabaseSession {
     /// Propagates input preparation and commit errors.
     pub fn insert_input<I: InsertInput>(&self, input: I) -> Result<I::Entity, Error> {
         let mut batch = Batch::new();
-        let row = batch.insert_input(input)?;
+        let row = self.stage_insert(&mut batch, input)?;
         self.commit(batch)?;
 
         Ok(row)
+    }
+
+    pub(crate) fn stage_insert<I: InsertInput>(
+        &self,
+        batch: &mut Batch,
+        input: I,
+    ) -> Result<I::Entity, Error> {
+        if I::Entity::SCHEMA.auto_increment {
+            self.read()?.stage_insert(batch, input)
+        } else {
+            batch.insert_input(input)
+        }
     }
 
     /// Insert unless the input's selected unique key already has an owner.

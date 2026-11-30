@@ -16,6 +16,7 @@ category = "tests"
 crate-type = ["cdylib"]
 
 [features]
+integer-identity = ["ic-db/test-support"]
 ranked-listing = []
 aggregate-workload = []
 count-workload = []

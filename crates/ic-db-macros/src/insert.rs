@@ -131,16 +131,20 @@ pub(super) fn emit<'a>(
     item: &ItemStruct,
     fields: impl Clone + Iterator<Item = (&'a Field, &'a syn::Ident)>,
     primary: &str,
+    auto_increment: bool,
 ) -> TokenStream {
     let entity = &item.ident;
     let visibility = &item.vis;
     let input = format_ident!("{}Insert", entity);
     let (ids, types): (Vec<_>, Vec<_>) = fields
         .clone()
-        .filter(|(field, _)| field.managed.is_none())
+        .filter(|(field, _)| field.managed.is_none() && !(auto_increment && field.name == primary))
         .map(|(field, id)| (id, field.rust_type()))
         .unzip();
     let resolved = fields.map(|(field, id)| {
+        if auto_increment && field.name == primary {
+            return quote!(#id: _identity.ok_or(::ic_db::Error::ManagedField)?.try_into().map_err(|_| ::ic_db::Error::ArithmeticOverflow)?);
+        }
         if field.managed.is_some() {
             let time = quote!(_time.ok_or(::ic_db::Error::MissingOperationTime)?);
             let value = match &field.kind {
@@ -195,7 +199,7 @@ pub(super) fn emit<'a>(
         }
         impl ::ic_db::InsertInput for #input {
             type Entity = #entity;
-            fn __into_entity(self, _time: Option<::ic_db::Timestamp>) -> Result<#entity, ::ic_db::Error> {
+            fn __into_entity(self, _time: Option<::ic_db::Timestamp>, _identity: Option<u64>) -> Result<#entity, ::ic_db::Error> {
                 Ok(#entity { #(#resolved,)* })
             }
         }

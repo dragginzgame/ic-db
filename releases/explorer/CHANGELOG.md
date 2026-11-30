@@ -1,5 +1,11 @@
 # IC DB Explorer changelog
 
+## [0.3.0] - Unreleased
+
+### ✨ Added
+
+- Identify auto-increment integer primary keys in schema field details.
+
 ## [0.2.0] - 2026-11-30
 
 ### 🔄 Changed

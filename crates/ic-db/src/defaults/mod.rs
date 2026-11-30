@@ -75,10 +75,14 @@ pub trait InsertInput: Sized {
     /// Refuses a missing required field or managed time without a batch context.
     /// Field/row bounds are checked by batch insertion.
     fn into_entity(self) -> Result<Self::Entity, Error> {
-        self.__into_entity(None)
+        self.__into_entity(None, None)
     }
 
     /// Materialize generated input using the batch's captured time.
     #[doc(hidden)]
-    fn __into_entity(self, time: Option<crate::Timestamp>) -> Result<Self::Entity, Error>;
+    fn __into_entity(
+        self,
+        time: Option<crate::Timestamp>,
+        identity: Option<u64>,
+    ) -> Result<Self::Entity, Error>;
 }

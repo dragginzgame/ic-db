@@ -1876,3 +1876,131 @@ fn tightened_text_rule_refuses_copy_and_cancellation_restores_names() {
         );
     }
 }
+
+#[entity(store = ic_db::testing::FixtureStore, pk(field = "id", auto_increment),
+    index(field = "value", unique), fields(field(name = "value", value(item(prim = "Nat8"))),
+    field(name = "id", value(item(prim = "Nat32")))))]
+struct Ticket {}
+
+#[entity(store = ic_db::testing::FixtureStore, pk(field = "id", auto_increment),
+    index(field = "ticket"), fields(field(name = "id", value(item(prim = "Nat64"))),
+    field(name = "ticket", value(item(prim = "Nat32")), references(entity = "Ticket"))))]
+struct LogEntry {}
+
+#[test]
+fn integer_identity_batches_and_empty_copy_preserve_issuance() {
+    let runtime = host(VectorMemory::default());
+    let memory = || runtime.open_memory(&key("copy.source.v1")).unwrap();
+    let schema = Schema::new(&[Ticket::SCHEMA, LogEntry::SCHEMA]).unwrap();
+    let mut db = Database::create(memory(), schema.clone(), [1; 16]).unwrap();
+    let mut stale = Batch::new();
+    db.stage_insert(&mut stale, Ticket::insert().value(3))
+        .unwrap();
+    let mut batch = Batch::new();
+    let first = db
+        .stage_insert(&mut batch, Ticket::insert().value(7))
+        .unwrap();
+    let second = db
+        .stage_insert(&mut batch, Ticket::insert().value(8))
+        .unwrap();
+    let log = db
+        .stage_insert(&mut batch, LogEntry::insert().ticket(second.id))
+        .unwrap();
+    assert_eq!((first.id, second.id, log.id), (1, 2, 1));
+    db.commit(batch).unwrap();
+    assert!(matches!(db.commit(stale), Err(Error::Exists)));
+
+    let mut bad = Batch::new();
+    let candidate = db
+        .stage_insert(&mut bad, Ticket::insert().value(7))
+        .unwrap();
+    assert_eq!(candidate.id, 3);
+    assert!(matches!(db.commit(bad), Err(Error::UniqueViolation)));
+    assert!(matches!(
+        Batch::new().insert(&candidate),
+        Err(Error::ManagedField)
+    ));
+    assert!(matches!(db.upsert(&candidate), Err(Error::ManagedField)));
+
+    let mut deletes = Batch::new();
+    deletes.delete::<Ticket>(1).unwrap();
+    deletes.delete::<Ticket>(2).unwrap();
+    deletes.delete::<LogEntry>(1).unwrap();
+    db.commit(deletes).unwrap();
+    drop(db);
+    let db = Database::open(memory(), schema.clone()).unwrap();
+    let target = Schema::new(&[Ticket::SCHEMA, LogEntry::SCHEMA, Other::SCHEMA]).unwrap();
+    let transition = SchemaTransition::new(&schema, &target, "add-other", 1, &[]).unwrap();
+    let mut copy = db
+        .begin_maintenance(&transition)
+        .unwrap()
+        .begin_copy(
+            runtime.open_memory(&key("copy.target.v1")).unwrap(),
+            schema,
+            target,
+            [2; 16],
+        )
+        .unwrap();
+    copy.copy_unchanged::<LogEntry>(2, 4096).unwrap();
+    copy.copy_unchanged::<Ticket>(2, 4096).unwrap();
+    while !copy.validate_next(2).unwrap() {}
+    let mut db = copy.publish().unwrap();
+    let mut batch = Batch::new();
+    assert_eq!(
+        db.stage_insert(&mut batch, Ticket::insert().value(7))
+            .unwrap()
+            .id,
+        3
+    );
+    assert_eq!(
+        db.stage_insert(&mut batch, LogEntry::insert().ticket(3))
+            .unwrap()
+            .id,
+        2
+    );
+    db.commit(batch).unwrap();
+}
+
+#[test]
+fn integer_identity_exhaustion_preserves_maximum_and_backing() {
+    let runtime = host(VectorMemory::default());
+    let memory = || runtime.open_memory(&key("copy.source.v1")).unwrap();
+    let schema = Schema::new(&[Ticket::SCHEMA, LogEntry::SCHEMA]).unwrap();
+    drop(Database::create(memory(), schema.clone(), [1; 16]).unwrap());
+    {
+        let mut raw = RawMap::load(memory());
+        for (entity, maximum) in [
+            (Ticket::SCHEMA, u64::from(u32::MAX)),
+            (LogEntry::SCHEMA, u64::MAX),
+        ] {
+            let mut state_key = vec![1];
+            state_key.extend(entity.id.to_be_bytes());
+            let mut state = 1_u64.to_le_bytes().to_vec();
+            state.extend(0_u64.to_le_bytes());
+            state.extend((maximum - 1).to_le_bytes());
+            raw.insert(state_key, state);
+        }
+    }
+    let mut db = Database::open(memory(), schema).unwrap();
+    let mut batch = Batch::new();
+    let ticket = db
+        .stage_insert(&mut batch, Ticket::insert().value(7))
+        .unwrap();
+    let log = db
+        .stage_insert(&mut batch, LogEntry::insert().ticket(ticket.id))
+        .unwrap();
+    assert_eq!((ticket.id, log.id), (u32::MAX, u64::MAX));
+    db.commit(batch).unwrap();
+    let mut batch = Batch::new();
+    assert!(matches!(
+        db.stage_insert(&mut batch, Ticket::insert().value(8)),
+        Err(Error::ArithmeticOverflow)
+    ));
+    assert!(matches!(
+        db.stage_insert(&mut batch, LogEntry::insert().ticket(ticket.id)),
+        Err(Error::ArithmeticOverflow)
+    ));
+    db.commit(batch).unwrap();
+    assert_eq!(db.cardinality::<Ticket>().unwrap(), 1);
+    assert_eq!(db.cardinality::<LogEntry>().unwrap(), 1);
+}

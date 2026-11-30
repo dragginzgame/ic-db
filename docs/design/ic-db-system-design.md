@@ -2437,6 +2437,20 @@ formats. Integrity inspection reports inconsistency; it does not silently repair
 business data. Runtime metrics and errors expose actionable state without becoming
 another persisted authority or a large mirrored diagnostic taxonomy.
 
+### Generated integer identity
+
+A required primitive Nat32 or Nat64 primary key can opt into a store-local,
+entity-local sequence. As in frozen [IcyDB numeric identity](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/docs/contracts/IDENTITY_CONTRACT.md#10-generated-numeric-identity),
+issuance starts at one, lifetime exhaustion refuses and deletion never releases
+IDs. IC DB adds the opt-in policy to the schema fingerprint. The entity metadata
+record appends one little-endian u64 high-water mark to revision and count only
+for participating entities. Publication uses the ordinary prepared batch and IC
+message rollback. Preparation checks each proposed ID against the next committed
+value, including earlier inserts in the same batch. Applications can use the
+provisional key for references and must rebuild a stale batch after a conflict.
+Key-preserving schema copy admits unchanged identity policies, carries the
+source counter even for an empty table, and checks it before publication.
+
 ## 7. Capability scope and exclusions
 
 This table records product scope, not implementation completeness. Section 9

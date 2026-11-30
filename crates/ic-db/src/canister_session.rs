@@ -193,7 +193,7 @@ impl<S: Store> StoreBatch<'_, S> {
         &mut self,
         input: I,
     ) -> Result<I::Entity, Error> {
-        self.batch.insert_input(input)
+        self.session.stage_insert(&mut self.batch, input)
     }
 
     /// Queue a replacement in this store.

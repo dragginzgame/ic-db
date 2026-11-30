@@ -340,6 +340,7 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     let item = declaration(item, "entity")?;
     let mut logical_name = None;
     let mut primary = None;
+    let mut auto_increment = None;
     let mut max_row_bytes = None;
     let mut store = None;
     let mut authored = None;
@@ -372,10 +373,12 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             for part in meta_items(&meta)? {
                 if part.path().is_ident("field") {
                     once(&mut key, text(&part)?, &part)?;
+                } else if matches!(&part, Meta::Path(path) if path.is_ident("auto_increment")) {
+                    once(&mut auto_increment, (), &part)?;
                 } else {
                     return Err(syn::Error::new_spanned(
                         part,
-                        "pk accepts only field = \"name\"",
+                        "pk accepts field = \"name\" and optional auto_increment",
                     ));
                 }
             }
@@ -435,6 +438,14 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     if key_field.default.is_some() {
         return Err(fail(
             "supplied primary keys cannot declare an insert default",
+        ));
+    }
+    let auto_increment = auto_increment.is_some();
+    if auto_increment
+        && !matches!(key_field.kind, field::Kind::Integer(i) if !i.signed && matches!(i.bits, 32 | 64))
+    {
+        return Err(fail(
+            "auto_increment requires a primitive Nat32 or Nat64 primary key",
         ));
     }
     let key_type = key_field.rust_type();
@@ -599,7 +610,7 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
         .zip(&field_ids)
         .map(|(field, id)| field.validation(id))
         .collect();
-    let insert_input = insert::emit(&item, named_fields(), &primary);
+    let insert_input = insert::emit(&item, named_fields(), &primary, auto_increment);
     let mut managed_fields = [None, None];
     for (field, id) in authored.iter().zip(&field_ids) {
         if let Some(policy) = field.managed {
@@ -678,7 +689,7 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             type Key = #key_type;
             fn declaration_path() -> &'static str { #(#reference_checks)* concat!(module_path!(), "::", stringify!(#name)) }
             const SCHEMA: &'static ::ic_db::EntitySchema = &::ic_db::EntitySchema {
-                max_row_bytes: #max_row_bytes, id: ::ic_db::__private::handle(#logical_name), name: #logical_name, fields: &[#(#descriptions_fields),*], primary_key: #primary,
+                max_row_bytes: #max_row_bytes, id: ::ic_db::__private::handle(#logical_name), name: #logical_name, fields: &[#(#descriptions_fields),*], primary_key: #primary, auto_increment: #auto_increment,
                 indexes: &[#(#descriptions),*],
             };
             fn key(&self) -> Self::Key { self.#key_id }

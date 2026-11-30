@@ -6,9 +6,12 @@
 mod count_profile;
 #[cfg(feature = "ranked-listing")]
 mod ranked_listing;
-#[cfg(feature = "count-profile")]
+#[cfg(any(feature = "count-profile", feature = "integer-identity"))]
 #[path = "../../../crates/ic-db/tests/support/raw_map.rs"]
 pub mod raw_map;
+
+#[cfg(feature = "integer-identity")]
+mod integer_identity;
 
 use ic_db_qualification_transport as transport;
 
@@ -436,6 +439,16 @@ type Row = (u64, u64, u64);
 fn compiled() -> Schema {
     Schema::new(&[
         Entry::SCHEMA,
+        #[cfg(feature = "integer-identity")]
+        integer_identity::Serial32::SCHEMA,
+        #[cfg(feature = "integer-identity")]
+        integer_identity::Serial64::SCHEMA,
+        #[cfg(feature = "integer-identity")]
+        integer_identity::Given32::SCHEMA,
+        #[cfg(feature = "integer-identity")]
+        integer_identity::Given64::SCHEMA,
+        #[cfg(feature = "integer-identity")]
+        integer_identity::RandomId::SCHEMA,
         #[cfg(feature = "ranked-listing")]
         ranked_listing::ByTime::SCHEMA,
         #[cfg(feature = "ranked-listing")]
@@ -449,7 +462,11 @@ fn compiled() -> Schema {
 }
 
 fn runtime() -> MemoryRuntime<DefaultMemoryImpl> {
-    let mut host = MemoryRuntime::new(DefaultMemoryImpl::default()).unwrap();
+    runtime_with(DefaultMemoryImpl::default())
+}
+
+fn runtime_with<M: ic_storage::MemoryBacking>(memory: M) -> MemoryRuntime<M> {
+    let mut host = MemoryRuntime::new(memory).unwrap();
     let declarations =
         SealedDeclarationSnapshot::new(vec![MemoryRequest::new("m1", KEY).unwrap()]).unwrap();
     let grants = AllocationGrants::new(vec![MemoryAuthority::new("m1", "m1.").unwrap()]).unwrap();

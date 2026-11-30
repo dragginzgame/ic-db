@@ -1,5 +1,11 @@
 # IC DB changelog
 
+## [0.45.0] - Unreleased
+
+### ✨ Added
+
+- Generate entity-local `Nat32` and `Nat64` primary keys with `pk(field = "id", auto_increment)`. Typed inserts return the assigned key and commit it with the batch. Handwritten entity descriptors must specify their identity policy. [#48](https://github.com/dragginzgame/ic-db/issues/48)
+
 ## [0.44.0] - 2026-11-30
 
 ### 🔄 Changed
