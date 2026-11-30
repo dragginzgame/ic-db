@@ -1,5 +1,19 @@
 # IC DB changelog
 
+## [0.47.1] - Unreleased
+
+### ✨ Added
+
+- Atomic batches admit up to 512 row mutations within the existing 128 KiB encoded new-row budget. Applications can read the limit from `Batch::MAX_MUTATIONS`.
+
+### 🔄 Changed
+
+- Adopt IC Platform Runtime 0.23.30 and Types 0.21.6. Qualification uses Canic 0.292.0.
+
+### 🎯 Qualification
+
+- On PocketIC, a 512-row batch with eight indexes per row completed insertion, replacement and deletion. The installed fixture verifies rollback, retry, upgrade and refusal at 513 mutations.
+
 ## [0.47.0] - 2026-11-30
 
 ### 🔄 Changed

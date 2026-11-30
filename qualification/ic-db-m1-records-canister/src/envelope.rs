@@ -23,18 +23,20 @@ use std::ops::Bound;
     on_error = crate::transport::endpoint_error
 )]
 fn envelope_write(
-    ((mode, count, generation, oversized, trap), counter): crate::transport::Measured<(
+    ((mode, count, generation, oversized, trap, text_len), counter): crate::transport::Measured<(
         u8,
-        u8,
+        u16,
         u8,
         bool,
         bool,
+        u8,
     )>,
 ) -> (Result<(), u8>, u64) {
     // Includes reopen, row construction, batch preparation and commit. Transport
     // decode/encode is outside this interval; the driver measures whole-call cycles.
     let start = counter();
-    let result = match write(mode, count, generation, oversized, 60) {
+    assert!(matches!(text_len, 56 | 60));
+    let result = match write(mode, count, generation, oversized, usize::from(text_len)) {
         Ok(()) => Ok(()),
         Err(Error::Limit) => Err(1),
         Err(Error::Exists) => Err(2),
@@ -61,18 +63,23 @@ fn envelope_write(
     on_error = crate::transport::endpoint_error
 )]
 fn envelope_read(
-    ((index, generation), counter): crate::transport::Measured<(u8, u8)>,
+    ((index, generation, text_len), counter): crate::transport::Measured<(u8, u8, u8)>,
 ) -> (Vec<u64>, u64, u64) {
-    assert!(index < 8 && generation <= 1);
+    assert!(index < 8 && generation <= 1 && matches!(text_len, 56 | 60));
     let start = counter();
     let host = runtime();
     let db = open(&host);
     let index = &EnvelopeRow::SCHEMA.indexes[usize::from(index)];
-    let mut leading = "\0".repeat(60);
+    let mut leading = "\0".repeat(usize::from(text_len));
     if index.fields[0] == "a" {
-        leading.insert_str(0, "abcdefg");
+        let offset = if text_len == 60 {
+            leading.insert_str(0, "abcdefg");
+            7
+        } else {
+            0
+        };
         if generation == 1 {
-            leading.replace_range(7..8, "\u{1}");
+            leading.replace_range(offset..offset + 1, "\u{1}");
         }
     }
     let rows = db
@@ -139,22 +146,22 @@ fn envelope_raw((tag, after): (u8, Option<Vec<u8>>)) -> RawPage {
         None => Bound::Included(prefix.clone()),
     };
 
-    // Two maximal rows fit the transport bound. Continue from the last key.
+    // Keep replies within the transport bound for both fixture layouts.
     raw.range((lower, Bound::Unbounded))
         .take_while(|entry| entry.key().starts_with(&prefix))
-        .take(2)
+        .take(if tag == 2 { 8 } else { 64 })
         .map(|entry| (entry.key().0.clone(), entry.value().into()))
         .collect()
 }
 
 pub(super) fn write(
     mode: u8,
-    count: u8,
+    count: u16,
     generation: u8,
     oversized: bool,
     text_len: usize,
 ) -> Result<(), Error> {
-    assert!(count <= 33 && generation <= 1);
+    assert!(usize::from(count) <= Batch::MAX_MUTATIONS + 1 && generation <= 1);
     let host = runtime();
     let mut db = open(&host);
     let mut batch = Batch::new();

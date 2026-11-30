@@ -28,7 +28,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Identifier at the start of every current live store manifest.
 pub const MANIFEST_FORMAT: &str = "ICMF0001";
-const MAX_BATCH: usize = 32;
 const MAX_BATCH_BYTES: usize = 128 * 1024;
 type Map<M> = StableBTreeMap<StoreKey, Vec<u8>, M>;
 type BulkRowVisitor<'a> = dyn FnMut(usize, &[u8]) -> Result<(), Error> + 'a;
@@ -264,6 +263,10 @@ enum Kind {
 }
 
 impl Batch {
+    /// Maximum number of staged row mutations per atomic commit.
+    /// The independent 128 KiB limit on encoded new-row payload also applies.
+    pub const MAX_MUTATIONS: usize = 512;
+
     /// Begin an empty batch without persistent effects.
     #[must_use]
     pub fn new() -> Self {
@@ -391,7 +394,7 @@ impl Batch {
     }
 
     fn push(&mut self, mutation: Mutation, bytes: usize) -> Result<(), Error> {
-        if self.mutations.len() == MAX_BATCH || bytes > MAX_BATCH_BYTES - self.bytes {
+        if self.mutations.len() == Self::MAX_MUTATIONS || bytes > MAX_BATCH_BYTES - self.bytes {
             return Err(Error::Limit);
         }
         self.bytes += bytes;
@@ -1129,9 +1132,9 @@ impl<M: Memory> Database<M> {
                         continue;
                     }
                     // Each skipped entry belongs to a distinct changed row in
-                    // this range. At most MAX_BATCH skips plus one survivor.
+                    // this range. At most one batch of skips plus one survivor.
                     let mut entries = self.map.range(prefix.clone()..);
-                    for position in 0..=MAX_BATCH {
+                    for position in 0..=Batch::MAX_MUTATIONS {
                         let entry = match entries.next() {
                             Some(entry) if entry.key().starts_with(&prefix) => entry,
                             boundary => {
@@ -1142,7 +1145,7 @@ impl<M: Memory> Database<M> {
                             }
                         };
                         if removes.contains(entry.key()) {
-                            if position == MAX_BATCH {
+                            if position == Batch::MAX_MUTATIONS {
                                 return Err(Error::Corrupt);
                             }
                             continue;

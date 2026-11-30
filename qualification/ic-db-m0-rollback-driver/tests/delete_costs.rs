@@ -1,4 +1,4 @@
-//! Compare a released or experimental batch envelope on actual installed storage.
+//! Measure ordered and interleaved atomic deletes on actual installed storage.
 
 mod wire_call;
 
@@ -9,7 +9,6 @@ use wire_call::call;
 #[ignore = "requires measurement Wasm and PocketIC"]
 async fn atomic_delete_costs() {
     let wasm = ic_db_m0_rollback_driver::records_wasm();
-    let expanded = std::env::var_os("IC_DB_DELETE_EXPERIMENT_256").is_some();
     let owned = instance().await.unwrap();
     let pic = &owned;
     for owner in [false, true] {
@@ -74,15 +73,8 @@ async fn atomic_delete_costs() {
             )
             .await;
             let cycles = before - pic.cycle_balance(canister).await;
-            assert_eq!(accepted, total <= 32 || expanded);
-            assert_eq!(
-                (remaining, parents),
-                if accepted {
-                    (0, 6 - u64::from(owner))
-                } else {
-                    (u64::from(children), 6)
-                }
-            );
+            assert!(accepted);
+            assert_eq!((remaining, parents), (0, 6 - u64::from(owner)));
             println!(
                 "delete,total={total},owner={owner},descending={descending},interleaved={interleaved},accepted={accepted},build={build},commit={commit},update_cycles={cycles}"
             );

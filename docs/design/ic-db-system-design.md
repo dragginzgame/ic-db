@@ -2770,7 +2770,7 @@ application support. The existing prefix-count experiment stays parked.
 
 SQLite is the sole external result reference. Installed workloads measure IC DB instruction costs, cycles, Wasm size and stable-memory use directly. Historical comparisons remain attributable to the revisions in their receipts.
 
-The native records witness exercises restricted deletion with 31 staged child removals and one surviving reference. After repointing the survivor, the same batch succeeds. Reopen and indexed enumeration recover all 257 children of the adjacent parent. A separate [installed self-reference workload](../../qualification/README.md#cross-chunk-reference-migration-018) measures full-batch refusal with the first or 32nd reverse-index entry still live, followed by bounded deletes across upgrade.
+The native records witness exercises restricted deletion with 511 staged child removals and one surviving reference. After repointing the survivor, the same batch succeeds. Reopen and indexed enumeration recover all 257 children of the adjacent parent. A separate [installed self-reference workload](../../qualification/README.md#cross-chunk-reference-migration-018) measures full-batch refusal with the first or 32nd reverse-index entry still live, followed by bounded deletes across upgrade.
 
 The next qualification emphasis is realistic combinations and operational bounds:
 larger/reference-heavy datasets, aggregate contention, entity/query/endpoint
@@ -5023,8 +5023,7 @@ The Wasm maximum-batch witness audits every row/index byte independently, with
 512-byte keys, full 4 KiB rows, rollback, upgrade, no-ops and deletion.
 
 Do not carry over the historical B-tree page-sizing explanation. Locked Storage
-0.74.1 uses fixed 128-byte AVL nodes and separate payload blocks. The cap bounds
-new index-key bytes to 128 KiB for 32 mutations with eight indexes; this excludes
+0.74.1 uses fixed 128-byte AVL nodes and separate payload blocks. At the current mutation cap, 512 mutations with eight declared indexes and 512-byte keys can produce up to 2 MiB of new declared-index keys; this excludes
 old keys, temporary copies, values and allocator overhead. It is not a peak-memory
 or instruction measurement. Requalify suppliers without optimizing the product
 around current size classes.
@@ -5034,7 +5033,7 @@ cover game schemas with many small entities. Creation was the largest measured w
 Each validation pass checks the store's metadata before its first page.
 
 Current bounds: 128 entities/store, 32 fields/entity, 64 UTF-8 bytes/name, eight indexes/
-entity and four components/index; 32 mutations/batch, 128 KiB total encoded new-row
+entity and four components/index; 512 mutations/batch, 128 KiB total encoded new-row
 payload, 4 KiB/row by default (explicit entity limit up to 32 KiB), 512 bytes/complete index key, and 1–32 rows/page. The flat scalar codec checks the input row
 bound and field lengths before allocating owned values; total variable payload
 cannot exceed the row envelope. Nested traversal additionally shares depth,

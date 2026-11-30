@@ -410,7 +410,7 @@ node -e 'const m = new WebAssembly.Module(require("node:fs").readFileSync(proces
 | Native database fixture | `testing::Fixture` supplies vector-backed memory to the product's native `Database`. On Wasm that handle requires IC stable memory. |
 | ULID issuance | IC time, canister identity/version and the management entropy call come from Platform on Wasm. Native issuance needs the system clock and OS entropy. Both call the same generator. |
 | Fixture ingress, traps, time and measurements | Platform type-checks fixture dispatch on native and Wasm. A measured request requires the installed IC instruction meter; the native decoder reports that the meter is unavailable. Installed dispatch supplies the instruction meter to measured handlers and captures message time for retained console jobs. Native tests call database operations directly, supply fixed job timestamps and panic on traps. Its private handlers have no generated IC entrypoints on native, which accounts for the target-specific dead-code lint expectation. |
-| Mixed-lifecycle endpoints | Canic 0.289.0 type-checks the mounted inspection, query and write handlers and their caller guard on native builds. PocketIC supplies the caller and instruction meter during installed execution. |
+| Mixed-lifecycle endpoints | Canic 0.292.0 type-checks the mounted inspection, query and write handlers and their caller guard on native builds. PocketIC supplies the caller and instruction meter during installed execution. |
 
 ## External simulator ownership (0.19)
 
@@ -1296,7 +1296,7 @@ upgrade/reopen. Full raw stable-memory comparisons include supplier metadata.
 It delegates backing identity and IO to the real supplier, traps after each
 observed backing write in a three-row replacement including a dependent repoint,
 and rejects a real `grow()`
-request with `-1` during a maximum-cardinality insert batch. Raw backing/extent,
+request with `-1` during a 32-row insert batch. Raw backing/extent,
 indexes and revisions must revert; the identical operation must succeed on retry.
 It also exhausts the actual IC instruction meter after the first backing write
 inside that replacement. A fixed 4 KiB scratch buffer is repeatedly filled until
@@ -1384,7 +1384,7 @@ batch creates 256 entries containing 128 KiB of index-key bytes. Replacement
 changes the leading text value and produces 511-byte keys. A separate four-field
 513-byte key case refuses before mutation even though its row fits easily.
 The driver independently assembles all row/index bytes, then reads both complete
-namespaces through bounded private audit calls. Two maximal rows fit each reply;
+namespaces through bounded private audit calls. The audit reads up to eight rows or 64 index entries per reply;
 continuation uses the last returned key without duplicate metadata.
 
 The Wasm journey covers oversized row/batch/key refusals, insertion, all eight
@@ -1394,6 +1394,24 @@ IC instructions over reopen/construction/preparation/commit and whole-update cyc
 This is a selected shape on a small database, not proof of every type/constraint
 combination, tree size, allocation history or peak heap envelope. IC Storage owns
 allocation behavior; repeat the evidence after its planned overhaul.
+
+The 512-mutation count boundary is qualified separately with 512 rows of 252 bytes
+and eight four-field indexes per row. Each inserted index key is 473 bytes.
+The installed probe checks all 512 rows and 4,096 index entries against an
+independent byte oracle, rejects 513 rows with stable backing intact, rolls back
+a trapped replacement, retries it, upgrades, deletes all 512 rows and checks
+that both physical namespaces are empty. The 33-row full-size case independently
+exercises the 128 KiB payload limit.
+
+| Atomic operation on 512 rows | IC instructions | Whole-update cycles | Allocated Wasm linear memory after call |
+| --- | ---: | ---: | ---: |
+| Insert | 3,674,856,834 | 3,681,868,909 | 5,701,632 bytes |
+| Replace all eight index keys per row | 8,471,698,369 | 8,478,710,085 | 9,699,328 bytes |
+| Delete after upgrade | 3,527,262,665 | 3,534,275,232 | 5,505,024 bytes |
+
+The fresh canister started with 1,179,648 bytes of linear memory. The status
+readings include the allocator's retained pages. Peak live allocations and
+other store populations or index shapes can differ.
 
 The earlier semantics-v2 key-cap run, before host reuse and operation-specific
 revision admission, recorded:
@@ -6629,7 +6647,7 @@ occupy different parts of all three indexes.
 
 The expanded measurement Wasm grew by 840 uncompressed bytes. At 32 mutations
 the interleaved control cost an additional 0.19% commit instructions. The normal
-build retains the same 32-mutation cap. The native corruption test verifies both
+build in that comparison retained the 32-mutation cap. The native corruption test verifies both
 a mismatched owner and a missing secondary key refuse before any backing change.
 
 Two disposable probes profiled the ascending, adjacent one-way fixture after
@@ -6749,8 +6767,7 @@ bash qualification/experiments/bulk-delete/run-native.sh /path/to/ic-stable-stru
 bash qualification/experiments/bulk-delete/run-pocketic.sh /path/to/ic-stable-structures-0.7.2 /path/to/ic-storage-0.78.9
 ```
 
-Run the following for the stock envelope. The 32-delete cases commit. Both
-256-delete attempts refuse at batch construction and preserve the seeded counts.
+The current product admits both the 32- and 256-mutation delete workloads. Run the installed comparison with:
 
 ```sh
 make m2-sort-costs-artifact
@@ -6759,10 +6776,7 @@ IC_DB_M1_RECORDS_WASM="$PWD/qualification/target/evidence/m2/sort-costs.wasm" \
   --locked -p ic-db-m0-rollback-driver --test delete_costs -- --ignored --nocapture
 ```
 
-To reproduce the expanded envelope in a disposable checkout, change only
-`MAX_BATCH` in `crates/ic-db/src/store/mod.rs` from 32 to 256, rebuild there,
-and run the same command with `IC_DB_DELETE_EXPERIMENT_256=1`. Both builds
-gave identical 32-row measurements. Cycles include endpoint overhead, database
+The historical 32- and 256-cap experiments gave identical 32-row measurements. Cycles include endpoint overhead, database
 open and two post-operation cardinality checks. Commit instructions cover
 validation and storage changes. These samples exclude key discovery, application
 authorization, transition rows and any other Toko indexes.

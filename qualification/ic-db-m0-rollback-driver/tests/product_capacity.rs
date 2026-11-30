@@ -253,7 +253,7 @@ async fn bounded_migration_retries_real_growth_refusal_and_finishes_validation_c
         assert!(audited);
         assert_eq!(actual.len(), 128 * 9);
         assert!(
-            actual == envelope_support::expected(0, 128),
+            actual == envelope_support::expected(0, 128, 60),
             "rows/indexes differ from independent oracle"
         );
     };

@@ -1257,18 +1257,19 @@ fn references_use_final_batch_state_and_restricted_indexed_deletion() {
         batch.delete::<Node>(id).unwrap();
     }
     db.commit(batch).unwrap();
-    // Put the surviving dependent just beyond 31 staged reverse-index removals.
+    // Put the surviving dependent beyond all child removals in a full batch.
     // Also fill the adjacent parent prefix, which must not block deletion of 3.
+    let survivor = 100 + Batch::MAX_MUTATIONS as u64 - 1;
     let mut batch = Batch::new();
     batch.insert(&Parent { id: 3 }).unwrap();
-    for id in 100..131 {
+    for id in 100..survivor {
         batch.insert(&Child { id, parent_id: 3 }).unwrap();
     }
     db.commit(batch).unwrap();
     let mut batch = Batch::new();
     batch
         .insert(&Child {
-            id: 131,
+            id: survivor,
             parent_id: 3,
         })
         .unwrap();
@@ -1279,7 +1280,7 @@ fn references_use_final_batch_state_and_restricted_indexed_deletion() {
         for offset in 0..32 {
             batch
                 .insert(&Child {
-                    id: 200 + chunk * 32 + offset,
+                    id: 1000 + chunk * 32 + offset,
                     parent_id: 4,
                 })
                 .unwrap();
@@ -1289,7 +1290,7 @@ fn references_use_final_batch_state_and_restricted_indexed_deletion() {
     let remove_family = || {
         let mut batch = Batch::new();
         batch.delete::<Parent>(3).unwrap();
-        for id in 100..131 {
+        for id in 100..survivor {
             batch.delete::<Child>(id).unwrap();
         }
         batch
@@ -1303,7 +1304,7 @@ fn references_use_final_batch_state_and_restricted_indexed_deletion() {
     let mut batch = Batch::new();
     batch
         .replace(&Child {
-            id: 131,
+            id: survivor,
             parent_id: 4,
         })
         .unwrap();
@@ -1347,7 +1348,9 @@ fn references_use_final_batch_state_and_restricted_indexed_deletion() {
     }
     assert_eq!(
         ids,
-        std::iter::once(131).chain(200..456).collect::<Vec<_>>()
+        std::iter::once(survivor)
+            .chain(1000..1256)
+            .collect::<Vec<_>>()
     );
 }
 

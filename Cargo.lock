@@ -1030,15 +1030,15 @@ checksum = "31fb8c5ed27d621bbf44e5ebf5667be40aa807c437b62de3386996fdf67688ed"
 
 [[package]]
 name = "ic-platform-protocol"
-version = "0.3.11"
+version = "0.3.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fbbc0ec85800bfaeb3d2483433c4d26d02d46702573b9b71e0a5ba05cec1ccdb"
+checksum = "ec713e7bafd9a9ab2dd100922599f8b8eac8ab47d8098274b8541a36e7015638"
 
 [[package]]
 name = "ic-platform-runtime"
-version = "0.23.29"
+version = "0.23.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c189d24f34216d93c5acf8bcd3c28dc7dc6046d704bf538b461c19569450d2f7"
+checksum = "9aa06937f4b0335e35e4d0142b5964df3bc1afaafa6507990ea890f8876b5ece"
 dependencies = [
  "ic-platform-protocol",
  "ic-platform-runtime-guard",
@@ -1047,9 +1047,9 @@ dependencies = [
 
 [[package]]
 name = "ic-platform-runtime-guard"
-version = "0.23.29"
+version = "0.23.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ae1ae4f87f7c5aaf42ec2272cf37f2a00c037d965662a89db498a797106466a"
+checksum = "fe64b5c78c4625e8a173c63ead773e9fac6bce17195acbd1f5e59764b1144de0"
 
 [[package]]
 name = "ic-platform-types"

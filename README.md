@@ -967,6 +967,11 @@ the 32-field limit and can be indexed explicitly. For a single role, a custom
 field name or a timestamp newtype, declare nonoptional fields with
 `managed = "created_at"` or `managed = "updated_at"`. Each role may appear once,
 independently of the other. Begin writes with `Batch::new()` or the mounted session’s `batch()`.
+Each atomic batch admits up to `Batch::MAX_MUTATIONS` (512) staged row mutations across its
+entities and up to 128 KiB of encoded new-row payload. Each insert, replace, upsert or delete
+counts once. Index maintenance is internal. Exceeding either budget returns `Error::Limit`
+while staging that mutation. Propagate the error and drop the batch to abandon the request.
+
 The batch captures one operation time. The insert builder omits
 managed setters, and direct fully authored inserts refuse for these entities.
 For replacement, read the entity, change authorable fields and call `replace`.
