@@ -185,8 +185,8 @@ async fn product_records_and_message_boundary() {
     let original = status().await;
     assert_eq!(
         original.0.map(|b| format!("{b:02x}")).concat(),
-        // Independently assembled with Node byte framing and SHA-256.
-        "f9172c652a4f75b98015dcdaff860616b1265ff0c648a2785bfaaae67f7bf756"
+        // Store-v1 hash domain and row codec 1 over the 31-entity fixture contract.
+        "4d7b8f8f7f72c241c1c859990f2e28287cb740b80c1e3d1f3dc34e7ee1af17d5"
     );
     assert_eq!(original.1, [1; 16]);
     assert_eq!(original.2, 1);
