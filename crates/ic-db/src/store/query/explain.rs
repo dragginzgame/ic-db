@@ -29,7 +29,9 @@ pub struct ScanBounds {
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct QueryPlan<'a> {
-    /// Selected secondary index name, or None for the primary key.
+    /// Equality-prefix indexes merged in primary-key order, one per distinct prefix.
+    pub union_indexes: Vec<&'static str>,
+    /// Single secondary access path, when selected. For a merge, see `union_indexes`.
     pub index: Option<&'static str>,
     /// Leading secondary index fields fixed by the query, in physical order.
     pub equality_prefix: Vec<(&'static str, IndexValue<'a>)>,
@@ -37,7 +39,7 @@ pub struct QueryPlan<'a> {
     /// remain residual when the range spans gaps between its alternatives.
     pub range_predicates: Vec<Vec<PlanPredicate<'a>>>,
     /// Final encoded storage key endpoints, including continuation. None is a proven empty range.
-    /// Equal inclusive endpoints select a single physical key.
+    /// For a merge these are primary-key bounds applied to each equality prefix.
     pub bounds: Option<ScanBounds>,
     /// Scan direction before any bounded sort.
     pub descending: bool,
@@ -117,6 +119,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
             }
         }
         Ok(QueryPlan {
+            union_indexes: plan.union.iter().map(|prefix| prefix.index).collect(),
             index: plan.index.map(|index| index.name),
             equality_prefix,
             range_predicates,

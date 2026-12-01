@@ -154,7 +154,7 @@ Use `try_one()` when a second match is an error and `first()` when the first
 match in order is sufficient. For known primary keys, `db.get::<E>(key)?`
 returns one optional row. To hydrate a page, `db.get_many::<E>(&keys).fetch()?`
 accepts raw keys or IDs collected with `row.id()` and returns one optional row
-per supplied position, up to 32 in one call. To read only the fields you need,
+per supplied position, up to 128 in one call (`GetMany::<E>::MAX_KEYS`). To read only the fields you need,
 use `db.get_many::<Document>(&keys).select(|r| (r.title, r.score)).fetch()?`.
 It accepts the same keys and preserves missing and repeated positions.
 
@@ -162,6 +162,13 @@ A complete unique-key lookup examines at most one candidate, including when
 `fetch_as::<R>()` selects only the fields in a result record. For a general
 scan, `first()` returns `Error::Limit` if work runs out before finding a match
 or proving the range empty. Use `fetch()` to resume such scans.
+
+Use `query.collect_bounded(max_rows)?` when the caller needs the entire result.
+For example, `query.work_limit(512).select(|r| r.id).collect_bounded(100)?`
+returns all matching IDs in query order or an error. The row cap can be zero.
+The default work budget is 128 candidates and the encoded output budget is
+128 KiB for the whole call. Named projections use `collect_bounded_as::<R>`.
+A continuation belongs to a paged read.
 
 Omit `using_index` for default primary-key result order. Filter operands must match the exact
 declared type. Pass a borrowed `String` or `Vec<u8>` directly, such as
@@ -190,11 +197,12 @@ let page = db.query::<Entry>()
 
 Every comparison across `filter` and `filter_any` counts toward the same eight-term
 bound. Empty OR clauses and oversized requests return `Error::Limit` at execution.
-All operands are validated even when another alternative matches. One ordered scan
-returns each matching row once; OR alternatives cannot establish fixed index
-prefixes. Clauses also work with aggregates and with DISTINCT when its existing
+All operands are validated even when another alternative matches. With explicit ordering by a fixed-width scalar primary key, a row query can merge
+literal equality ranges on ordinary single-field nonunique indexes. This applies to
+`filter_any` across fields and `filter_in` on one field. Overlapping entries consume
+work independently and return the owner once. Other queries retain their usual path. Clauses also work with aggregates and with DISTINCT when its existing
 whole-class predicate proof holds. Clause boundaries and operands bind cursors and
-retained jobs. Nested boolean trees and index unions are not introduced by this API.
+retained jobs.
 
 Presence filters also work on optional blobs, lists, records, enums, sets and maps:
 

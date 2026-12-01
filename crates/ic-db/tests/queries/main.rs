@@ -5,6 +5,7 @@ mod test_host;
 use test_host::host;
 mod aggregate_paths;
 mod blobs;
+mod bounded_reads;
 mod cursors;
 #[cfg(feature = "logging")]
 mod logging;
@@ -495,7 +496,7 @@ fn batch_get_preserves_the_listing_order_and_missing_related_rows() {
         [Some(1); 32]
     );
     assert!(matches!(
-        db.get_many::<Entry>(&[1; 33]).select(|e| e.id).fetch(),
+        db.get_many::<Entry>(&[1; 129]).select(|e| e.id).fetch(),
         Err(Error::Limit)
     ));
     assert!(
@@ -506,7 +507,7 @@ fn batch_get_preserves_the_listing_order_and_missing_related_rows() {
     );
     assert_eq!(db.get_many::<Entry>(&[1; 32]).fetch().unwrap().len(), 32);
     assert!(matches!(
-        db.get_many::<Entry>(&[1; 33]).fetch(),
+        db.get_many::<Entry>(&[1; 129]).fetch(),
         Err(Error::Limit)
     ));
 }

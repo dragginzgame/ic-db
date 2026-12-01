@@ -2597,6 +2597,8 @@ fn new_runtime() -> MemoryRuntime<Backing> {
     let mut host = MemoryRuntime::new(Backing::default()).unwrap();
     let groups: &[&[&str]] = &[
         &[KEY],
+        #[cfg(feature = "query-measurements")]
+        &[listing_costs::MERGE_STORE],
         #[cfg(feature = "explorer")]
         &[rpg::KEY],
         #[cfg(feature = "maintenance")]

@@ -7745,3 +7745,31 @@ A matched PocketIC probe measured the commit of a refused delete after opening t
 | 32 entries repeating one target | 240,786 | 218,422 |
 
 The dedicated probe grew from 288,511 to 289,311 uncompressed Wasm bytes. In a separate matched `make m2-filter-costs` run including the predicate evaluator extraction, the query-measurements fixture fell from 1,251,250 to 1,250,253 bytes. Its 16 filter cases returned the same results and work counters, with instruction differences from −5 to +28 per call. These measurements cover handler instructions and complete module size. The local fixture sources, Wasm and results are retained under `qualification/target/evidence/list-owner-checks/`.
+
+### Bounded collection, ordered equality prefixes and positional reads
+
+Run `make m2-prefix-reads m2-bulk-selection` with the command-scoped PocketIC
+server. The following instructions cover query construction and execution after
+opening stable storage, including application-side merging or regrouping.
+The prefix fixture holds 256 Nat64-keyed rows with a 128-byte payload and two
+nonunique indexes. The driver checks the exact order against an independent
+oracle. The bulk fixture uses Document rows with a 64-byte note and compares the
+same typed projection at each caller position. Storage version was 0.80.6.
+
+| Installed read | Separate queries or pages | Single call |
+|---|---:|---:|
+| 256 complete rows, 16 per page | 6,648,993 | 4,889,710 |
+| Two event indexes, newest 16, account 0 | 3,650,911 | 1,755,833 |
+| Two event indexes, newest 16, account 14 | 3,771,788 | 1,859,309 |
+| Two event indexes, both empty | 343,451 | 304,708 |
+| Four parent prefixes, restore parent order, 64 rows | 6,199,197 | 6,566,498 |
+| Four parent prefixes, restore parent order, 32 rows | 3,349,249 | 3,448,309 |
+| Four parent prefixes, all empty | 412,427 | 361,444 |
+| 100 distinct projected keys, baseline chunks of 32 | 3,057,267 | 2,905,718 |
+| 128 projected positions with repeats and misses, chunks of 32 | 2,129,573 | 1,902,101 |
+
+The event baseline selects IDs from each index, sorts and deduplicates them,
+then bulk-fetches winning rows. The parent baseline visits each parent in order.
+The merged parent path groups children back into that order. Separate seeks
+cost less for populated parent groups in this fixture. A downstream generator
+qualification should also compare its serialized snapshot and configuration hash.

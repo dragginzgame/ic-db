@@ -15,6 +15,7 @@ mod probe;
 mod range;
 mod select;
 mod sort;
+mod union;
 use crate::member::ResolvedField;
 pub use select::{Column, SelectColumns, SelectedQuery, Selection};
 
@@ -536,6 +537,7 @@ struct Request<'a> {
     descending: bool,
     distinct: bool,
     single_result_probe: Option<SingleResult>,
+    complete_rows: Option<usize>,
     rows: usize,
     work: usize,
     bytes: usize,
@@ -553,6 +555,7 @@ impl Default for Request<'_> {
             descending: false,
             distinct: false,
             single_result_probe: None,
+            complete_rows: None,
             rows: 32,
             work: 128,
             bytes: MAX_OUTPUT,
@@ -567,7 +570,7 @@ impl Default for Request<'_> {
 impl<'a> Request<'a> {
     fn within_limits(&self) -> bool {
         !self.over_limit
-            && (1..=32).contains(&self.rows)
+            && (self.complete_rows.is_some() || (1..=32).contains(&self.rows))
             && (1..=MAX_WORK).contains(&self.work)
             && (1..=MAX_OUTPUT).contains(&self.bytes)
     }
@@ -575,6 +578,9 @@ impl<'a> Request<'a> {
     // A single-result probe never returns two rows. Once both are proven,
     // the second needs no space in the response.
     fn check_result_count(&self, count: usize) -> Result<(), Error> {
+        if self.complete_rows.is_some_and(|max| count > max) {
+            return Err(Error::Limit);
+        }
         if self.single_result_probe == Some(SingleResult::Only) && count > 1 {
             return Err(Error::MultipleMatches);
         }
@@ -1098,8 +1104,8 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// Each clause must contain at least one comparison; all filters together
     /// may contain at most eight. Empty/oversized clauses refuse with `Error::Limit`
     /// at execution. Every operand is admitted, even if another alternative matches.
-    /// Uses one ordered traversal, without union scans or duplicate rows. Alternatives
-    /// do not establish fixed index prefixes; a one-term clause behaves like `filter`.
+    /// Matching rows occur once. With explicit scalar primary-key order, eligible literal
+    /// equalities can merge separate index ranges. A one-term clause behaves like `filter`.
     #[must_use]
     pub fn filter_any<T: Copy + Into<QueryOperand<'a>>>(
         mut self,
@@ -1265,6 +1271,45 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
 
     fn entity_page(self) -> Result<QueryPage<E>, Error> {
         fetch_rows(&*self.db.read()?, E::SCHEMA, self.request, None)?.decode_rows(E::decode)
+    }
+
+    /// Collect the complete ordered result within a maximum of 0..=512 matching rows.
+    /// This maximum replaces the page limit. The work and encoded output budgets apply to the whole call.
+    /// # Errors
+    /// Returns `Limit` if completion cannot be proved within the budgets. Refuses cursors.
+    pub fn collect_bounded(self, max_rows: usize) -> Result<Vec<E>, Error> {
+        self.collect_with(max_rows, Self::entity_page)
+    }
+
+    /// Collect a complete named-record projection under the same bounds.
+    /// # Errors
+    /// Returns ordinary projection and complete-collection admission errors.
+    pub fn collect_bounded_as<R: Value>(self, max_rows: usize) -> Result<Vec<R>, Error> {
+        self.collect_with(max_rows, Self::projected_page::<R>)
+    }
+
+    fn collect_with<R>(
+        mut self,
+        max_rows: usize,
+        fetch: impl FnOnce(Self) -> Result<QueryPage<R>, Error>,
+    ) -> Result<Vec<R>, Error> {
+        observe!(query, {
+            if self.request.cursor.is_some() {
+                return Err(Error::InvalidQuery);
+            }
+            if max_rows > MAX_WORK || !(1..=32).contains(&self.request.rows) {
+                return Err(Error::Limit);
+            }
+            self.request.complete_rows = Some(max_rows);
+            // Sorted top-k must retain one extra winner to detect overflow.
+            self.request.rows = max_rows + 1;
+            let page = fetch(self)?;
+            if page.next.is_some() {
+                return Err(Error::Limit);
+            }
+            Ok(page)
+        })
+        .map(|page| page.rows)
     }
 
     /// Return the first matching entity in query order, or `None` on a proven miss.
@@ -1739,6 +1784,7 @@ enum PlanOutput {
 }
 
 struct Plan<'a> {
+    union: Vec<union::Prefix>,
     primary: usize,
     index: Option<&'a IndexSchema>,
     prefix: Vec<u8>,
@@ -1800,6 +1846,7 @@ impl<'a> Plan<'a> {
             .filter(|&i| !entity.fields[i].optional)
             .ok_or(Error::InvalidQuery)?;
         let mut plan = Self {
+            union: Vec::new(),
             primary,
             index: None,
             prefix: prefix(2, entity.id, &[]),
@@ -1874,7 +1921,15 @@ impl<'a> Plan<'a> {
         {
             return Ok(plan);
         }
-        plan.bind_cursor(entity, request, schema, incarnation, projection)?;
+        if matches!(output, PlanOutput::Rows)
+            && let Some(prefixes) = union::prefixes(entity, request, &plan)
+        {
+            plan.selected |= entity.key_fields();
+            plan.union = prefixes;
+        }
+        if request.complete_rows.is_none() {
+            plan.bind_cursor(entity, request, schema, incarnation, projection)?;
+        }
 
         Ok(plan)
     }
@@ -1963,7 +2018,24 @@ fn execute_inner<M: Memory>(
         return Ok(page);
     };
     let terminal = range::terminal_key(&bounds, plan.descending);
-    let mut next_entry = range::entries(map, &bounds, plan.descending);
+    enum Scan<R, U> {
+        Range(R),
+        Union(U),
+    }
+    let indexed = plan.index.is_some() || !plan.union.is_empty();
+    let mut scan = if plan.union.is_empty() {
+        Scan::Range(range::entries(map, &bounds, plan.descending))
+    } else {
+        Scan::Union(union::Merge::new(map, plan, &bounds)?)
+    };
+    let mut union_keys = Vec::new();
+    let mut next_entry = |keys: &mut Vec<_>| {
+        keys.clear();
+        match &mut scan {
+            Scan::Range(next) => Ok(next()),
+            Scan::Union(merge) => merge.next(entity.id, keys),
+        }
+    };
     let mut collected = if let distinct::Strategy::Complete { key_fields } = plan.distinct {
         Some(distinct::Collection::new(
             plan.projection.ok_or(Error::InvalidQuery)?,
@@ -1985,7 +2057,7 @@ fn execute_inner<M: Memory>(
         None
     };
     let candidate_bytes = candidate_byte_limit(entity.max_row_bytes);
-    let needs_spans = plan.index.is_some()
+    let needs_spans = indexed
         || plan.span_fields != 0
         || match &aggregate {
             Some(accumulator) => accumulator.needs_spans(),
@@ -1994,15 +2066,23 @@ fn execute_inner<M: Memory>(
     // Inspection overwrites every declared field's span, including absent fields.
     let mut spans = [(0_u16, 0_u16); crate::schema::MAX_FIELDS];
     let mut index_info = None;
-    while let Some((stored_key, stored_value)) = next_entry() {
-        // An exhausted iterator proves completion even at the candidate budget.
-        // Refuse another candidate before inspecting its row or fetching an owner.
-        if page.examined == request.work {
+    while let Some((stored_key, stored_value)) = next_entry(&mut union_keys)? {
+        // Overlapping entries count separately, but an owner is emitted atomically.
+        // A fresh page has enough work for every prefix, so a retry makes progress.
+        let cost = union_keys.len().max(1);
+        if cost > request.work - page.examined {
+            if !union_keys.is_empty()
+                && request.complete_rows.is_none()
+                && request.single_result_probe.is_none()
+            {
+                page.next = Some(plan.cursor(&stored_key, Resume::Retry));
+                return Ok(page);
+            }
             return Err(Error::Limit);
         }
-        page.examined += 1;
+        page.examined += cost;
         let mut read_bytes = stored_key.len();
-        let (owner, bytes) = if plan.index.is_some() {
+        let (owner, bytes) = if indexed {
             read_bytes += stored_value.len();
             read_index_owner(map, entity, &stored_value)?
         } else {
@@ -2027,11 +2107,17 @@ fn execute_inner<M: Memory>(
             needs_spans.then_some(&mut spans),
         )?;
         let row_key = entity.row_identity(&values)?;
-        if plan.index.is_some() {
+        if indexed {
             let info = index_info.get_or_insert_with(|| crate::__private::RowInfo::new(row_key));
             info.key = row_key;
             entity.fill_index_info(&values, &bytes, &spans, info)?;
-            validate_index_entry(entity, info, owner, &stored_key)?;
+            if !union_keys.is_empty() {
+                for key in &union_keys {
+                    validate_index_entry(entity, info, owner, key)?;
+                }
+            } else {
+                validate_index_entry(entity, info, owner, &stored_key)?;
+            }
         } else if row_key != owner {
             return Err(Error::Corrupt);
         }
@@ -2098,7 +2184,8 @@ fn execute_inner<M: Memory>(
             if terminal == Some(&stored_key) {
                 break;
             }
-            if request.single_result_probe.is_some()
+            if request.complete_rows.is_some()
+                || request.single_result_probe.is_some()
                 || (aggregate.is_some() && input_bytes.is_none())
                 || collected.is_some()
                 || sorted.is_some()
@@ -2110,7 +2197,7 @@ fn execute_inner<M: Memory>(
             // A retained job can finish on a full chunk. Probe the iterator
             // without fetching another row or index owner. A later advance
             // resumes after the last processed key and visits the probed entry.
-            if input_bytes.is_some() && next_entry().is_none() {
+            if input_bytes.is_some() && next_entry(&mut union_keys)?.is_none() {
                 break;
             }
             let resume = if boundary.is_some_and(|key| previous.as_deref() != Some(key)) {

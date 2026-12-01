@@ -3033,10 +3033,16 @@ or schema grammar changes are needed.
 
 The bounded flat term list carries clause boundaries into the same scanner.
 All operands are admitted before execution, even when another alternative would
-match. One traversal supplies rows and aggregates without union scans or repeated
-results from overlapping branches. DISTINCT retains its whole-class predicate
+match. Row queries ordered explicitly by a fixed-width scalar primary key can seek each
+ordinary nonunique secondary equality prefix and merge the primary-key suffixes.
+This uses one lookahead per prefix. Each consumed index entry counts as a candidate.
+Overlaps share one owner read and validate each visited physical key. The cursor
+stores the logical primary position and can resume on a primary scan at a lower
+work limit. The frozen [composite union design](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/docs/design/archive/0.16-composite-union/0.16-design.md)
+also requires ordered, duplicate-free output. Here the common owner suffix supplies
+the ordering directly. Aggregates retain their existing paths. DISTINCT retains its whole-class predicate
 proof, now applied to every alternative. OR clauses do not introduce nested trees,
-boolean normalization, multiple access paths or persisted query models.
+boolean normalization or persisted query models.
 Clause boundaries enter cursor/job identity only when a clause has multiple
 alternatives, preserving existing conjunction-only bindings and singleton-clause
 equivalence with `filter`. Changed structure or operands refuse continuation.
@@ -3342,12 +3348,12 @@ for a page of related keys. The bulk call accepts a slice of raw keys or
 entity-typed IDs, like frozen IcyDB `6d421e3`’s `db/query/typed.rs` for typed IDs.
 Database, store session and canister session share
 this read path. The canister session selects the declared store once, and the
-builder owns its bounded key list. A session builder retains the attachment and takes one read borrow at `fetch`, observing commits since construction. The batch admits the entity once, reads up to 32
+builder owns its bounded key list. A session builder retains the attachment and takes one read borrow at `fetch`, observing commits since construction. The batch admits the entity once, reads up to 128
 positions and preserves input order, duplicates and missing slots. This carries
 the positional contract of frozen IcyDB `6d421e3`,
 `db/session/query/exact_key/mod.rs`, into the existing typed read path. The
-32-position bound matches an entity page. A request for one distinct key uses a point lookup. For multiple distinct keys,
-IC DB groups the complete physical keys in sorted order with a 32-bit input-position
+positional bound is independent of page size. A request for one distinct key uses a point lookup. For multiple distinct keys,
+IC DB groups the complete physical keys in sorted order with a 128-bit input-position
 mask per key. Storage shares routing reads and visits each hit or miss once.
 IC DB decodes each hit directly into its caller slots and returns the first decode
 error to the visitor, which stops traversal. Only one stored value is passed to
@@ -3356,7 +3362,7 @@ as fluent `select`. Each hit validates the entire stored row and its physical
 primary key, then decodes the selected field spans in caller order. Frozen
 IcyDB's [exact-key reader](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/session/query/exact_key/mod.rs)
 also deduplicates stored reads and preserves caller positions. IC DB uses its
-existing 32-position and schema-declared row bounds and returns owned typed values.
+128-position and schema-declared row bounds and returns owned typed values.
 Toko's asset/thumbnail flow at `2f45ba193` illustrates why
 the order of the input page matters. A query's `filter_in` instead selects
 matching entities once in query order. When every alternative in one OR clause

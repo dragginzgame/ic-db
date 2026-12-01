@@ -626,7 +626,7 @@ impl<M: Memory> Database<M> {
         let mut probes = Vec::with_capacity(keys.len());
         let mut masks = Vec::with_capacity(keys.len());
         for (slot, key) in keys.enumerate() {
-            let bit = 1_u32 << slot;
+            let bit = 1_u128 << slot;
             match probes.binary_search(&key) {
                 Ok(i) => masks[i] |= bit,
                 Err(i) => {
@@ -639,7 +639,10 @@ impl<M: Memory> Database<M> {
         self.map.try_visit_sorted_keys(&probes, |_, bytes| {
             let slots = masks.next().expect("one visit per distinct key");
             if let Some(bytes) = bytes {
-                for slot in query::set_bit_positions(slots) {
+                let mut slots = slots;
+                while slots != 0 {
+                    let slot = slots.trailing_zeros() as usize;
+                    slots &= slots - 1;
                     visit(slot, &bytes)?;
                 }
             }

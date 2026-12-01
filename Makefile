@@ -322,6 +322,10 @@ m2-primary-pages: m2-sort-costs-artifact
 m2-bulk-selection: m2-sort-costs-artifact
 	IC_DB_M1_RECORDS_WASM="$(CURDIR)/qualification/target/evidence/m2/sort-costs.wasm" bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test listing_costs projected_bulk_lookup_matches_full_and_fluent_reads -- --ignored --nocapture
 
+.PHONY: m2-prefix-reads
+m2-prefix-reads: m2-sort-costs-artifact
+	IC_DB_M1_RECORDS_WASM="$(CURDIR)/qualification/target/evidence/m2/sort-costs.wasm" bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test listing_costs equality_prefix_reads_match_separate_seeks -- --exact --ignored --nocapture
+
 .PHONY: m2-listing-costs
 m2-listing-costs: m2-sort-costs-artifact m2-sqlite-reference
 	IC_DB_M1_RECORDS_WASM="$(CURDIR)/qualification/target/evidence/m2/sort-costs.wasm" bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test listing_costs ordered_listing_paths_match_sqlite_page_by_page -- --ignored --nocapture

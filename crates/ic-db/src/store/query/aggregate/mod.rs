@@ -927,7 +927,7 @@ impl<'a> super::Request<'a> {
             distinct: false,
             cursor: None,
             single_result_probe: None,
-            rows: _, work: _, bytes: _, over_limit: _,
+            rows: _, work: _, bytes: _, over_limit: _, complete_rows: None,
         } if predicates.is_empty() && groups.is_empty() && self.within_limits())
     }
 

@@ -1,5 +1,16 @@
 # IC DB changelog
 
+## [0.50.1] - 2026-12-01
+
+### ✨ Added
+
+- Collect complete query results with `collect_bounded` for entities and typed selections, or `collect_bounded_as` for a named projection. Callers specify the maximum matching rows and can set a whole-query work budget.
+- Row queries explicitly ordered by a fixed-width primary key can merge ordinary secondary equality ranges for `filter_any` and `filter_in`. Query explanations report the participating indexes.
+
+### 🔄 Changed
+
+- Positional `get_many` accepts up to 128 keys per call, including repeated keys and missing rows.
+
 ## [0.50.0] - 2026-12-01
 
 ### ✨ Added

@@ -341,6 +341,15 @@ fn measured_bulk_selection(
             .select(|r| (r.score, r.id))
             .fetch()
             .unwrap(),
+        3 => keys
+            .chunks(32)
+            .flat_map(|chunk| {
+                db.get_many::<Document>(chunk)
+                    .select(|r| (r.score, r.id))
+                    .fetch()
+                    .unwrap()
+            })
+            .collect(),
         _ => panic!("unknown bulk selection path"),
     };
     (rows, counter() - start)
@@ -406,4 +415,127 @@ fn measured_primary_page(
         opened - start,
         end - opened,
     )
+}
+
+use crate::RecordsStore;
+use ic_db::design::prelude::*;
+
+pub(crate) const MERGE_STORE: &str = "m1.merge.v1";
+
+#[entity(store=RecordsStore, pk(field="id"), index(field="source"), index(field="target"),
+    fields(field(name="id",value(item(prim="Nat64"))),field(name="source",value(item(prim="Nat64"))),
+    field(name="target",value(item(prim="Nat64"))),field(name="data",value(item(prim="Blob",max_bytes=128)))))]
+struct Transfer {}
+
+#[ic_platform_runtime::update(
+    runtime = ic_platform_runtime, name = "measured_merge",
+    guard = crate::transport::admit::<252>, decode = crate::transport::decode_measured::<_, 252>,
+    encode = crate::transport::encode::<_, 252>, max_bytes = 65_536,
+    on_error = crate::transport::endpoint_error
+)]
+fn measured_merge(
+    ((mode, account), counter): crate::transport::Measured<(u8, u64)>,
+) -> (Vec<u64>, u64) {
+    let host = runtime();
+    let memory = host
+        .open_memory(&ic_storage::StableKey::parse(MERGE_STORE).unwrap())
+        .unwrap();
+    let schema = Schema::new(&[Transfer::SCHEMA]).unwrap();
+    if mode == 0 {
+        let mut db = ic_db::Database::create(memory, schema, [77; 16]).unwrap();
+        let mut batch = ic_db::Batch::new();
+        for id in 0..256 {
+            batch
+                .insert(&Transfer {
+                    id,
+                    source: id % 16,
+                    target: (id / 4) % 16,
+                    data: vec![0; 128],
+                })
+                .unwrap();
+        }
+        db.commit(batch).unwrap();
+        return (Vec::new(), 0);
+    }
+    let db = ic_db::Database::open(memory, schema).unwrap();
+    let start = counter();
+    let query = || db.query::<Transfer>().order_desc(Transfer::ID);
+    let rows = match mode {
+        1 => {
+            query()
+                .filter_any(&[
+                    (Transfer::SOURCE, ic_db::Comparison::Eq, account),
+                    (Transfer::TARGET, ic_db::Comparison::Eq, account),
+                ])
+                .limit(16)
+                .fetch()
+                .unwrap()
+                .rows
+        }
+        2 => {
+            let mut ids = Vec::new();
+            for field in [Transfer::SOURCE, Transfer::TARGET] {
+                ids.extend(
+                    query()
+                        .eq(field, account)
+                        .limit(16)
+                        .select(|r| r.id)
+                        .fetch()
+                        .unwrap()
+                        .rows,
+                );
+            }
+            ids.sort_unstable_by(|a, b| b.cmp(a));
+            ids.dedup();
+            ids.truncate(16);
+            db.get_many::<Transfer>(&ids)
+                .fetch()
+                .unwrap()
+                .into_iter()
+                .map(Option::unwrap)
+                .collect()
+        }
+        3 => {
+            // Snapshot consumers visit parents in input order, then their children in key order.
+            let parents = [account, account + 1, account + 2, account + 3];
+            let mut groups = parents.map(|_| Vec::new());
+            for row in query()
+                .filter_in(Transfer::SOURCE, &parents)
+                .collect_bounded(64)
+                .unwrap()
+            {
+                groups[(row.source - account) as usize].push(row);
+            }
+            groups.into_iter().flatten().collect()
+        }
+        4 => {
+            let mut rows = Vec::new();
+            for value in account..account + 4 {
+                rows.extend(
+                    query()
+                        .eq(Transfer::SOURCE, value)
+                        .collect_bounded(64)
+                        .unwrap(),
+                );
+            }
+            rows
+        }
+        5 => query().work_limit(256).collect_bounded(256).unwrap(),
+        6 => {
+            let mut rows = Vec::new();
+            let mut after = None;
+            loop {
+                let page = query().after(after.as_ref()).limit(16).fetch().unwrap();
+                rows.extend(page.rows);
+                after = page.next;
+                if after.is_none() {
+                    break;
+                }
+            }
+            rows
+        }
+        _ => panic!("invalid measurement"),
+    };
+    let end = counter();
+    (rows.into_iter().map(|r| r.id).collect(), end - start)
 }

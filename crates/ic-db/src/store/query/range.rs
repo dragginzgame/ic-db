@@ -55,7 +55,7 @@ pub(super) fn terminal_key(bounds: &Bounds, descending: bool) -> Option<&StoreKe
 
 // Skip an entire encoded prefix, including every trailing component/owner.
 // Namespace framing guarantees a successor, even for all-FF component bytes.
-fn successor(mut bytes: Vec<u8>) -> Result<Vec<u8>, Error> {
+pub(super) fn successor(mut bytes: Vec<u8>) -> Result<Vec<u8>, Error> {
     while bytes.last() == Some(&255) {
         bytes.pop();
     }

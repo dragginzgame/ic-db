@@ -19,7 +19,7 @@ pub struct SelectedGetMany<'a, E: Entity, S, M: Memory = DefaultMemoryImpl> {
 }
 
 impl<M: Memory> Database<M> {
-    /// Build a lookup for up to 32 raw primary keys or entity-typed IDs, returning one slot per input position.
+    /// Build a lookup for up to 128 raw primary keys or entity-typed IDs, returning one slot per input position.
     /// Each distinct key is looked up once. Missing keys yield `None`; repeats have independent output slots.
     /// An empty slice needs an element type, e.g. `&[] as &[u64]` for a Nat64 key.
     /// ```compile_fail
@@ -34,8 +34,11 @@ impl<M: Memory> Database<M> {
 }
 
 impl<'a, E: Entity, M: Memory> GetMany<'a, E, M> {
+    /// Maximum number of input positions, including repetitions and misses.
+    pub const MAX_KEYS: usize = u128::BITS as usize;
+
     pub(crate) fn new(db: QuerySource<'a, M>, keys: &[impl Copy + Into<Id<E>>]) -> Self {
-        let keys = if keys.len() <= u32::BITS as usize {
+        let keys = if keys.len() <= Self::MAX_KEYS {
             Ok(keys.iter().map(|&key| key.into().key()).collect())
         } else {
             Err(Error::Limit)
@@ -45,7 +48,7 @@ impl<'a, E: Entity, M: Memory> GetMany<'a, E, M> {
 
     /// Read the entity at each supplied key. Unknown keys yield `None`.
     /// # Errors
-    /// More than 32 positions return `Limit`. Borrow, schema and row validation errors propagate.
+    /// More than 128 positions return `Limit`. Borrow, schema and row validation errors propagate.
     pub fn fetch(self) -> Result<Vec<Option<E>>, Error> {
         self.fetch_with(|_, key, bytes| super::super::decode_primary::<E>(bytes, key))
     }

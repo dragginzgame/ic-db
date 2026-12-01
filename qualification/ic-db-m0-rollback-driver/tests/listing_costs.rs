@@ -527,7 +527,7 @@ async fn projected_bulk_lookup_matches_full_and_fluent_reads() {
     pic.install_canister(canister, wasm, vec![], None).await;
     let measure = async |keys: &[u64], expected: &[Option<(i64, u64)>]| {
         let mut costs = Vec::new();
-        for path in 0..3_u8 {
+        for path in 0..4_u8 {
             let (actual, instructions): (Vec<Option<(i64, u64)>>, u64) =
                 call(pic, canister, "measured_bulk_selection", 248, &(path, keys)).await;
             assert_eq!(actual, expected);
@@ -594,13 +594,23 @@ async fn projected_bulk_lookup_matches_full_and_fluent_reads() {
             (0..32).rev().map(|i| 35 + 16 * i).collect(),
         ),
         ("one-repeated-hit", vec![34; 32]),
+        ("100-distinct", (0..100).map(|i| 34 + 4 * i).collect()),
+        (
+            "128-mixed",
+            (0..128)
+                .map(|i| if i % 3 == 0 { 34 } else { 35 + i })
+                .collect(),
+        ),
     ] {
         let expected: Vec<_> = keys
             .iter()
             .map(|&id| (id % 2 == 0).then_some((id as i64, id)))
             .collect();
         let costs = measure(&keys, &expected).await;
-        println!("bulk-selection,note=64,keys=32,distribution={label},instructions={costs:?}");
+        println!(
+            "bulk-selection,note=64,keys={},distribution={label},instructions={costs:?}",
+            keys.len()
+        );
     }
     owned.drop().await;
 }
@@ -658,5 +668,57 @@ async fn primary_page_lookahead() {
             assert_eq!(pic.get_stable_memory(id).await, before);
         }
     }
+    owned.drop().await;
+}
+
+#[tokio::test]
+#[ignore = "requires the query-measurements Wasm"]
+async fn equality_prefix_reads_match_separate_seeks() {
+    let owned = instance().await.unwrap();
+    let pic = &owned;
+    let canister = pic.create_canister().await;
+    pic.add_cycles(canister, 3_000_000_000_000).await;
+    pic.install_canister(
+        canister,
+        ic_db_m0_rollback_driver::records_wasm(),
+        vec![],
+        None,
+    )
+    .await;
+    let sample = async |mode: u8, account: u64| {
+        call::<(Vec<u64>, u64)>(pic, canister, "measured_merge", 252, &(mode, account)).await
+    };
+    sample(0, 0).await;
+    for account in [0, 14, 99] {
+        for mode in [1, 3] {
+            let (actual, merged) = sample(mode, account).await;
+            let (separate, baseline) = sample(mode + 1, account).await;
+            assert_eq!(actual, separate);
+            let mut expected: Vec<_> = (0..256_u64)
+                .rev()
+                .filter(|id| {
+                    if mode == 1 {
+                        id % 16 == account || (id / 4) % 16 == account
+                    } else {
+                        (account..account + 4).contains(&(id % 16))
+                    }
+                })
+                .take(if mode == 1 { 16 } else { 64 })
+                .collect();
+            if mode == 3 {
+                expected.sort_by_key(|id| id % 16);
+            }
+            assert_eq!(actual, expected);
+            println!(
+                "prefix-read,mode={mode},account={account},rows={},merged={merged},separate={baseline}",
+                actual.len()
+            );
+        }
+    }
+    let (complete, bounded_cost) = sample(5, 0).await;
+    let (paged, paged_cost) = sample(6, 0).await;
+    assert_eq!(complete, (0..256).rev().collect::<Vec<_>>());
+    assert_eq!(paged, complete);
+    println!("complete-read,rows=256,bounded={bounded_cost},paged={paged_cost}");
     owned.drop().await;
 }

@@ -196,7 +196,7 @@ fn host_reopens_only_the_selected_canisters_allocations() {
         .collect();
     assert_eq!(revisions, [Some(Revision(10)), None, Some(Revision(10))]);
     assert!(matches!(
-        db.get_many::<AuditEvent>(&[42; 33]).fetch(),
+        db.get_many::<AuditEvent>(&[42; 129]).fetch(),
         Err(ic_db::Error::Limit)
     ));
     assert_eq!(

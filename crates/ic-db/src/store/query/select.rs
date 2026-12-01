@@ -137,6 +137,14 @@ impl<'a, E: Entity, M: Memory, S: Selection<E>> SelectedQuery<'a, E, M, S> {
         observe!(query, { selected_page(self.query, &self.selection) })
     }
 
+    /// Collect the complete column projection within the row, work and encoded-byte budgets.
+    /// # Errors
+    /// Returns the same errors as the unprojected complete collection and column selection.
+    pub fn collect_bounded(self, max_rows: usize) -> Result<Vec<S::Output>, Error> {
+        self.query
+            .collect_with(max_rows, |query| selected_page(query, &self.selection))
+    }
+
     /// Return the first selected value in query order.
     /// # Errors
     /// Returns `Limit` if the work budget ends before a match or proven exhaustion.
