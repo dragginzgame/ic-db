@@ -115,7 +115,7 @@ fn point_members<'a>(
                     && matches!(term.operand, TermOperand::Literal { .. })
             })
     })?;
-    let fixed = super::order::transferred_equality(entity, request, field);
+    let fixed = super::fixed::transferred_equality(entity, request, field);
     let mut members: Vec<Candidate<'_>> = Vec::new();
     for term in seed {
         let TermOperand::Literal { bytes, value } = &term.operand else {

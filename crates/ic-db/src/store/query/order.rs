@@ -1,6 +1,6 @@
 //! Select a proven ordered path or a bounded complete-sort fallback.
 
-use super::{Comparison, OrderTerm, Predicate, QueryOperand, Request, SortDirection};
+use super::{Comparison, OrderTerm, Predicate, QueryOperand, Request, SortDirection, fixed};
 use crate::{EntitySchema, Error, IndexSchema, IndexValue, key, store::admit_index_prefix};
 
 // Carry the admitted prefix and its component count together; downstream proofs
@@ -92,7 +92,7 @@ pub(super) fn select<'a>(
     let single_row = entity
         .primary_key
         .iter()
-        .all(|name| equality(entity, request, name).is_some());
+        .all(|name| fixed::value(entity, request, name).is_some());
     let primary_direction = request.primary_descending(entity);
     let direction = |index, fixed| {
         if single_row {
@@ -189,7 +189,7 @@ pub(super) fn select<'a>(
     let order = request.order.as_ref().ok_or(Error::InvalidQuery)?;
     let mut varying = Vec::with_capacity(order.len() + 1);
     for (i, &OrderTerm { field: name, .. }) in order.iter().enumerate() {
-        if equality(entity, request, name).is_none() {
+        if fixed::value(entity, request, name).is_none() {
             varying.push(positions[i]);
         }
     }
@@ -243,24 +243,12 @@ pub(super) fn select_unique_aggregate_path<'a>(
         && !entity
             .primary_key
             .iter()
-            .all(|name| equality(entity, request, name).is_some())
+            .all(|name| fixed::value(entity, request, name).is_some())
         && let Some(path) = unique_lookup(entity, request)?
     {
         plan.use_index(entity, path);
     }
     Ok(())
-}
-
-// Only supplied prefix components have a fixed value.
-fn prefix_value<'a>(
-    fields: &[&str],
-    values: &[IndexValue<'a>],
-    field: &str,
-) -> Option<IndexValue<'a>> {
-    fields
-        .iter()
-        .zip(values)
-        .find_map(|(name, value)| (*name == field).then_some(*value))
 }
 
 ///
@@ -309,7 +297,7 @@ pub(super) fn select_filtered_path<'a>(
         });
     }
     let primary = (entity.primary_key.len() == 1)
-        .then(|| equality(entity, request, entity.primary_key[0]))
+        .then(|| fixed::value(entity, request, entity.primary_key[0]))
         .flatten();
     if covers_keys(
         entity,
@@ -342,7 +330,7 @@ pub(super) fn select_filtered_path<'a>(
                 request,
                 plan,
                 CoveragePath::Candidate(&path),
-                &|field| prefix_value(index.fields, &values, field),
+                &|field| fixed::prefix_value(index.fields, &values, field),
             );
         let single_owner = index.is_unique_lookup(path.fixed);
         // The exact key proves exhaustion in one visit. If it also covers
@@ -453,7 +441,7 @@ fn leading_equalities<'a>(
     index
         .fields
         .iter()
-        .map_while(|field| equality(entity, request, field))
+        .map_while(|field| fixed::value(entity, request, field))
         .collect()
 }
 
@@ -510,7 +498,7 @@ pub(super) fn requires_present_field(
     request: &Request<'_>,
     name: &str,
 ) -> bool {
-    let lookup = |field: &str| equality(entity, request, field);
+    let lookup = |field: &str| fixed::value(entity, request, field);
     presence_clause(entity, request, name, &lookup, &|p| {
         requires_presence(p, name, entity, request, &lookup)
     })
@@ -566,7 +554,7 @@ pub(super) fn complete_membership(
         || index.fields.iter().all(|name| {
             entity.field_by_name(name).is_some_and(|field| {
                 !field.optional
-                    || prefix_value(prefix_fields, values, name)
+                    || fixed::prefix_value(prefix_fields, values, name)
                         .is_some_and(|v| v != IndexValue::Absent)
                     || requires_present_field(entity, request, name)
             })
@@ -584,7 +572,7 @@ fn scan_direction(
     let order = request.order.as_deref().unwrap_or_default();
     let fields = index.map_or(&[][..], |i| i.fields);
     let fixed = |name: &&str| {
-        fields[..prefix_len].contains(name) || equality(entity, request, name).is_some()
+        fields[..prefix_len].contains(name) || fixed::value(entity, request, name).is_some()
     };
     // A fixed primary key admits at most one record, so every admitted order fits.
     if entity
@@ -699,7 +687,7 @@ pub(super) fn fixed_prefix_value<'a>(
 ) -> Option<IndexValue<'a>> {
     let index = plan.index?;
     if index.fields[..plan.fixed_components].contains(&field) {
-        equality(entity, request, field)
+        fixed::value(entity, request, field)
     } else {
         None
     }
@@ -732,7 +720,7 @@ fn bound_bytes<'a>(
 ) -> Option<&'a [u8]> {
     let value = match operand {
         QueryOperand::Literal(value) => value,
-        QueryOperand::Field(name) => equality(entity, request, name)?,
+        QueryOperand::Field(name) => fixed::value(entity, request, name)?,
         QueryOperand::Length(_) => return None,
     };
     super::scalar_bytes(value)
@@ -854,7 +842,7 @@ pub(super) fn has_conflicting_predicates(
     {
         return true;
     }
-    let lookup = |field: &str| equality(entity, request, field);
+    let lookup = |field: &str| fixed::value(entity, request, field);
 
     request.clauses().any(|clause| {
         clause.iter().all(|p| {
@@ -862,83 +850,4 @@ pub(super) fn has_conflicting_predicates(
                 || excluded_by_bounds(entity, request, p)
         })
     })
-}
-
-pub(super) fn equality<'a>(
-    entity: &EntitySchema,
-    request: &Request<'a>,
-    field: &str,
-) -> Option<IndexValue<'a>> {
-    direct_equality(entity, request, field).or_else(|| transferred_equality(entity, request, field))
-}
-
-fn direct_equality<'a>(
-    entity: &EntitySchema,
-    request: &Request<'a>,
-    field: &str,
-) -> Option<IndexValue<'a>> {
-    if let Some((index, values)) = &request.index
-        && let Some(value) = prefix_value(entity.index_by_name(index)?.fields, values, field)
-    {
-        return Some(value);
-    }
-    // Member reads return absence before decoding children of an absent record.
-    let parent = std::cell::LazyCell::new(|| {
-        entity
-            .record_member(field)
-            .map(|(slot, _)| entity.fields[slot].name)
-    });
-    request.fixed_equalities(entity).find_map(|(name, value)| {
-        let fixes_field = name == field || (value == IndexValue::Absent && *parent == Some(name));
-        fixes_field.then_some(value)
-    })
-}
-
-// Transfer a fixed value through one mandatory field equality. The physical
-// primary range and automatic secondary prefixes consume this same proof.
-pub(super) fn transferred_equality<'a>(
-    entity: &EntitySchema,
-    request: &Request<'a>,
-    field: &str,
-) -> Option<IndexValue<'a>> {
-    if request.predicates.len() < 2
-        && request
-            .index
-            .as_ref()
-            .is_none_or(|(_, values)| values.is_empty())
-    {
-        return None;
-    }
-    equality_transfers(request)
-        .filter(|&(_, target)| target == field)
-        .find_map(|(source, target)| transferred_value(entity, request, source, target))
-}
-
-// Each mandatory equality can carry a directly fixed operand in either direction.
-pub(super) fn equality_transfers<'a>(
-    request: &Request<'a>,
-) -> impl Iterator<Item = (&'a str, &'a str)> {
-    request
-        .mandatory_predicates()
-        .filter_map(|predicate| {
-            let QueryOperand::Field(right) = predicate.operand else {
-                return None;
-            };
-            (predicate.comparison == Comparison::Eq)
-                .then_some([(predicate.field, right), (right, predicate.field)])
-        })
-        .flatten()
-}
-
-pub(super) fn transferred_value<'a>(
-    entity: &EntitySchema,
-    request: &Request<'a>,
-    source: &str,
-    target: &str,
-) -> Option<IndexValue<'a>> {
-    let value = direct_equality(entity, request, source)?;
-    // Comparable fields can have different byte limits or decimal scales.
-    let target = entity.index_field(target)?;
-    value.admit(target.value, target.optional).ok()?;
-    Some(value)
 }

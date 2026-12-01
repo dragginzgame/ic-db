@@ -619,16 +619,12 @@ async fn projected_bulk_lookup_matches_full_and_fluent_reads() {
 #[ignore = "requires page-measurement Wasm and PocketIC"]
 async fn primary_page_lookahead() {
     let wasm = ic_db_m0_rollback_driver::records_wasm();
-    let predecessor = std::env::var_os("IC_DB_PAGE_PREDECESSOR")
-        .map(|path| std::fs::read(path).unwrap())
-        .unwrap_or_else(|| wasm.clone());
     let owned = instance().await.unwrap();
     let pic = &owned;
     for shape in 0..3_u8 {
         let id = pic.create_canister().await;
         pic.add_cycles(id, 3_000_000_000_000).await;
-        pic.install_canister(id, predecessor.clone(), vec![], None)
-            .await;
+        pic.install_canister(id, wasm.clone(), vec![], None).await;
         call::<()>(pic, id, "seed_primary_pages", 250, &shape).await;
         for phase in ["fresh", "reopened"] {
             if phase == "reopened" {

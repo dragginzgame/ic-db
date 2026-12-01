@@ -221,7 +221,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
             hash.update(b"ic-db:distinct-count-job:v1\0");
             hash.update(plan.binding);
             return Ok((
-                Reducer::distinct(plan.projection.ok_or(Error::InvalidQuery)?),
+                Reducer::distinct(plan.row_output.mask().ok_or(Error::InvalidQuery)?),
                 hash.finalize().into(),
             ));
         }

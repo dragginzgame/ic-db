@@ -13,21 +13,12 @@ async fn freeze_resume_refusal_and_cancel_survive_traps_and_executable_changes()
     );
     let wasm = std::fs::read(directory.join("maintenance.wasm")).unwrap();
     let changed = std::fs::read(directory.join("maintenance-v2.wasm")).unwrap();
-    // A recorded 0.15 artifact additionally proves that the old manifest reader
-    // cannot reopen frozen data. Without it, only current ordinary admission is tested.
-    let predecessor =
-        std::env::var_os("IC_DB_M3_PREDECESSOR_WASM").map(|path| std::fs::read(path).unwrap());
     let owned = instance().await.unwrap();
     let pic = &owned;
     let canister = pic.create_canister().await;
     pic.add_cycles(canister, 3_000_000_000_000).await;
-    pic.install_canister(
-        canister,
-        predecessor.as_ref().unwrap_or(&wasm).clone(),
-        vec![],
-        None,
-    )
-    .await;
+    pic.install_canister(canister, wasm.clone(), vec![], None)
+        .await;
     let upgrade = async |bytes: &Vec<u8>| {
         pic.advance_time(std::time::Duration::from_secs(600)).await;
         pic.tick().await;
@@ -72,6 +63,17 @@ async fn freeze_resume_refusal_and_cancel_survive_traps_and_executable_changes()
     decode(call(0, vec![9], false).await.unwrap()).unwrap();
     let frozen = pic.get_stable_memory(canister).await;
     assert!(inspect().await.is_err());
+    assert!(
+        pic.update_call(
+            canister,
+            canister,
+            "write",
+            wire_frame::request(4, &(1_u64, 1_u64, 99_u64, 0_u8))
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(pic.get_stable_memory(canister).await, frozen);
     assert_eq!(page(None, 2, 23).await, Err("RowTooLarge".into()));
     let (first, cursor) = page(None, 4, 48).await.unwrap();
     assert_eq!(first, [(1, 1, 11), (2, 0, 20)]);
@@ -101,21 +103,6 @@ async fn freeze_resume_refusal_and_cancel_survive_traps_and_executable_changes()
     );
     assert!(inspect().await.is_err());
     assert_eq!(pic.get_stable_memory(canister).await, frozen);
-    if let Some(old) = &predecessor {
-        upgrade(old).await;
-        assert!(inspect().await.is_err());
-        assert!(
-            pic.update_call(
-                canister,
-                canister,
-                "write",
-                wire_frame::request(4, &(1_u64, 1_u64, 99_u64, 0_u8))
-            )
-            .await
-            .is_err()
-        );
-        assert_eq!(pic.get_stable_memory(canister).await, frozen);
-    }
     upgrade(&wasm).await;
     decode(call(1, vec![9], false).await.unwrap()).unwrap();
     let (middle, next) = page(Some(cursor.clone()), 2, 48).await.unwrap();
@@ -131,9 +118,7 @@ async fn freeze_resume_refusal_and_cancel_survive_traps_and_executable_changes()
         (restored.0, restored.1, restored.2),
         (original.0, original.1, original.2)
     );
-    if let Some(old) = &predecessor {
-        upgrade(old).await;
-    }
+    upgrade(&wasm).await;
     let reopened = decode_status(inspect().await.unwrap());
     assert_eq!(
         (reopened.0, reopened.1, reopened.2),

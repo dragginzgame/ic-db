@@ -756,13 +756,9 @@ absence, all-operand admission, safe ordering/index choice, DISTINCT and aggrega
 composition. Retained counts reject changed boolean structure without altering
 progress and resume after reopen. The `fluent_any` Wasm witness covers sparse and
 byte-limited pages in both directions, an explicit category prefix, query binding
-and unchanged backing across upgrades. Set `IC_DB_QUERY_PREDECESSOR_WASM` to an
-older compatible fixture to check conjunction cursors from that executable;
-without it, the test checks same-code upgrades. The 0.14 probe used the pre-OR
-console artifact SHA-256
-`6fa69b9b9cec75a36b7825d54754539a8686fa5d96bbe1e5d7621c63b69c62b2`,
-retained at `target/evidence/0.14/query-conjunction-predecessor.wasm` from the
-repository root. No stored format or conjunction binding changed.
+and unchanged backing when conjunction cursors resume after a same-code upgrade.
+The historical 0.14 cross-version run used pre-OR console artifact SHA-256
+`6fa69b9b9cec75a36b7825d54754539a8686fa5d96bbe1e5d7621c63b69c62b2`.
 Membership qualification checks exact optional equality, duplicate members,
 empty/oversized lists, hidden invalid operands and cross-method cursor/job identity.
 The Wasm witness pages duplicate-containing membership lists in both directions,
@@ -5643,19 +5639,12 @@ source schema admission, corrupt rows/revisions, cursor separation from ordinary
 queries and cancellation/edit/refreeze invalidation (including edits restored to
 the old value). Raw backing comparisons prove reads/refusals do not repair data.
 
-Set `IC_DB_M3_PREDECESSOR_WASM` to a recorded 0.15 record-fixture artifact to also
-prove old-executable read/write refusal while frozen and reopening after cancel:
+The current maintenance fixture refuses ordinary reads and writes while frozen.
+After cancellation and a same-code upgrade, ordinary access reopens. A second
+fixture with a different transformation version checks transition identity.
+The historical cross-version freeze run used the 0.15 executable built from
+`057fa51`.
 
-```sh
-IC_DB_M3_PREDECESSOR_WASM=/absolute/path/to/0.15-records.wasm make m3-maintenance
-```
-
-The first run used the artifact built from release-qualified source `057fa51`
-(the implementation released as `v0.15.0`). Without this optional artifact, the
-probe still tests current ordinary admission and the two distinct executable
-transition versions; it does not claim older-executable coverage. Production
-endpoints and authorization remain Canic-owned. The controls in this probe are
-private fixture endpoints, not additions to `db` or a public dynamic API.
 The copy probe traps after target initialization, row/index copying, validation,
 publication and cleanup,
 compares complete stable memory, then resumes across upgrades. Changed executable
@@ -5663,8 +5652,7 @@ transformation identities refuse both copying and cancellation. Raw supplier
 inspection verifies transformed row bytes; ordinary target admission stays closed
 until validation and publication, and remains closed after cancellation. The
 publication journey writes/reopens target after upgrades and verifies that source
-stays retired and cannot be cancelled back into service. The predecessor artifact check
-applies to the original freeze gate, not the new copy fixture allocations.
+stays retired and cannot be cancelled back into service.
 
 The publication journey also runs bounded retired-source cleanup: traps restore
 the entire chunk, mismatched transformation versions refuse, interrupted deletion
@@ -7705,7 +7693,7 @@ throughout copying and cleanup.
 
 ### Primary page lookahead on Storage 0.80.3
 
-Run `make m2-primary-pages` to install the measurement canister in PocketIC. The driver follows the primary page token over 24 binary objects and checks every ID, payload byte, terminal token and the stable memory image. It repeats after upgrade. Set `IC_DB_PAGE_PREDECESSOR` to a previously built measurement Wasm to seed and read with that build before upgrading.
+Run `make m2-primary-pages` to install the measurement canister in PocketIC. The driver follows the primary page token over 24 binary objects and checks every ID, payload byte, terminal token and the stable memory image. It repeats after upgrade.
 
 Both comparison arms used crates.io Storage 0.80.3. Only the full-page continuation probe changed from reading the next entry to reading its key. The table gives post-open IC instructions on freshly installed canisters with a page limit of eight.
 

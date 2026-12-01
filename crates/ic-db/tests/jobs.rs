@@ -1580,28 +1580,6 @@ fn foreign_database_and_job_store_cannot_resume_a_handle() {
     ));
 }
 
-#[test]
-fn previous_job_header_is_refused_without_touching_existing_jobs() {
-    use ic_storage::adapter::StableBTreeMap;
-    let backing = VectorMemory::default();
-    let runtime = host(backing.clone());
-    let key = StableKey::parse("test.jobs.v1").unwrap();
-    let mut raw = StableBTreeMap::create(runtime.open_memory(&key).unwrap());
-    let mut header = b"ICDBAJ02".to_vec();
-    header.extend(1_u32.to_le_bytes());
-    header.extend([1; 16]);
-    header.extend(1_u64.to_le_bytes());
-    raw.insert(0_u8, header);
-    raw.insert(1, vec![42; 128]);
-    drop(raw);
-    let before = backing.borrow().clone();
-    assert!(matches!(
-        AggregateJobs::open(runtime.open_memory(&key).unwrap()),
-        Err(Error::InvalidJob)
-    ));
-    assert_eq!(*backing.borrow(), before);
-}
-
 // Independent byte oracle for the fixed-slot layout, including its 36-byte header.
 fn raw_frame(memory: &ic_storage::RuntimeMemory<VectorMemory>, slot: u8) -> Vec<u8> {
     if slot == 0 {
@@ -1775,10 +1753,10 @@ fn unsupported_store_and_malformed_job_refuse_without_cleanup_damage() {
     drop(jobs);
     let header = raw_frame(&host.open_memory(&key).unwrap(), 0);
     assert_eq!(&header[..12], b"ICAJ0001\x01\0\0\0");
-    for (magic, codec) in [(b"ICDBAJ03", 3_u32), (b"ICAJ0001", 3)] {
+    // Damage one discriminator at a time while keeping both occupied slots.
+    for offset in [0, 8] {
         let mut incompatible = header.clone();
-        incompatible[..8].copy_from_slice(magic);
-        incompatible[8..12].copy_from_slice(&codec.to_le_bytes());
+        incompatible[offset] ^= 0xff;
         set_raw_frame(&host.open_memory(&key).unwrap(), 0, &incompatible);
         let before = backing.borrow().clone();
         assert!(matches!(

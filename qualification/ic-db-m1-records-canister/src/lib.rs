@@ -1568,23 +1568,32 @@ fn map_tree_decodes(bytes: Vec<u8>) -> bool {
 )]
 fn u256_batch((rows, trap): (Vec<WideRow>, bool)) -> Result<(), u8> {
     use schema::BigNumbers;
-    let host = runtime();
-    let mut db = open(&host);
-    let mut batch = Batch::new();
-    for (id, maybe, value) in rows {
-        let row = BigNumbers {
+    scalar_batch(rows, trap, "after U256 batch", |(id, maybe, value)| {
+        Ok(BigNumbers {
             id,
             maybe: maybe.map(ic_db::U256::from_be_bytes),
             value: ic_db::U256::from_be_bytes(value),
             zone: true,
-        };
-        batch.upsert(&row).map_err(|_| 1_u8)?;
+        })
+    })
+}
+
+fn scalar_batch<T, E: Entity>(
+    rows: Vec<T>,
+    trap: bool,
+    trap_message: &str,
+    convert: impl Fn(T) -> Result<E, u8>,
+) -> Result<(), u8> {
+    let host = runtime();
+    let mut db = open(&host);
+    let mut batch = Batch::new();
+    for input in rows {
+        batch.upsert(&convert(input)?).map_err(|_| 1_u8)?;
     }
     db.commit(batch).map_err(|_| 2_u8)?;
     if trap {
-        crate::system::trap("after U256 batch");
+        crate::system::trap(trap_message);
     }
-
     Ok(())
 }
 
@@ -1682,28 +1691,23 @@ fn u256_decodes(bytes: Vec<u8>) -> bool {
 fn float_batch((rows, trap): (Vec<FloatInput>, bool)) -> Result<(), u8> {
     use ic_db::{Float32, Float64};
     use schema::FloatRow;
-    let host = runtime();
-    let mut db = open(&host);
-    let mut batch = Batch::new();
-    for (id, maybe, small, value) in rows {
-        let maybe = maybe
-            .map(|bits| Float64::try_new(f64::from_bits(bits)).ok_or(1_u8))
-            .transpose()?;
-        let row = FloatRow {
-            id,
-            maybe,
-            zone: true,
-            small: Float32::try_new(f32::from_bits(small)).ok_or(1_u8)?,
-            value: Float64::try_new(f64::from_bits(value)).ok_or(1_u8)?,
-        };
-        batch.upsert(&row).map_err(|_| 1_u8)?;
-    }
-    db.commit(batch).map_err(|_| 2_u8)?;
-    if trap {
-        crate::system::trap("after float batch");
-    }
-
-    Ok(())
+    scalar_batch(
+        rows,
+        trap,
+        "after float batch",
+        |(id, maybe, small, value)| {
+            let maybe = maybe
+                .map(|bits| Float64::try_new(f64::from_bits(bits)).ok_or(1_u8))
+                .transpose()?;
+            Ok(FloatRow {
+                id,
+                maybe,
+                zone: true,
+                small: Float32::try_new(f32::from_bits(small)).ok_or(1_u8)?,
+                value: Float64::try_new(f64::from_bits(value)).ok_or(1_u8)?,
+            })
+        },
+    )
 }
 
 // float_rows
@@ -1789,25 +1793,20 @@ fn float_decodes(bytes: Vec<u8>) -> bool {
 )]
 fn account_batch((rows, trap): (Vec<AccountRowInput>, bool)) -> Result<(), u8> {
     use schema::AccountRow;
-    let host = runtime();
-    let mut db = open(&host);
-    let mut batch = Batch::new();
-    for (id, maybe, sub, value) in rows {
-        let row = AccountRow {
-            id,
-            maybe: maybe.map(admitted_account).transpose()?,
-            sub,
-            value: admitted_account(value)?,
-            zone: true,
-        };
-        batch.upsert(&row).map_err(|_| 1_u8)?;
-    }
-    db.commit(batch).map_err(|_| 2_u8)?;
-    if trap {
-        crate::system::trap("after account batch");
-    }
-
-    Ok(())
+    scalar_batch(
+        rows,
+        trap,
+        "after account batch",
+        |(id, maybe, sub, value)| {
+            Ok(AccountRow {
+                id,
+                maybe: maybe.map(admitted_account).transpose()?,
+                sub,
+                value: admitted_account(value)?,
+                zone: true,
+            })
+        },
+    )
 }
 
 // account_rows
@@ -1889,24 +1888,14 @@ fn account_decodes(bytes: Vec<u8>) -> bool {
 )]
 fn ulid_batch((rows, trap): (Vec<UlidInput>, bool)) -> Result<(), u8> {
     use schema::UlidRow;
-    let host = runtime();
-    let mut db = open(&host);
-    let mut batch = Batch::new();
-    for (id, maybe, value) in rows {
-        let row = UlidRow {
+    scalar_batch(rows, trap, "after Ulid batch", |(id, maybe, value)| {
+        Ok(UlidRow {
             id,
             maybe: maybe.map(ic_db::Ulid::from_bytes),
             value: ic_db::Ulid::from_bytes(value),
             zone: true,
-        };
-        batch.upsert(&row).map_err(|_| 1_u8)?;
-    }
-    db.commit(batch).map_err(|_| 2_u8)?;
-    if trap {
-        crate::system::trap("after Ulid batch");
-    }
-
-    Ok(())
+        })
+    })
 }
 
 // ulid_rows
@@ -2013,11 +2002,8 @@ fn ulid_text(text: String) -> Result<(String, [u8; 16]), u8> {
 )]
 fn date_batch((rows, trap): (Vec<DateInput>, bool)) -> Result<(), u8> {
     use schema::DateRow;
-    let host = runtime();
-    let mut db = open(&host);
-    let mut batch = Batch::new();
-    for (id, maybe, value) in rows {
-        let row = DateRow {
+    scalar_batch(rows, trap, "after Date batch", |(id, maybe, value)| {
+        Ok(DateRow {
             id,
             maybe: match maybe {
                 Some(days) => Some(ic_db::Date::try_from_days_since_epoch(days).ok_or(1_u8)?),
@@ -2025,15 +2011,8 @@ fn date_batch((rows, trap): (Vec<DateInput>, bool)) -> Result<(), u8> {
             },
             value: ic_db::Date::try_from_days_since_epoch(value).ok_or(1_u8)?,
             zone: true,
-        };
-        batch.upsert(&row).map_err(|_| 1_u8)?;
-    }
-    db.commit(batch).map_err(|_| 2_u8)?;
-    if trap {
-        crate::system::trap("after Date batch");
-    }
-
-    Ok(())
+        })
+    })
 }
 
 // date_rows
@@ -2122,26 +2101,21 @@ fn date_decodes(bytes: Vec<u8>) -> bool {
 )]
 fn time_batch((rows, trap): (Vec<TimeInput>, bool)) -> Result<(), u8> {
     use schema::TimeRow;
-    let host = runtime();
-    let mut db = open(&host);
-    let mut batch = Batch::new();
-    for (id, delay, duration, maybe, timestamp) in rows {
-        let row = TimeRow {
-            zone: true,
-            id,
-            delay: delay.map(ic_db::Duration::from_millis),
-            duration: ic_db::Duration::from_millis(duration),
-            maybe: maybe.map(ic_db::Timestamp::from_millis),
-            timestamp: ic_db::Timestamp::from_millis(timestamp),
-        };
-        batch.upsert(&row).map_err(|_| 1_u8)?;
-    }
-    db.commit(batch).map_err(|_| 2_u8)?;
-    if trap {
-        crate::system::trap("after time batch");
-    }
-
-    Ok(())
+    scalar_batch(
+        rows,
+        trap,
+        "after time batch",
+        |(id, delay, duration, maybe, timestamp)| {
+            Ok(TimeRow {
+                zone: true,
+                id,
+                delay: delay.map(ic_db::Duration::from_millis),
+                duration: ic_db::Duration::from_millis(duration),
+                maybe: maybe.map(ic_db::Timestamp::from_millis),
+                timestamp: ic_db::Timestamp::from_millis(timestamp),
+            })
+        },
+    )
 }
 
 // time_rows
@@ -2250,24 +2224,14 @@ fn time_math((micros, nanos, duration): (i64, i64, u64)) -> (i64, i64, i64, i64)
 )]
 fn decimal_batch((rows, trap): (Vec<DecimalInput>, bool)) -> Result<(), u8> {
     use schema::DecimalRow;
-    let host = runtime();
-    let mut db = open(&host);
-    let mut batch = Batch::new();
-    for (id, maybe, value) in rows {
-        let row = DecimalRow {
+    scalar_batch(rows, trap, "after decimal batch", |(id, maybe, value)| {
+        Ok(DecimalRow {
             id,
             maybe: maybe.map(|v| v.parse()).transpose().map_err(|_| 1_u8)?,
             value: value.parse().map_err(|_| 1_u8)?,
             zone: true,
-        };
-        batch.upsert(&row).map_err(|_| 1_u8)?;
-    }
-    db.commit(batch).map_err(|_| 2_u8)?;
-    if trap {
-        crate::system::trap("after decimal batch");
-    }
-
-    Ok(())
+        })
+    })
 }
 
 // decimal_rows

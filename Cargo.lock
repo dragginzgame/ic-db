@@ -801,9 +801,9 @@ dependencies = [
 
 [[package]]
 name = "http"
-version = "1.5.0"
+version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "918d3568bebf352712bc2ef3d46a8bcf1a75b373be6539de198e9105cbbf9ce0"
+checksum = "a07dc2d082802d1782faa5b3c8ac252f3a4fc89f51e76c3f37dc2d1a5b857c05"
 dependencies = [
  "bytes",
  "itoa",
@@ -1007,9 +1007,9 @@ dependencies = [
 
 [[package]]
 name = "ic-logging"
-version = "0.26.2"
+version = "0.26.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e6aef3124d919ae66798cf41317a9119c4be3aaa9a8568fbfb8bf6ac8aff29b"
+checksum = "b10c61855f79d3d42558cccb1b5b08c10344d0719d875fa1fb2e7d8bb9c1e797"
 
 [[package]]
 name = "ic-management-canister-types"
@@ -1024,9 +1024,9 @@ dependencies = [
 
 [[package]]
 name = "ic-metrics"
-version = "0.30.25"
+version = "0.30.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31fb8c5ed27d621bbf44e5ebf5667be40aa807c437b62de3386996fdf67688ed"
+checksum = "1c36d10932540ec716c22ab62edb235e5017d4586ad57c6fecf71160ea950da7"
 
 [[package]]
 name = "ic-platform-protocol"
@@ -1036,9 +1036,9 @@ checksum = "ec713e7bafd9a9ab2dd100922599f8b8eac8ab47d8098274b8541a36e7015638"
 
 [[package]]
 name = "ic-platform-runtime"
-version = "0.23.30"
+version = "0.23.31"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9aa06937f4b0335e35e4d0142b5964df3bc1afaafa6507990ea890f8876b5ece"
+checksum = "3bb4311fae29e97e578c1fe0fc48736f1a0439b62b2eda15ef4af16db6f8b96b"
 dependencies = [
  "ic-platform-protocol",
  "ic-platform-runtime-guard",
@@ -1047,9 +1047,9 @@ dependencies = [
 
 [[package]]
 name = "ic-platform-runtime-guard"
-version = "0.23.30"
+version = "0.23.31"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe64b5c78c4625e8a173c63ead773e9fac6bce17195acbd1f5e59764b1144de0"
+checksum = "e38e286025c9b00661be04a9465bec8c36d945ab7deb90a3b06add48d3940a4d"
 
 [[package]]
 name = "ic-platform-types"
@@ -2517,9 +2517,9 @@ dependencies = [
 
 [[package]]
 name = "toko-tooling"
-version = "0.47.0"
+version = "0.47.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "acd5426e8fe16b4e8c36ae3134a807f29d2b6a245ef06bae1b4efb39a3a7149a"
+checksum = "1d615d80abcb92b5221580b1d51736505b05c51c13efafaaaf2e0922bfc0eae1"
 
 [[package]]
 name = "tower"

@@ -212,13 +212,16 @@ impl Plan<'_> {
             }
         }
         // Projected shapes bind their field selection and column order.
-        if let Some(mask) = self.projection {
+        if let Some(mask) = self.row_output.mask() {
             hash.update(b"projection\0");
             hash.update(mask.to_le_bytes());
-            if matches!(projection, Some(Projection::Browse(_))) {
+            if let Some(Projection::Browse(mask)) = projection {
                 hash.update(b"browse-v1");
-            }
-            if let Some(Projection::Columns(columns) | Projection::Browse(columns)) = projection {
+                hash.update(b"columns\0");
+                for pos in super::set_bit_positions(mask) {
+                    hash.update([pos as u8]);
+                }
+            } else if let Some(Projection::Columns(columns)) = projection {
                 hash.update(b"columns\0");
                 hash.update(columns);
             }

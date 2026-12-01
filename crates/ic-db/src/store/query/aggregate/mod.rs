@@ -420,8 +420,11 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
 
     fn extremum_plan<R: Value>(&self, kind: Extremum) -> Result<(Plan<'a>, Reducer), Error> {
         let plan = self.aggregate_plan(Some(R::definition()), false)?;
-        let reducer =
-            Reducer::extremum(E::SCHEMA, plan.projection.ok_or(Error::InvalidQuery)?, kind)?;
+        let reducer = Reducer::extremum(
+            E::SCHEMA,
+            plan.row_output.mask().ok_or(Error::InvalidQuery)?,
+            kind,
+        )?;
 
         Ok((plan, reducer))
     }
@@ -738,8 +741,8 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
             }
             let mut plan = self.count_plan(Some(K::definition()))?;
             self.select_aggregate_row_path(&mut plan, None)?;
-            let projected = plan.projection.ok_or(Error::InvalidQuery)?;
-            let fixed = super::distinct::fixed_fields(E::SCHEMA, &self.request, &plan);
+            let projected = plan.row_output.mask().ok_or(Error::InvalidQuery)?;
+            let fixed = super::fixed::fixed_fields(E::SCHEMA, &self.request, &plan);
 
             self.scalar_count_value(&plan, Reducer::distinct(projected & !fixed))
         })
@@ -847,8 +850,8 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         let (mut plan, mut reducer) = self.group_count_plan::<K>(input)?;
         self.select_aggregate_row_path(&mut plan, None)?;
         if let Reducer::Distinct { mask, .. } = &mut reducer {
-            let grouped = plan.projection.ok_or(Error::InvalidQuery)?;
-            let fixed = super::distinct::fixed_fields(E::SCHEMA, &self.request, &plan);
+            let grouped = plan.row_output.mask().ok_or(Error::InvalidQuery)?;
+            let fixed = super::fixed::fixed_fields(E::SCHEMA, &self.request, &plan);
             *mask &= !(grouped | fixed);
         }
         group_output(
@@ -948,7 +951,7 @@ impl<'a> super::Request<'a> {
         Ok(Groups {
             selection: self.groups.admit(entity, &initial, summary_sum)?,
             summary_sum,
-            mask: plan.projection.ok_or(Error::InvalidQuery)?,
+            mask: plan.row_output.mask().ok_or(Error::InvalidQuery)?,
             initial,
             rows: BTreeMap::new(),
             state_bytes: 0,
@@ -979,7 +982,7 @@ impl<'a> super::Request<'a> {
             output.map(super::Projection::Record),
             kind,
         )?;
-        if let Some(mask) = plan.projection {
+        if let Some(mask) = plan.row_output.mask() {
             admit_ordered_fields(entity, mask)?;
             plan.selected |= mask;
         }

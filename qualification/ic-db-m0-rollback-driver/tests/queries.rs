@@ -714,14 +714,11 @@ async fn membership_filters_do_not_duplicate_rows_and_resume_after_upgrade() {
 #[tokio::test]
 async fn any_filters_page_and_preserve_existing_conjunction_cursors() {
     let wasm = ic_db_m0_rollback_driver::records_wasm();
-    let predecessor = std::env::var_os("IC_DB_QUERY_PREDECESSOR_WASM")
-        .map(|path| std::fs::read(path).unwrap())
-        .unwrap_or_else(|| wasm.clone());
     let owned = instance().await.unwrap();
     let pic = &owned;
     let canister = pic.create_canister().await;
     pic.add_cycles(canister, 3_000_000_000_000).await;
-    pic.install_canister(canister, predecessor, vec![], None)
+    pic.install_canister(canister, wasm.clone(), vec![], None)
         .await;
     let call = async |any: bool, request: Request| {
         let (method, id) = if any {

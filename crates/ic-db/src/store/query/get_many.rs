@@ -86,7 +86,7 @@ impl<E: SelectColumns, S: Selection<E>, M: Memory> SelectedGetMany<'_, E, S, M> 
         let selection = self.selection;
         let positions = selection.positions();
         let positions = positions.as_ref();
-        Projection::Columns(positions).mask(E::SCHEMA)?;
+        Projection::Columns(positions).admit(E::SCHEMA)?;
         let primary = E::SCHEMA.primary_mask();
         self.lookup.fetch_with(|entity, key, bytes| {
             let mut spans = [(0, 0); crate::schema::MAX_FIELDS];

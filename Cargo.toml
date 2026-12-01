@@ -24,8 +24,8 @@ ethnum = { version = "1.5.3", default-features = false, features = ["serde"] }
 getrandom = "0.4.3"
 ic-db = { version = "0.50.3", path = "crates/ic-db" }
 ic-db-macros = { version = "=0.50.3", path = "crates/ic-db-macros" }
-ic-logging = { version = "0.26.0", default-features = false }
-ic-metrics = { version = "0.30.23", default-features = false }
+ic-logging = { version = "0.26.3", default-features = false }
+ic-metrics = { version = "0.30.26", default-features = false }
 ic-platform-runtime = { version = "0.23.30", default-features = false }
 ic-platform-types = { version = "0.21.6", default-features = false }
 ic-storage = "0.80.6"
@@ -52,7 +52,7 @@ tokio = "1.54.1"
 tower-http = "0.6"
 
 # Tests and tooling
-toko-tooling = "=0.47.0"
+toko-tooling = "=0.47.1"
 
 [workspace.lints.cargo]
 unused_dependencies = "deny"

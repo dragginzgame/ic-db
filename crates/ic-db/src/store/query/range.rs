@@ -458,7 +458,7 @@ pub(super) fn bounds(
         .is_none_or(|index| !index.unique && plan.fixed_components == index.fields.len());
     if owner_follows && !request.predicates.is_empty() {
         exact = entity.primary_key.iter().all(|name| {
-            if let Some(value) = super::order::equality(entity, request, name) {
+            if let Some(value) = super::fixed::value(entity, request, name) {
                 value.append_component(false, &mut first_key);
                 true
             } else {

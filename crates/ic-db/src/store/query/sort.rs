@@ -95,12 +95,13 @@ impl Collection {
             drop(removed);
         }
         let size = plan
-            .projection
+            .row_output
+            .mask()
             .map_or(bytes.len(), |mask| projection_size(spans, mask));
         if self.state_bytes + key.len() + size > MAX_STATE_BYTES {
             return Err(Error::Limit);
         }
-        let row = plan.projection.map_or_else(
+        let row = plan.row_output.mask().map_or_else(
             || bytes.to_vec(),
             |mask| copy_projection(bytes, spans, mask, size),
         );

@@ -1481,9 +1481,8 @@ maintenance handles, without a new crate or generic job executor.
 Native probes compare every source row/index/revision entry and independently
 frame the gate. Wasm probes freeze, reopen, reject a different executable's
 transition version, and roll back freeze/cancel traps against raw stable backing.
-A recorded 0.15 executable additionally refuses reads and writes while frozen,
-then resumes ordinary service after cancellation. `make m3-maintenance` selects
-these checks; the predecessor input is documented in qualification.
+The current fixture refuses ordinary reads and writes while frozen and reopens
+after cancellation and upgrade. `make m3-maintenance` exercises this sequence.
 
 **Successive migration witness (0.17).** The same Wasm host now runs A → B,
 ordinary B replacements/inserts, then B → C using a third fresh allocation. C adds
@@ -3223,7 +3222,7 @@ multi-path planning are not copied: this slice has a flat eight-comparison bound
 and one proven access path. Native qualification covers independent boolean
 oracles, bounds, optional absence, planner safety, DISTINCT and retained reopen.
 The Wasm witness covers bounded pages, exact query identity, upgrade and unchanged
-backing; an explicitly selected predecessor also checks older conjunction cursors.
+backing when a conjunction cursor resumes after a same-code upgrade.
 
 Primary-key order is the default. `using_index(name, prefix)` adds exact leading
 component constraints and uses the complete physical index order, including the

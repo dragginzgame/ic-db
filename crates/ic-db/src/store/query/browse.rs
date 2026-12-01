@@ -50,7 +50,7 @@ pub(super) fn fit_fields(
 /// One page of visible fields, in primary-key order.
 pub struct BrowsePage {
     columns: Vec<&'static FieldSchema>,
-    positions: Vec<u8>,
+    mask: u32,
     rows: Vec<Vec<u8>>,
     /// Fingerprint of the store used to admit this page.
     pub fingerprint: [u8; 32],
@@ -93,7 +93,7 @@ impl BrowsePage {
             let values = self
                 .columns
                 .iter()
-                .zip(&self.positions)
+                .zip(super::set_bit_positions(self.mask))
                 .map(|(field, pos)| {
                     if omitted & (1u32 << pos) != 0 {
                         Ok(BrowseValue::Truncated)
@@ -189,11 +189,11 @@ impl<M: Memory> Database<M> {
         if rules.next().is_some() || rule.fields.len() > entity.fields.len() {
             return Err(Error::InvalidQuery);
         }
-        let mut positions = Vec::new();
+        let mut mask = 0;
         let mut columns = Vec::new();
         for (i, field) in entity.fields.iter().enumerate() {
             if rule.fields.contains(&field.name) {
-                positions.push(i as u8);
+                mask |= 1 << i;
                 columns.push(field);
             }
         }
@@ -221,7 +221,7 @@ impl<M: Memory> Database<M> {
                 &request,
                 self.schema.fingerprint(),
                 self.incarnation,
-                Some(Projection::Browse(&positions)),
+                Some(Projection::Browse(mask)),
                 super::PlanOutput::Rows,
             )?;
             let bounds = match from {
@@ -247,7 +247,7 @@ impl<M: Memory> Database<M> {
         })?;
         Ok(BrowsePage {
             columns,
-            positions,
+            mask,
             rows: page.rows,
             fingerprint: self.schema.fingerprint(),
             next: page.next,

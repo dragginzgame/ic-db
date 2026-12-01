@@ -1,5 +1,17 @@
 # IC DB changelog
 
+## [0.50.4]
+
+### 🔄 Changed
+
+- The optional logging and metrics features now use IC Logging 0.26.3 and IC Metrics 0.30.26. Qualification uses IC Wire 0.34.4 through Canic, and both workspaces use Toko Tooling 0.47.1.
+- Browse pages retain their visible field positions in one bitmask. Index selection, DISTINCT and grouped counts share the same rules for determining which fields have a fixed value.
+
+### 🧪 Testing
+
+- Maintenance, query and primary-page qualification now install current Wasm fixtures for reopen and rollback checks. [ic-db#52 — Retire optional predecessor Wasm inputs](https://github.com/dragginzgame/ic-db/issues/52).
+- Storage-format tests corrupt representative current headers and verify refusal preserves backing bytes. [ic-db#53 — Trim retired header inventories](https://github.com/dragginzgame/ic-db/issues/53).
+
 ## [0.50.3] - 2026-12-01
 
 ### ✨ Added

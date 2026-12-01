@@ -7,6 +7,7 @@ mod cursor;
 pub use cursor::QueryCursor;
 use cursor::Resume;
 mod distinct;
+mod fixed;
 mod get_many;
 pub use get_many::{GetMany, SelectedGetMany};
 #[cfg(feature = "explain")]
@@ -588,98 +589,6 @@ impl<'a> Request<'a> {
             return Err(Error::MultipleMatches);
         }
         Ok(())
-    }
-
-    // Every surviving alternative must fix the same field to the same value.
-    fn fixed_equalities<'r>(
-        &'r self,
-        entity: &'r EntitySchema,
-    ) -> impl Iterator<Item = (&'a str, IndexValue<'a>)> + 'r {
-        self.clauses().filter_map(move |clause| {
-            let (predicate, rest) = clause.split_first()?;
-            if rest.is_empty() {
-                predicate
-                    .fixed_equality(entity)
-                    .or_else(|| self.equality_from_bounds(predicate))
-            } else {
-                self.equality_from_alternatives(entity, predicate, rest)
-            }
-        })
-    }
-
-    fn equality_from_alternatives(
-        &self,
-        entity: &EntitySchema,
-        predicate: &Predicate<'a>,
-        rest: &[Predicate<'a>],
-    ) -> Option<(&'a str, IndexValue<'a>)> {
-        let mut candidate = predicate.fixed_equality(entity)?;
-        for alternative in rest {
-            let other = alternative.fixed_equality(entity)?;
-            if candidate.0 != other.0 {
-                return None;
-            }
-            if equal_values(candidate.1, other.1) {
-                continue;
-            }
-            if self.predicates.len() == rest.len() + 1 {
-                return None;
-            }
-            if self.excludes_literal(other.0, other.1) {
-                continue;
-            }
-            if !self.excludes_literal(candidate.0, candidate.1) {
-                return None;
-            }
-            candidate = other;
-        }
-        // If every alternative was excluded, the retained candidate
-        // contradicts a mandatory clause during admission.
-        Some(candidate)
-    }
-
-    fn equality_from_bounds(&self, predicate: &Predicate<'a>) -> Option<(&'a str, IndexValue<'a>)> {
-        // A mandatory lower and upper bound can isolate one value. Keep the original terms
-        // for row evaluation and continuation identity.
-        let QueryOperand::Literal(value) = predicate.operand else {
-            return None;
-        };
-        let lower = match predicate.comparison {
-            Comparison::Ge => value,
-            Comparison::Gt if self.predicates.len() > 1 => value.discrete_successor()?,
-            _ => return None,
-        };
-        self.mandatory_predicates()
-            .any(|upper| {
-                if upper.field != predicate.field {
-                    return false;
-                }
-                match (upper.comparison, upper.operand) {
-                    (Comparison::Le, QueryOperand::Literal(value)) => equal_values(lower, value),
-                    (Comparison::Lt, QueryOperand::Literal(value)) => {
-                        consecutive_values(lower, value)
-                    }
-                    _ => false,
-                }
-            })
-            .then_some((predicate.field, lower))
-    }
-
-    fn excludes_literal(&self, field: &str, value: IndexValue<'_>) -> bool {
-        // One mandatory clause rules out a candidate only if every alternative
-        // rejects that value on this field. Other fields can still satisfy an OR.
-        self.clauses().any(|clause| {
-            clause.iter().all(|predicate| {
-                if predicate.field != field {
-                    return false;
-                }
-                let QueryOperand::Literal(literal) = predicate.operand else {
-                    return false;
-                };
-                predicate.comparison.is_relational()
-                    && predicate.comparison.accepts_fixed_values(value, literal) == Some(false)
-            })
-        })
     }
 
     fn mandatory_predicates(&self) -> impl Iterator<Item = &Predicate<'a>> {
@@ -1389,16 +1298,17 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
 
 #[derive(Clone, Copy)]
 enum Projection<'a> {
-    Browse(&'a [u8]),
+    Browse(u32),
     Record(&'a TypeSchema),
     Columns(&'a [u8]),
 }
 
 impl Projection<'_> {
-    fn mask(self, entity: &EntitySchema) -> Result<u32, Error> {
+    fn admit(self, entity: &EntitySchema) -> Result<RowOutput, Error> {
         match self {
-            Self::Record(record) => admit_projection(entity, record),
-            Self::Columns(columns) | Self::Browse(columns) => {
+            Self::Record(record) => admit_projection(entity, record).map(RowOutput::Projected),
+            Self::Browse(mask) => Ok(RowOutput::Browse(mask)),
+            Self::Columns(columns) => {
                 let mut mask = 0;
                 for &column in columns {
                     if usize::from(column) >= entity.fields.len() || mask & (1 << column) != 0 {
@@ -1406,7 +1316,7 @@ impl Projection<'_> {
                     }
                     mask |= 1 << column;
                 }
-                Ok(mask)
+                Ok(RowOutput::Projected(mask))
             }
         }
     }
@@ -1772,6 +1682,56 @@ fn copy_projection(bytes: &[u8], spans: &[(u16, u16)], mask: u32, size: usize) -
     output
 }
 #[derive(Clone, Copy)]
+enum RowOutput {
+    Entity,
+    Projected(u32),
+    Browse(u32),
+}
+
+impl RowOutput {
+    fn mask(self) -> Option<u32> {
+        match self {
+            Self::Entity => None,
+            Self::Projected(mask) | Self::Browse(mask) => Some(mask),
+        }
+    }
+
+    // A row that fits a fresh page can be retried without copying any bytes.
+    fn encode(
+        self,
+        bytes: Vec<u8>,
+        spans: &[(u16, u16)],
+        entity: &EntitySchema,
+        limit: usize,
+        used: usize,
+    ) -> Result<Option<Vec<u8>>, Error> {
+        let fits = |size| {
+            if size > limit {
+                Err(Error::RowTooLarge)
+            } else {
+                Ok(size <= limit - used)
+            }
+        };
+        Ok(match self {
+            Self::Entity => fits(bytes.len())?.then_some(bytes),
+            Self::Projected(mask) => {
+                let size = projection_size(spans, mask);
+                fits(size)?.then(|| copy_projection(&bytes, spans, mask, size))
+            }
+            Self::Browse(mask) => {
+                let (keep, size) = browse::fit_fields(mask, entity.primary_mask(), spans, limit)?;
+                let size = size + 4;
+                fits(size)?.then(|| {
+                    let mut row = copy_projection(&bytes, spans, keep, size);
+                    row.extend_from_slice(&(mask ^ keep).to_le_bytes());
+                    row
+                })
+            }
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
 enum PlanOutput {
     Rows,
     Aggregate { grouped: bool },
@@ -1791,8 +1751,7 @@ struct Plan<'a> {
     // Non-orderable fields need only their validated optional tags, never key slots.
     span_fields: u32,
     binding: [u8; 32],
-    projection: Option<u32>,
-    browse: bool,
+    row_output: RowOutput,
     distinct: distinct::Strategy,
     sort: Option<Vec<order::SortField>>,
     descending: bool,
@@ -1852,8 +1811,10 @@ impl<'a> Plan<'a> {
             selected: entity.primary_mask(),
             span_fields: 0,
             binding: [0; 32],
-            browse: matches!(projection, Some(Projection::Browse(_))),
-            projection: projection.map(|output| output.mask(entity)).transpose()?,
+            row_output: match projection {
+                None => RowOutput::Entity,
+                Some(output) => output.admit(entity)?,
+            },
             distinct: distinct::Strategy::Identity,
             sort: None,
             descending: request.descending ^ request.primary_descending(entity),
@@ -1900,7 +1861,7 @@ impl<'a> Plan<'a> {
             && let Some(index) = plan.index
         {
             for field in &index.fields[plan.fixed_components..] {
-                let Some(value) = order::equality(entity, request, field) else {
+                let Some(value) = fixed::value(entity, request, field) else {
                     break;
                 };
                 let schema = entity.index_field(field).ok_or(Error::InvalidSchema)?;
@@ -2055,7 +2016,7 @@ fn execute_inner<M: Memory>(
     let mut union_keys = Vec::new();
     let mut collected = if let distinct::Strategy::Complete { key_fields } = plan.distinct {
         Some(distinct::Collection::new(
-            plan.projection.ok_or(Error::InvalidQuery)?,
+            plan.row_output.mask().ok_or(Error::InvalidQuery)?,
             key_fields,
         ))
     } else {
@@ -2078,7 +2039,7 @@ fn execute_inner<M: Memory>(
         || plan.span_fields != 0
         || match &aggregate {
             Some(accumulator) => accumulator.needs_spans(),
-            None => plan.projection.is_some(),
+            None => plan.row_output.mask().is_some(),
         };
     // Inspection overwrites every declared field's span, including absent fields.
     let mut spans = [(0_u16, 0_u16); crate::schema::MAX_FIELDS];
@@ -2164,37 +2125,15 @@ fn execute_inner<M: Memory>(
             request.check_result_count(collection.result_count())?;
         } else if matches && !duplicate {
             request.check_result_count(page.rows.len() + 1)?;
-            let mut visible = plan.projection;
-            let mut omitted = 0;
-            let size = match visible {
-                Some(mask) if plan.browse => {
-                    let (keep, size) =
-                        browse::fit_fields(mask, entity.primary_mask(), &spans, request.bytes)?;
-                    visible = Some(keep);
-                    omitted = mask ^ keep;
-                    size + 4
-                }
-                Some(mask) => projection_size(&spans, mask),
-                None => bytes.len(),
-            };
-            if size > request.bytes {
-                return Err(Error::RowTooLarge);
-            }
-            if size > request.bytes - page.output_bytes {
+            let Some(row) =
+                plan.row_output
+                    .encode(bytes, &spans, entity, request.bytes, page.output_bytes)?
+            else {
                 page.next = Some(plan.cursor(&stored_key, Resume::Retry));
-
                 return Ok(page);
-            }
-            page.output_bytes += size;
-            if let Some(mask) = visible {
-                let mut row = copy_projection(&bytes, &spans, mask, size);
-                if plan.browse {
-                    row.extend_from_slice(&omitted.to_le_bytes());
-                }
-                page.rows.push(row);
-            } else {
-                page.rows.push(bytes);
-            }
+            };
+            page.output_bytes += row.len();
+            page.rows.push(row);
             if request.terminal == Some(RowGoal::First)
                 || plan.distinct.finishes_on_match(plan.fixed_components)
             {

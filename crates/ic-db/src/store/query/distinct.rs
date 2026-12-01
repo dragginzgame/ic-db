@@ -29,32 +29,6 @@ impl Strategy {
     }
 }
 
-// A fixed member does not fix its parent. Only complete top-level fields
-// can be omitted from a projected tuple's comparison key.
-pub(super) fn fixed_fields(entity: &EntitySchema, request: &Request<'_>, plan: &Plan<'_>) -> u32 {
-    let prefix = plan
-        .index
-        .map_or(&[][..], |index| &index.fields[..plan.fixed_components]);
-    let mut fields = 0;
-    for position in request
-        .fixed_equalities(entity)
-        .map(|(name, _)| name)
-        .chain(prefix.iter().copied())
-        .filter_map(|name| entity.field_position(name))
-    {
-        fields |= 1 << position;
-    }
-    for (source, target) in super::order::equality_transfers(request) {
-        if let Some(position) = entity.field_position(target)
-            && fields & (1 << position) == 0
-            && super::order::transferred_value(entity, request, source, target).is_some()
-        {
-            fields |= 1 << position;
-        }
-    }
-    fields
-}
-
 // On matching owners a mandatory x == y makes either column sufficient
 // to distinguish both. A nested member never determines its entire parent.
 fn equal_peers(
@@ -63,7 +37,7 @@ fn equal_peers(
     includes: impl Fn(&str) -> bool,
 ) -> u32 {
     let mut mask = 0;
-    for (source, target) in super::order::equality_transfers(request) {
+    for (source, target) in super::fixed::equality_transfers(request) {
         if includes(source)
             && let Some(other) = entity.field_position(target)
         {
@@ -78,7 +52,7 @@ pub(super) fn admit(
     request: &Request<'_>,
     plan: &Plan<'_>,
 ) -> Result<Strategy, Error> {
-    let Some(projected) = plan.projection else {
+    let Some(projected) = plan.row_output.mask() else {
         return Ok(Strategy::Identity);
     };
     let primary = entity.primary_mask();
@@ -100,7 +74,7 @@ pub(super) fn admit(
     let fixed = plan.fixed_components;
     let fields = index.map_or(&[][..], |selected| selected.fields);
     let (prefix_fields, suffix_fields) = fields.split_at(fixed);
-    let constants = fixed_fields(entity, request, plan);
+    let constants = super::fixed::fixed_fields(entity, request, plan);
     // With one possible output tuple, changing the order of matching owners
     // cannot change the projected result. A validated match proves existence.
     let varying = projected & !constants;

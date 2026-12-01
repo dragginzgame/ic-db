@@ -353,9 +353,9 @@ fn malformed_or_future_maintenance_records_never_reopen_or_cancel() {
     drop(create(&runtime).begin_maintenance(&transition).unwrap());
     let valid = entries(&runtime)[0].1.clone();
     let mut cases = Vec::new();
-    let mut old = valid.clone();
-    old[..8].copy_from_slice(b"ICDBMT02");
-    cases.push(old);
+    let mut foreign = valid.clone();
+    foreign[0] ^= 0xff;
+    cases.push(foreign);
     for end in 8..valid.len() {
         cases.push(valid[..end].to_vec());
     }
