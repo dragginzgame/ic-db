@@ -61,7 +61,7 @@ try {
     .click();
   await entryLink.waitFor();
   await page.goBack();
-  await page.getByRole("heading", { name: "Relations" }).waitFor();
+  await page.getByRole("heading", { name: "Referenced by" }).waitFor();
   await page.goForward();
   await entryLink.waitFor();
   await page.reload();
@@ -111,6 +111,15 @@ try {
     ).status(),
     404,
   );
+  await page.getByRole("button", { name: /^Numbered / }).click();
+  assert.deepEqual(
+    await page.getByRole("heading", { name: /^(Relations|Referenced by)$/ }).allTextContents(),
+    ["Relations", "Referenced by"],
+  );
+  await page.getByRole("region", { name: "Relations" }).getByText("Numbered.target").waitFor();
+  await page.getByRole("region", { name: "Referenced by" })
+    .getByRole("link", { name: "KeyRow.owner" }).click();
+  await page.getByRole("heading", { name: "KeyRow", exact: true }).waitFor();
   await page.getByRole("button", { name: /^IdentityRow / }).click();
   await records.getByText("2vxsx-fae", { exact: true }).waitFor();
   await page.getByRole("button", { name: /^WideNumbers / }).click();

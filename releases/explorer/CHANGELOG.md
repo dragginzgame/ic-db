@@ -1,5 +1,11 @@
 # IC DB Explorer changelog
 
+## [0.7.1]
+
+### 🔄 Changed
+
+- Entity pages show outgoing relations first, followed by a separate **Referenced by** table for incoming references.
+
 ## [0.7.0] - 2026-12-01
 
 ### ✨ Added

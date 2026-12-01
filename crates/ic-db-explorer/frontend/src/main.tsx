@@ -408,9 +408,13 @@ function StoreView({
     ? schema?.entities.find((item) => item.name === "Entry") ?? schema?.entities[0]
     : schema?.entities.find((item) => item.name === selected);
   const allRelations = useMemo(() => schemaRelations(schema?.entities ?? []), [schema]);
-  const relations = allRelations.filter((ref) =>
-    ref.source === entity?.name || (referenceStore(store, ref.weakStore) === store && ref.targetEntity === entity?.name)
-  );
+  const relationGroups = [
+    { title: "Relations", rows: allRelations.filter((ref) => ref.source === entity?.name) },
+    { title: "Referenced by", rows: allRelations.filter((ref) =>
+      ref.source !== entity?.name && ref.targetEntity === entity?.name &&
+      referenceStore(store, ref.weakStore) === store
+    ) },
+  ];
   const lookup = useSelection().get("lookup");
   return (
     <>
@@ -461,9 +465,9 @@ function StoreView({
                   />
                 )}
 
-                {relations.length > 0 && (
-                  <section aria-label="Relations">
-                    <h2>Relations</h2>
+                {relationGroups.map(({ title, rows }) => rows.length > 0 && (
+                  <section key={title} aria-label={title}>
+                    <h2>{title}</h2>
                     <div className="scroll">
                       <table>
                         <thead>
@@ -474,7 +478,7 @@ function StoreView({
                           </tr>
                         </thead>
                         <tbody>
-                          {relations.map((ref) => (
+                          {rows.map((ref) => (
                             <tr key={ref.source + "." + ref.field}>
                               <td>
                                 {ref.source === entity.name ? (
@@ -500,7 +504,7 @@ function StoreView({
                       </table>
                     </div>
                   </section>
-                )}
+                ))}
                 {entity.indexes.length > 0 && (
                   <section>
                     <h2>Indexes</h2>
