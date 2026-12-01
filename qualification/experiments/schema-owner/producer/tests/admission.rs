@@ -34,7 +34,7 @@ fn existing_rows_reopen_under_the_producer_export() {
 fn host_reopens_only_the_selected_canisters_allocations() {
     use ic_db::{CanisterSession, CompiledCanister, Database, DatabaseSession};
     use ic_db_schema_owner_producer::model::{
-        AuditEvent, AuditEventByRevision, Hub, Revision, Shard,
+        AuditEvent, AuditEventByRevision, Hub, Revision, Shard, editor, generation,
     };
     use ic_storage::{
         AllocationGrants, GenericAllocationPolicy, MemoryAuthority, MemoryRequest, MemoryRuntime,
@@ -126,6 +126,23 @@ fn host_reopens_only_the_selected_canisters_allocations() {
             })
             .unwrap();
         assert_eq!(db.get::<AuditEvent>(7).unwrap(), Some(stored));
+        let mut family = db.batch();
+        family.insert(&generation::AuditEvent { id: 42 }).unwrap();
+        family
+            .insert(&editor::AuditEvent {
+                id: 7,
+                source_id: 42,
+            })
+            .unwrap();
+        family.commit().unwrap();
+        let mut deletion = db.batch();
+        let page = deletion
+            .delete_page::<editor::AuditEvent>(editor::AuditEvent::SOURCE_ID, 42_u64, 100)
+            .unwrap();
+        assert!(page.exhausted);
+        assert_eq!(page.staged, 1);
+        deletion.delete::<generation::AuditEvent>(42).unwrap();
+        deletion.commit().unwrap();
     }
     let runtime = open_runtime();
     assert!(matches!(

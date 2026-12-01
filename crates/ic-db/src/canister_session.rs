@@ -220,6 +220,21 @@ impl<S: Store> StoreBatch<'_, S> {
         self.batch.delete::<E>(key)
     }
 
+    /// Stage up to `limit` rows with an indexed field equal to `value`. If the page is
+    /// exhausted, final parent changes can be queued before the same commit.
+    /// # Errors
+    /// Propagates read borrow and [page admission](crate::Database::stage_delete_page) errors.
+    pub fn delete_page<'a, E: Entity<Store = S>>(
+        &mut self,
+        field: &str,
+        value: impl Into<crate::IndexValue<'a>>,
+        limit: usize,
+    ) -> Result<crate::DeletePage, Error> {
+        self.session
+            .read()?
+            .stage_delete_page::<E>(&mut self.batch, field, value, limit)
+    }
+
     /// Apply the prepared changes through the owning store session.
     /// # Errors
     /// Propagates [`DatabaseSession::commit`] borrow and commit errors.

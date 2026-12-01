@@ -980,6 +980,28 @@ entities and up to 128 KiB of encoded new-row payload. Each insert, replace, ups
 counts once. Index maintenance is internal. Exceeding either budget returns `Error::Limit`
 while staging that mutation. Propagate the error and drop the batch to abandon the request.
 
+To delete children that belong to one parent, stage one page per call. In this
+example the caller has already checked permission and eligibility to delete the list.
+
+```rust
+let mut batch = db.batch();
+let page = batch.delete_page::<Member>(Member::LIST_ID, list_id, 100)?;
+if page.exhausted {
+    batch.delete::<List>(list_id)?;
+}
+batch.commit()?;
+Ok(page.exhausted)
+```
+
+Choose a page limit from 1 to 512. With the example limit of 100, exactly 100
+matches finish in one call because IC DB checks the next index key. Reserve one
+batch slot for each final write. On `false`, repeat the operation with the same
+parent ID. Each call reads committed rows. Use an ordinary secondary index
+starting with the selected field, such as `["list_id", "principal"]`.
+Standalone databases expose `db.stage_delete_page::<Member>(&mut batch, Member::LIST_ID, list_id, 100)?`.
+A staging error preserves earlier batch contents. A commit error applies none
+of that batch, including final parent writes.
+
 The batch captures one operation time. The insert builder omits
 managed setters, and direct fully authored inserts refuse for these entities.
 For replacement, read the entity, change authorable fields and call `replace`.

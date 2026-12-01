@@ -2294,6 +2294,17 @@ retain their independent feature selection. Production endpoints remain Canic-ow
 
 ## 6. Writes, commit and recovery
 
+A mounted batch can stage a caller-selected page of 1 to 512 verified owners from a complete secondary
+index with an equality on its leading field. A full page probes the next key
+in the same iterator to prove exhaustion of the prefix. Selection and capacity
+checks precede appending deletes. The caller commits, and a subsequent call
+restarts at the prefix after rechecking application eligibility. Concurrent
+inserts between calls can extend the work. Pending batch writes are outside
+the read view. The existing final-state strong-reference check decides whether
+a parent delete can commit. The [frozen reverse-delete tests](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/relation/reverse_index/tests/delete_validation.rs)
+also require owner identity and bounded reverse effects. Page selection delegates
+integrity enforcement to the existing commit path.
+
 A single-row session insert may select one generated unique key type as its conflict target.
 Preparation derives that key from the input and validates any existing index owner.
 Only that conflict may produce `AlreadyPresent`. Other key conflicts and invalid

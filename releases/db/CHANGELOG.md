@@ -1,5 +1,11 @@
 # IC DB changelog
 
+## [0.50.2]
+
+### ✨ Added
+
+- Stage a caller-sized page of up to 512 deletes by indexed field and value. The result reports the staged count and whether the range is exhausted, so callers can include final parent writes in the same commit. [#50 Stage one indexed page of deletes in a caller-owned batch](https://github.com/dragginzgame/ic-db/issues/50).
+
 ## [0.50.1] - 2026-12-01
 
 ### ✨ Added

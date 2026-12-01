@@ -267,3 +267,160 @@ fn projection_and_replacement_use_the_highest_field_bit() {
     let page = session.query::<Wide>().fetch_as::<Last>().unwrap();
     assert_eq!(page.rows, vec![Last { z: 12 }]);
 }
+
+/// The compound unique index orders siblings within each parent's range.
+#[entity(store = FixtureStore, pk(field = "id"),
+    index(fields = ["thumbnail_id", "slot"], unique),
+    fields(field(name = "id", value(item(prim = "Nat64"))),
+           field(name = "thumbnail_id", value(item(prim = "Nat64")), references(entity = "Thumbnail")),
+           field(name = "slot", value(item(prim = "Nat64")))))]
+struct Tile {}
+
+#[test]
+fn indexed_delete_pages_prove_exhaustion_and_commit_final_parent_atomically() {
+    for children in [0, 33, 100, 101] {
+        let fixture = Fixture::new("media.data.v1");
+        let mut db = fixture
+            .create(
+                Schema::new(&[Thumbnail::SCHEMA, Tile::SCHEMA, Gallery::SCHEMA]).unwrap(),
+                [2; 16],
+            )
+            .unwrap();
+        let mut seed = Batch::at_for_test(Timestamp::from_millis(100));
+        for id in 1..=2 {
+            seed.insert_input(Thumbnail::insert().id(id).payload(vec![]))
+                .unwrap();
+            for slot in 0..if id == 1 { children } else { 33 } {
+                seed.insert(&Tile {
+                    id: slot * 2 + id,
+                    thumbnail_id: id,
+                    slot,
+                })
+                .unwrap();
+            }
+        }
+        seed.insert(&Gallery {
+            id: 9,
+            images: Some(vec![1]),
+        })
+        .unwrap();
+        db.commit(seed).unwrap();
+        let mut batch = Batch::new();
+        let select = |db: &ic_db::Database, batch: &mut Batch| {
+            db.stage_delete_page::<Tile>(batch, Tile::THUMBNAIL_ID, 1_u64, 100)
+                .unwrap()
+        };
+        let page = select(&db, &mut batch);
+        assert_eq!(page.staged, children.min(100) as usize);
+        assert_eq!(page.exhausted, children <= 100);
+        if !page.exhausted {
+            db.commit(batch).unwrap();
+            assert!(db.get::<Thumbnail>(1).unwrap().is_some());
+            batch = Batch::new();
+            let last = select(&db, &mut batch);
+            assert!(last.exhausted);
+            assert_eq!(last.staged, 1);
+        }
+        batch.delete::<Thumbnail>(1).unwrap();
+        assert!(matches!(db.commit(batch), Err(Error::ReferenceViolation)));
+        let mut retry = Batch::new();
+        let last = select(&db, &mut retry);
+        assert_eq!(
+            last.staged,
+            if children == 101 {
+                1
+            } else {
+                children as usize
+            }
+        );
+        assert!(last.exhausted);
+        retry.delete::<Gallery>(9).unwrap();
+        retry.delete::<Thumbnail>(1).unwrap();
+        db.commit(retry).unwrap();
+        assert!(db.get::<Thumbnail>(1).unwrap().is_none());
+        assert_eq!(db.cardinality_by_name("Tile").unwrap(), 33);
+        for slot in 0..33 {
+            assert!(db.get::<Tile>(slot * 2 + 2).unwrap().is_some());
+        }
+    }
+}
+
+#[test]
+fn delete_page_admission_errors_preserve_existing_batch() {
+    let fixture = Fixture::new("media.data.v1");
+    let mut db = fixture
+        .create(
+            Schema::new(&[Thumbnail::SCHEMA, Tile::SCHEMA]).unwrap(),
+            [3; 16],
+        )
+        .unwrap();
+    let mut seed = Batch::at_for_test(Timestamp::from_millis(100));
+    seed.insert_input(Thumbnail::insert().id(1).payload(vec![]))
+        .unwrap();
+    for id in 1..=2 {
+        seed.insert(&Tile {
+            id,
+            thumbnail_id: 1,
+            slot: id,
+        })
+        .unwrap();
+    }
+    db.commit(seed).unwrap();
+    let mut batch = Batch::new();
+    for id in 10..(10 + Batch::MAX_MUTATIONS as u64 - 1) {
+        batch.delete::<Tile>(id).unwrap();
+    }
+    assert!(matches!(
+        db.stage_delete_page::<Tile>(&mut batch, Tile::SLOT, 1_u64, 100),
+        Err(Error::InvalidQuery)
+    ));
+    assert!(matches!(
+        db.stage_delete_page::<Tile>(&mut batch, Tile::THUMBNAIL_ID, 1_u64, 100),
+        Err(Error::Limit)
+    ));
+    batch.delete::<Tile>(2).unwrap();
+    db.commit(batch).unwrap();
+    assert!(db.get::<Tile>(1).unwrap().is_some());
+    assert!(db.get::<Tile>(2).unwrap().is_none());
+}
+
+#[test]
+fn delete_page_accepts_the_full_mutation_budget() {
+    let mut db = Fixture::new("media.data.v1")
+        .create(
+            Schema::new(&[Thumbnail::SCHEMA, Tile::SCHEMA]).unwrap(),
+            [4; 16],
+        )
+        .unwrap();
+    let mut parent = Batch::at_for_test(Timestamp::from_millis(100));
+    parent
+        .insert_input(Thumbnail::insert().id(1).payload(vec![]))
+        .unwrap();
+    db.commit(parent).unwrap();
+    let mut children = Batch::new();
+    for id in 0..Batch::MAX_MUTATIONS as u64 {
+        children
+            .insert(&Tile {
+                id,
+                slot: id,
+                thumbnail_id: 1,
+            })
+            .unwrap();
+    }
+    db.commit(children).unwrap();
+    let mut batch = Batch::new();
+    for limit in [0, Batch::MAX_MUTATIONS + 1] {
+        assert!(matches!(
+            db.stage_delete_page::<Tile>(&mut batch, Tile::THUMBNAIL_ID, 1_u64, limit),
+            Err(Error::Limit)
+        ));
+    }
+    let page = db
+        .stage_delete_page::<Tile>(&mut batch, Tile::THUMBNAIL_ID, 1_u64, Batch::MAX_MUTATIONS)
+        .unwrap();
+    assert_eq!(page.staged, Batch::MAX_MUTATIONS);
+    assert!(page.exhausted);
+    assert!(matches!(batch.delete::<Thumbnail>(1), Err(Error::Limit)));
+    db.commit(batch).unwrap();
+    assert_eq!(db.cardinality_by_name("Tile").unwrap(), 0);
+}

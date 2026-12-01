@@ -128,11 +128,11 @@ pub use session::{DatabaseSession, InsertOutcome, QuerySession, UniqueKey};
 #[cfg(feature = "explain")]
 pub use store::explain;
 pub use store::{
-    Aggregate, Batch, Column, Comparison, CopyStatus, CopyStep, GetMany, GroupCount, GroupCursor,
-    GroupOrder, GroupPage, GroupSummaries, GroupSummary, GroupSummaryPage, GroupValue, JobHandle,
-    JobOutcome, JobStep, MANIFEST_FORMAT, OrderTerm, Page, QueryCursor, QueryOperand, QueryPage,
-    SchemaTransition, SelectColumns, SelectedGetMany, SelectedQuery, Selection, SortDirection,
-    SummaryMeasure,
+    Aggregate, Batch, Column, Comparison, CopyStatus, CopyStep, DeletePage, GetMany, GroupCount,
+    GroupCursor, GroupOrder, GroupPage, GroupSummaries, GroupSummary, GroupSummaryPage, GroupValue,
+    JobHandle, JobOutcome, JobStep, MANIFEST_FORMAT, OrderTerm, Page, QueryCursor, QueryOperand,
+    QueryPage, SchemaTransition, SelectColumns, SelectedGetMany, SelectedQuery, Selection,
+    SortDirection, SummaryMeasure,
 };
 pub use store_key::MAX_INDEX_KEY_BYTES;
 pub use time::{Duration, TimeParseError, Timestamp};

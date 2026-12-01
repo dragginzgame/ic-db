@@ -404,6 +404,16 @@ impl Batch {
     }
 }
 
+/// Result of staging one indexed page for deletion in a caller-owned batch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub struct DeletePage {
+    /// Number of committed rows selected for deletion.
+    pub staged: usize,
+    /// True when no further matching key followed the selected rows at read time.
+    pub exhausted: bool,
+}
+
 /// A bounded page of rows in live primary-key order.
 pub struct Page<E: Entity> {
     /// Typed records from this bounded primary-key traversal.
@@ -758,6 +768,77 @@ impl<M: Memory> Database<M> {
         }
 
         Ok(rows)
+    }
+
+    /// Stage up to `limit` deletes for rows whose indexed field equals `value`.
+    /// Choose 1 through [`Batch::MAX_MUTATIONS`], leaving space for other writes.
+    /// The read sees committed state. Commit each page before requesting the next.
+    /// A full page uses one key lookahead to determine exhaustion.
+    /// # Errors
+    /// Requires a complete secondary index beginning with `field`. Invalid operands,
+    /// corrupt rows or indexes, and insufficient batch capacity leave the batch untouched.
+    pub fn stage_delete_page<'a, E: Entity>(
+        &self,
+        batch: &mut Batch,
+        field: &str,
+        value: impl Into<IndexValue<'a>>,
+        limit: usize,
+    ) -> Result<DeletePage, Error> {
+        self.stage_index_deletes(
+            batch,
+            self.schema.admits(E::SCHEMA)?,
+            field,
+            value.into(),
+            limit,
+        )
+    }
+
+    #[inline(never)]
+    fn stage_index_deletes(
+        &self,
+        batch: &mut Batch,
+        entity: &'static EntitySchema,
+        field: &str,
+        value: IndexValue<'_>,
+        limit: usize,
+    ) -> Result<DeletePage, Error> {
+        if !(1..=Batch::MAX_MUTATIONS).contains(&limit) {
+            return Err(Error::Limit);
+        }
+        let index = entity
+            .indexes
+            .iter()
+            .filter(|index| {
+                index.fields.first() == Some(&field)
+                    && index.filter.is_none()
+                    && !index.present_only
+            })
+            .min_by_key(|index| index.fields.len())
+            .ok_or(Error::InvalidQuery)?;
+        let prefix = StoreKey::new(admit_index_prefix(entity, index, &[value])?)?;
+        let mut entries = self.map.range(prefix.clone()..);
+        let mut keys = Vec::new();
+        while keys.len() < limit {
+            let Some((key, owner, row)) = next_index(&self.map, &mut entries, &prefix, entity)?
+            else {
+                break;
+            };
+            validate_index_entry(entity, &entity.inspect_row(&row)?, owner, &key)?;
+            keys.push(owner);
+        }
+        let staged = keys.len();
+        if staged > Batch::MAX_MUTATIONS - batch.mutations.len() {
+            return Err(Error::Limit);
+        }
+        let exhausted = staged < limit
+            || !entries
+                .next_key()
+                .is_some_and(|key| key.starts_with(&prefix));
+        batch.mutations.extend(keys.into_iter().map(|key| Mutation {
+            entity,
+            kind: Kind::Delete(key),
+        }));
+        Ok(DeletePage { staged, exhausted })
     }
 
     /// Prepare final state, then synchronously apply rows, indexes, revisions and counts.
