@@ -640,13 +640,21 @@ fn print_schema(entities: Vec<EntityView>, types: Vec<TypeView>) {
                             Some(ic_db_cli::ReferenceView {
                                 target_entity,
                                 target_field,
+                                weak_store,
                                 index,
                                 member,
                             }) => {
                                 let target = format!("{target_entity}.{target_field}");
                                 let relation = member
                                     .map_or_else(|| target.clone(), |m| format!("{m} → {target}"));
-                                [relation, format!("({})", index.replace(',', ", "))]
+                                let lookup = match weak_store {
+                                    Some(store) => format!("weak · {store}"),
+                                    None => format!(
+                                        "({})",
+                                        index.unwrap_or_default().replace(',', ", ")
+                                    ),
+                                };
+                                [relation, lookup]
                             }
                             None => ["-".into(), "-".into()],
                         });

@@ -59,11 +59,12 @@ function Fields({
                   {(primary?.includes(field.name) || field.info) && " · "}
                   {field.reference.member && `${field.reference.member} → `}
                   <EntityLink
-                    store={store}
+                    store={referenceStore(store, field.reference.weak_store)}
                     entity={field.reference.target_entity}
                   >
                     {referenceLabel(field.reference)}
                   </EntityLink>
+                  {field.reference.weak_store && " · weak"}
                 </>
               )}
             </td>
@@ -74,13 +75,13 @@ function Fields({
   );
 }
 
-function EntityTables({ entity, store }: { entity: Entity; store: string }) {
+function EntityTables({ entity, store, lookup }: { entity: Entity; store: string; lookup: string | null }) {
   const fields =
     store !== "RpgStore"
       ? []
       : entity.name === "Character"
         ? ["name", "class_name"]
-        : ["terrain"];
+        : entity.name === "Grid" ? ["terrain"] : [];
   const [field, setField] = useState(fields[0] ?? "");
   const [value, setValue] = useState("");
   const [filter, setFilter] = useState<{ field: string; value: string } | null>(
@@ -100,7 +101,7 @@ function EntityTables({ entity, store }: { entity: Entity; store: string }) {
     const params = new URLSearchParams({
       store,
       entity: entity.name,
-      ...filter,
+      ...(lookup === null ? filter : { field: entity.primary_key[0], value: lookup }),
     });
     if (cursor !== null) params.set("after", cursor);
     const request = documents
@@ -150,7 +151,7 @@ function EntityTables({ entity, store }: { entity: Entity; store: string }) {
         if (!controller.signal.aborted) setError(e.message);
       });
     return () => controller.abort();
-  }, [store, entity.name, cursor, filter, documents, includeEntry]);
+  }, [store, entity, lookup, cursor, filter, documents, includeEntry]);
   function changePage(next: (string | null)[]) {
     setError("");
     setLoading(true);
@@ -160,9 +161,22 @@ function EntityTables({ entity, store }: { entity: Entity; store: string }) {
   const columnOrder = new Map(
     page?.columns.map((name, index) => [name, index]),
   );
-  const fieldTypes = new Map(
-    entity.fields.map((field) => [field.name, field.type]),
-  );
+  const schemaFields = new Map(entity.fields.map((field) => [field.name, field]));
+  function renderCell(cell: string, column: string) {
+    const field = schemaFields.get(column);
+    const ref = field?.reference;
+    if (ref && !ref.member && !field.type.startsWith("List") && cell !== "—" &&
+        ((store === "RecordsStore" && ref.target_entity === "Entry") ||
+         (store === "RpgStore" && ref.weak_store))) {
+      return <EntityLink store={referenceStore(store, ref.weak_store)} entity={ref.target_entity} lookup={cell}>
+        {ref.target_entity} {cell}
+      </EntityLink>;
+    }
+    if (cell.length > 32) return <details className="record-value" key={cell}>
+      <summary><span>{cell}</span></summary>
+    </details>;
+    return displayCell(cell, field?.type);
+  }
   const rank = (field: Field) => columnOrder.get(field.name) ?? Infinity;
   const orderedFields = [...entity.fields].sort((a, b) => rank(a) - rank(b));
   return (
@@ -202,7 +216,7 @@ function EntityTables({ entity, store }: { entity: Entity; store: string }) {
             Include Entry
           </label>
         )}
-        {fields.length > 0 && (
+        {lookup === null && fields.length > 0 && (
           <form
             className="query"
             onSubmit={(event) => {
@@ -280,23 +294,7 @@ function EntityTables({ entity, store }: { entity: Entity; store: string }) {
                     <tr key={i}>
                       {row.map((cell, j) => (
                         <td key={j}>
-                          {documents && page.columns[j] === "entry_id" ? (
-                            <EntityLink
-                              store={store}
-                              entity="Entry"
-                              lookup={cell}
-                            >
-                              Entry {cell}
-                            </EntityLink>
-                          ) : cell.length > 32 ? (
-                            <details className="record-value" key={cell}>
-                              <summary>
-                                <span>{cell}</span>
-                              </summary>
-                            </details>
-                          ) : (
-                            displayCell(cell, fieldTypes.get(page.columns[j]))
-                          )}
+                          {renderCell(cell, page.columns[j])}
                         </td>
                       ))}
                       {entries && (
@@ -319,7 +317,7 @@ function EntityTables({ entity, store }: { entity: Entity; store: string }) {
                 </tbody>
               </table>
             </div>
-            {page.rows.length === 0 && <p>No records on this page.</p>}
+            {page.rows.length === 0 && <p>{lookup === null ? "No records on this page." : `No current ${entity.name} with ID ${lookup}.`}</p>}
           </>
         )}
       </section>
@@ -344,6 +342,12 @@ function EntityTables({ entity, store }: { entity: Entity; store: string }) {
   );
 }
 
+// Compiled catalogs identify a store as canister-label/stable-key.
+function referenceStore(store: string, weakStore: string | null) {
+  const slash = store.indexOf("/");
+  return weakStore && slash >= 0 ? store.slice(0, slash + 1) + weakStore : store;
+}
+
 function referenceLabel(ref: NonNullable<Field["reference"]>) {
   return `${ref.target_entity}.${ref.target_field}`;
 }
@@ -357,6 +361,7 @@ function schemaRelations(entities: Entity[]) {
       return [{
         source: source.name,
         field: ref.member ? `${field.name}.${ref.member}` : field.name,
+        weakStore: ref.weak_store,
         targetEntity: ref.target_entity,
         target: referenceLabel(ref),
         index: ref.index,
@@ -367,6 +372,7 @@ function schemaRelations(entities: Entity[]) {
       return [{
         source: source.name,
         field: index.fields.join(", "),
+        weakStore: null,
         targetEntity: index.reference,
         target: `${index.reference}.(${keys.get(index.reference)!.join(", ")})`,
         index: index.name,
@@ -403,7 +409,7 @@ function StoreView({
     : schema?.entities.find((item) => item.name === selected);
   const allRelations = useMemo(() => schemaRelations(schema?.entities ?? []), [schema]);
   const relations = allRelations.filter((ref) =>
-    ref.source === entity?.name || ref.targetEntity === entity?.name
+    ref.source === entity?.name || (referenceStore(store, ref.weakStore) === store && ref.targetEntity === entity?.name)
   );
   const lookup = useSelection().get("lookup");
   return (
@@ -448,7 +454,8 @@ function StoreView({
                   />
                 ) : (
                   <EntityTables
-                    key={entity.name}
+                    key={JSON.stringify([entity.name, lookup])}
+                    lookup={lookup}
                     store={store}
                     entity={entity}
                   />
@@ -480,13 +487,13 @@ function StoreView({
                               </td>
                               <td>
                                 <EntityLink
-                                  store={store}
+                                  store={referenceStore(store, ref.weakStore)}
                                   entity={ref.targetEntity}
                                 >
                                   {ref.target}
                                 </EntityLink>
                               </td>
-                              <td>{ref.index}</td>
+                              <td>{ref.index ?? `Weak · ${ref.weakStore}`}</td>
                             </tr>
                           ))}
                         </tbody>

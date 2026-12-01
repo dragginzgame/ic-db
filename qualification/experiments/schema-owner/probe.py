@@ -84,6 +84,21 @@ def probe(root):
     assert baseline.startswith('["Entry", "User"]')
     artifact("baseline")
 
+    model = model_dir / "mod.rs"
+    declarations = model.read_text()
+    weak = 'references(entity = "super::hub::User", weak)'
+    for invalid, refusal in [
+        ('references(entity = "super::ShardRecord", weak)', "type mismatch"),
+        ('references(entity = "super::hub::User", index = "id", weak)', "weak references do not use"),
+    ]:
+        model.write_text(declarations.replace(weak, invalid, 1))
+        check_variant(root, native, refusal)
+    old = 'field(name = "user_id", value(item(prim = "Nat64")), references'
+    assert old in declarations
+    model.write_text(declarations.replace(old, old.replace("Nat64", "Nat32"), 1))
+    check_variant(root, native, "InvalidSchema")
+    model.write_text(declarations)
+
     # The generated registration binding shares a spelling with this authored type.
     hub.write_text(original.replace("struct User", "struct REGISTER")
                    .replace("#[entity(", '#[entity(name = "User",')

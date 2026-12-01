@@ -1,5 +1,11 @@
 # IC DB changelog
 
+## [0.50.0] - Unreleased
+
+### ✨ Added
+
+- Field references can declare `weak` for historical IDs in the same store or another store on the same canister. Strong references remain store-local. [#49 Support Explorer navigation for historical IDs](https://github.com/dragginzgame/ic-db/issues/49).
+
 ## [0.49.0] - 2026-11-30
 
 ### 🔄 Changed

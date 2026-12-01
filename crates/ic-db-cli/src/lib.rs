@@ -244,8 +244,10 @@ pub struct ReferenceView {
     pub target_entity: String,
     /// Scalar primary-key field on that entity.
     pub target_field: String,
-    /// Supporting index name.
-    pub index: String,
+    /// Reverse lookup used by strong references.
+    pub index: Option<String>,
+    /// Stable target store key for a weak reference within this canister.
+    pub weak_store: Option<String>,
     /// Referencing scalar member for a directly embedded record.
     pub member: Option<String>,
 }

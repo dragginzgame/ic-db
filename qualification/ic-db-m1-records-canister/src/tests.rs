@@ -32,7 +32,7 @@ fn inspection_exposes_the_embedded_source_and_named_lookup() {
     assert_eq!(relation.member.as_deref(), Some("entry"));
     assert_eq!(relation.target_entity, "Entry");
     assert_eq!(relation.target_field, "id");
-    assert_eq!(relation.index, "lookup");
+    assert_eq!(relation.index.as_deref(), Some("lookup"));
     let row = Owner::insert().id(1).details(Details { entry: 2 });
     let _ = ic_db::Batch::new().insert_input(row).unwrap();
 }
@@ -65,7 +65,10 @@ fn inspection_preserves_compound_identity_order_and_reference_target() {
     let relation = wallet.reference.as_ref().unwrap();
     assert_eq!(relation.target_entity, "Entry");
     assert_eq!(relation.target_field, "id");
-    assert_eq!(relation.index, "Primary key (wallet, project)");
+    assert_eq!(
+        relation.index.as_deref(),
+        Some("Primary key (wallet, project)")
+    );
     let view = inspect(Receipt::SCHEMA);
     assert_eq!(view.indexes[0].reference.as_deref(), Some("Membership"));
     assert_eq!(view.indexes[0].fields, ["owner", "project"]);

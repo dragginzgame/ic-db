@@ -241,8 +241,7 @@ fn single_store_root_reopens_its_original_key_and_row() {
 fn namespace_qualifies_storage_inspection_and_typed_references() {
     use ic_db::Error;
     use ic_db_schema_owner_producer::model::{
-        AuditEvent, AuditStore, Revision, reviews::AuditEvent as Review,
-        revisions::AuditEvent as Source,
+        AuditEvent, AuditStore, Revision, editor, generation,
     };
 
     let compiled = AuditStore::compiled();
@@ -251,9 +250,15 @@ fn namespace_qualifies_storage_inspection_and_typed_references() {
         assert_eq!(view.entities.len(), 1);
         assert_eq!(view.entities[0].name, name);
     }
-    assert!(compiled.describe(Some("revisions.AuditEvent")).is_err());
-    assert!(Schema::new(&[Review::SCHEMA, AuditEvent::SCHEMA]).is_err());
-    assert!(Schema::new(&[Source::SCHEMA, Source::SCHEMA]).is_err());
+    assert!(compiled.describe(Some("generation.AuditEvent")).is_err());
+    assert!(Schema::new(&[editor::AuditEvent::SCHEMA, AuditEvent::SCHEMA]).is_err());
+    assert!(
+        Schema::new(&[
+            generation::AuditEvent::SCHEMA,
+            generation::AuditEvent::SCHEMA
+        ])
+        .is_err()
+    );
 
     let fixture = Fixture::new("probe.audit.v1");
     let mut db = fixture.create(compiled, [4; 16]).unwrap();
@@ -262,12 +267,14 @@ fn namespace_qualifies_storage_inspection_and_typed_references() {
         .insert_input(AuditEvent::insert().id(1).revision(Revision(9)))
         .unwrap();
     batch
-        .insert_input(Review::insert().id(1).source_id(1))
+        .insert_input(editor::AuditEvent::insert().id(1).source_id(1))
         .unwrap();
-    batch.insert_input(Source::insert().id(1)).unwrap();
+    batch
+        .insert_input(generation::AuditEvent::insert().id(1))
+        .unwrap();
     db.commit(batch).unwrap();
     let mut blocked = Batch::new();
-    blocked.delete::<Source>(1).unwrap();
+    blocked.delete::<generation::AuditEvent>(1).unwrap();
     assert!(matches!(db.commit(blocked), Err(Error::ReferenceViolation)));
     let mut allowed = Batch::new();
     allowed.delete::<AuditEvent>(1).unwrap();
@@ -276,16 +283,20 @@ fn namespace_qualifies_storage_inspection_and_typed_references() {
     let db = fixture.open(AuditStore::compiled()).unwrap();
     assert!(db.get::<AuditEvent>(1).unwrap().is_none());
     assert_eq!(
-        db.query::<Review>().try_one().unwrap().unwrap().source_id,
+        db.query::<editor::AuditEvent>()
+            .try_one()
+            .unwrap()
+            .unwrap()
+            .source_id,
         1
     );
-    assert!(db.get::<Source>(1).unwrap().is_some());
+    assert!(db.get::<generation::AuditEvent>(1).unwrap().is_some());
 }
 
 #[test]
 fn changing_a_populated_entity_namespace_requires_a_schema_transition() {
     use ic_db::{EntitySchema, Error};
-    use ic_db_schema_owner_producer::model::revisions::AuditEvent;
+    use ic_db_schema_owner_producer::model::generation::AuditEvent;
 
     static QUALIFIED: EntitySchema = EntitySchema {
         name: "Editor.AuditEvent",
@@ -314,4 +325,60 @@ fn changing_a_populated_entity_namespace_requires_a_schema_transition() {
             .id,
         42
     );
+}
+
+#[test]
+fn weak_history_survives_absent_targets_and_atomic_deletion() {
+    use ic_db_schema_owner_producer::model::{AuditStore, generation::AuditEvent, history};
+    // Weak annotations describe existing bytes and need no target store at open.
+    let annotated = history::User::SCHEMA;
+    let plain_fields = annotated
+        .fields
+        .iter()
+        .map(|field| ic_db::FieldSchema {
+            weak_reference: None,
+            ..*field
+        })
+        .collect::<Vec<_>>()
+        .leak();
+    let plain = Box::leak(Box::new(ic_db::EntitySchema {
+        fields: plain_fields,
+        ..*annotated
+    }));
+    assert_eq!(
+        Schema::new(&[plain]).unwrap().fingerprint(),
+        Schema::new(&[annotated]).unwrap().fingerprint()
+    );
+
+    let fixture = Fixture::new("probe.audit.v1");
+    let mut db = fixture.create(AuditStore::compiled(), [6; 16]).unwrap();
+    let mut seed = Batch::new();
+    seed.insert(&AuditEvent { id: 1 }).unwrap();
+    db.commit(seed).unwrap();
+    let mut merge = Batch::new();
+    merge.delete::<AuditEvent>(1).unwrap();
+    merge
+        .insert(&history::User {
+            id: 1,
+            user_id: 44,
+            event_id: Some(1),
+            user_ids: vec![44, 45],
+            items: vec![history::Item { user_id: 46 }],
+        })
+        .unwrap();
+    db.commit(merge).unwrap();
+    drop(db);
+    let db = fixture.open(AuditStore::compiled()).unwrap();
+    assert!(db.get::<AuditEvent>(1).unwrap().is_none());
+    let receipt = db.get::<history::User>(1).unwrap().unwrap();
+    assert_eq!(
+        (
+            receipt.user_id,
+            receipt.event_id,
+            receipt.user_ids,
+            receipt.items[0].user_id
+        ),
+        (44, Some(1), vec![44, 45], 46)
+    );
+    assert!(history::User::SCHEMA.indexes.is_empty());
 }

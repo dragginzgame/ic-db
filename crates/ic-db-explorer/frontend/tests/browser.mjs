@@ -216,6 +216,13 @@ try {
   }
   assert.equal(await countRows("RpgStore", "Character"), 58);
   assert.equal(await countRows("RpgStore", "Grid"), 400);
+  await page.getByRole("button", { name: /^Visit / }).click();
+  await records.getByRole("link", { name: "Grid 0", exact: true }).click();
+  await records.locator("tbody tr").first().waitFor();
+  assert.equal(await records.locator("tbody tr").count(), 1);
+  await page.goBack();
+  await records.getByRole("link", { name: "Grid 4294967295", exact: true }).click();
+  await records.getByText("No current Grid with ID 4294967295.").waitFor();
   await store.selectOption("RecordsStore");
   await first.filter({ hasText: /^1$/ }).waitFor();
   console.log(

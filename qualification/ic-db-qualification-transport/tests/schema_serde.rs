@@ -4,7 +4,7 @@ use ic_db_cli::fixture_codec::{self, Direction};
 #[test]
 fn schema_reference_encodes_target_index_and_optional_member_in_order() {
     for (index, member) in [("entry_id,score", None), ("details.entry", Some("entry"))] {
-        let fields = ("Entry", "id", index, member);
+        let fields = ("Entry", "id", Some(index), None::<&str>, member);
         let bytes = fixture_codec::encode(&fields, 2, Direction::Response, 1024).unwrap();
         let named =
             fixture_codec::decode::<ic_db_cli::ReferenceView>(&bytes, 2, Direction::Response, 1024)
@@ -13,7 +13,8 @@ fn schema_reference_encodes_target_index_and_optional_member_in_order() {
             (
                 named.target_entity.as_str(),
                 named.target_field.as_str(),
-                named.index.as_str(),
+                named.index.as_deref(),
+                named.weak_store.as_deref(),
                 named.member.as_deref()
             ),
             fields

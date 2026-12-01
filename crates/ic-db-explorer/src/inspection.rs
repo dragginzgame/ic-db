@@ -39,30 +39,42 @@ pub(super) fn entity_view<'a>(
                 kind,
                 optional: field.optional,
                 info,
-                reference: field.reference.map(|reference| {
-                    let index = entity
-                        .indexes
-                        .iter()
-                        .find(|index| Some(index.id) == reference.index);
-                    let target = schema
-                        .entities()
-                        .iter()
-                        .find(|target| target.id == reference.entity)
-                        .unwrap();
-                    ReferenceView {
-                        target_entity: target.name.into(),
-                        target_field: target.primary_key[0].into(),
-                        index: if reference.index.is_none() {
-                            format!("Primary key ({})", entity.primary_key.join(", "))
-                        } else {
-                            index.map_or(field.name, |index| index.name).into()
-                        },
-                        member: index
-                            .and_then(|index| index.fields.first()?.split_once('.'))
-                            .filter(|(parent, _)| *parent == field.name)
-                            .map(|(_, member)| member.into()),
-                    }
-                }),
+                reference: field
+                    .reference
+                    .map(|reference| {
+                        let index = entity
+                            .indexes
+                            .iter()
+                            .find(|index| Some(index.id) == reference.index);
+                        let target = schema
+                            .entities()
+                            .iter()
+                            .find(|target| target.id == reference.entity)
+                            .unwrap();
+                        ReferenceView {
+                            target_entity: target.name.into(),
+                            target_field: target.primary_key[0].into(),
+                            index: Some(if reference.index.is_none() {
+                                format!("Primary key ({})", entity.primary_key.join(", "))
+                            } else {
+                                index.map_or(field.name, |index| index.name).into()
+                            }),
+                            weak_store: None,
+                            member: index
+                                .and_then(|index| index.fields.first()?.split_once('.'))
+                                .filter(|(parent, _)| *parent == field.name)
+                                .map(|(_, member)| member.into()),
+                        }
+                    })
+                    .or_else(|| {
+                        field.weak_reference.map(|weak| ReferenceView {
+                            target_entity: weak.entity.into(),
+                            target_field: weak.key.0.into(),
+                            index: None,
+                            weak_store: Some(weak.store.into()),
+                            member: weak.member.map(str::to_owned),
+                        })
+                    }),
             }
         })
         .collect();

@@ -362,6 +362,7 @@ fn hand_authored_metadata_cannot_bypass_default_type_and_range_admission() {
     ] {
         let fields = Box::leak(Box::new([
             FieldSchema {
+                weak_reference: None,
                 name: "id",
                 value: FieldType::Nat64,
                 optional: false,
@@ -370,6 +371,7 @@ fn hand_authored_metadata_cannot_bypass_default_type_and_range_admission() {
                 managed: None,
             },
             FieldSchema {
+                weak_reference: None,
                 name: "value",
                 value: FieldType::Nat16,
                 optional: false,

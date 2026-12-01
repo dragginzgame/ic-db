@@ -205,7 +205,13 @@ async fn product_records_and_message_boundary() {
         String,
         bool,
         String,
-        Option<(String, String, String, Option<String>)>,
+        Option<(
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        )>,
     );
     type IndexView = (
         Option<String>,
@@ -288,7 +294,13 @@ async fn product_records_and_message_boundary() {
         "Nat64".into(),
         true,
         String::new(),
-        Some(("OptionalLink".into(), "id".into(), "next,id".into(), None))
+        Some((
+            "OptionalLink".into(),
+            "id".into(),
+            Some("next,id".into()),
+            None,
+            None
+        ))
     )));
     assert_eq!(entity("IdentityRow").0, "IdentityRow");
     assert!(
@@ -396,7 +408,13 @@ async fn product_records_and_message_boundary() {
                 "Nat64".into(),
                 false,
                 String::new(),
-                Some(("Entry".into(), "id".into(), "entry_id,score".into(), None))
+                Some((
+                    "Entry".into(),
+                    "id".into(),
+                    Some("entry_id,score".into()),
+                    None,
+                    None
+                ))
             ),
             ("id".into(), "Nat64".into(), false, String::new(), None),
             (

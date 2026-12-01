@@ -122,6 +122,7 @@ pub use named_schema::{
 pub use primary::{Id, PrimaryKey};
 pub use schema::{
     EntitySchema, FieldSchema, FieldType, IndexSchema, ReferenceSchema, Schema, SchemaDescription,
+    WeakReferenceSchema,
 };
 pub use session::{DatabaseSession, InsertOutcome, QuerySession, UniqueKey};
 #[cfg(feature = "explain")]
@@ -403,6 +404,8 @@ pub mod __private {
     pub use serde;
     /// Independent of the descriptor so references can form cycles.
     pub trait ReferenceTarget {
+        /// Scalar key independent of the target descriptor, including for cycles.
+        const SCALAR_KEY: Option<(&'static str, crate::FieldType)>;
         /// Schema-authored logical name of the target entity.
         const NAME: &'static str;
     }

@@ -164,6 +164,21 @@ pub struct FieldSchema {
     pub optional: bool,
     /// Present targets must exist. Surviving dependents restrict target deletion.
     pub reference: Option<ReferenceSchema>,
+    /// Inspection-only target, with no write constraint or reverse entries.
+    pub weak_reference: Option<&'static WeakReferenceSchema>,
+}
+
+/// Store-qualified target of a weak reference within the same canister.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct WeakReferenceSchema {
+    /// Stable allocation key of the target store.
+    pub store: &'static str,
+    /// Qualified entity name within the target store.
+    pub entity: &'static str,
+    /// Target primary-key name and scalar type.
+    pub key: (&'static str, FieldType),
+    /// Direct record member, optionally inside a bounded list.
+    pub member: Option<&'static str>,
 }
 
 /// A required or optional typed reference with a bounded reverse lookup.
@@ -654,6 +669,28 @@ impl Schema {
                     field.reference.is_some(),
                 )?;
                 types.include(field.value)?;
+                if let Some(weak) = field.weak_reference {
+                    let item = match field.value {
+                        FieldType::List { item, .. } => *item,
+                        scalar => scalar,
+                    };
+                    let source = match weak.member {
+                        Some(member) => {
+                            crate::member::RecordMember::resolve(item, member)
+                                .map_err(|_| Error::InvalidSchema)?
+                                .field()
+                                .value
+                        }
+                        None => item,
+                    };
+                    if field.reference.is_some()
+                        || field.managed.is_some()
+                        || !crate::primary::KeyComponent::supports(source)
+                        || source != weak.key.1
+                    {
+                        return Err(Error::InvalidSchema.into());
+                    }
+                }
                 if let Some(reference) = field.reference {
                     let (source, reverse_name) =
                         if let FieldType::List { max_items, .. } = field.value {

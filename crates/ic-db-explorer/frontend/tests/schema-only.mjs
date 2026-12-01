@@ -32,7 +32,7 @@ try {
   );
   await page.getByText("Primary key", { exact: true }).waitFor();
   await page.getByRole("heading", { name: "Indexes" }).waitFor();
-  await page.getByText("Named types (1)").click();
+  await page.getByText("Named types (2)").click();
   await page.getByRole("heading", { name: "Revision · Newtype" }).waitFor();
   await select.selectOption("Shard/probe.shard.v1");
   await page
@@ -59,6 +59,15 @@ try {
   await page.getByRole("link", { name: "Editor.AuditEvent.source_id" }).waitFor();
   await page.getByRole("searchbox", { name: "Filter entities" }).fill("Generation.AuditEvent");
   assert.equal(await page.getByRole("navigation", { name: "Entities" }).getByRole("button").count(), 1);
+  await page.getByRole("searchbox", { name: "Filter entities" }).fill("");
+  await page.getByRole("button", { name: /^User / }).click();
+  const weak = page.getByRole("region", { name: "Schema", exact: true }).getByRole("row")
+    .filter({ has: page.getByRole("rowheader", { name: "user_id", exact: true }) });
+  await weak.getByRole("link", { name: "User.id", exact: true }).click();
+  await page.getByRole("heading", { name: "User", exact: true }).waitFor();
+  assert.equal(await select.inputValue(), "Hub/probe.account.v1");
+  await page.goBack();
+  await weak.waitFor();
   const stale = new URL(page.url());
   stale.searchParams.set("entity", "Old.AuditEvent");
   await page.goto(stale.href);

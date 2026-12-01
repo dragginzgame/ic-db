@@ -417,6 +417,7 @@ impl TypeGraph {
                     }
                     for field in *fields {
                         if field.reference.is_some()
+                            || field.weak_reference.is_some()
                             || field.default.is_some()
                             || field.managed.is_some()
                         {

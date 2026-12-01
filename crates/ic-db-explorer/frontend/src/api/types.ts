@@ -3,7 +3,7 @@ export interface Field {
   type: string;
   optional: boolean;
   info: string;
-  reference?: { target_entity: string; target_field: string; index: string; member?: string | null } | null;
+  reference?: { target_entity: string; target_field: string; index: string | null; weak_store: string | null; member?: string | null } | null;
 }
 export interface Entity {
   name: string;

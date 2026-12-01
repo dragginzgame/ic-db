@@ -80,3 +80,14 @@ pub struct Character {}
     )
 )]
 pub struct Grid {}
+
+/// Historical visit to a map cell, including cells retired from the map.
+#[entity(
+    store = RpgStore,
+    pk(field = "id"),
+    fields(
+        field(name = "id", value(item(prim = "Nat32"))),
+        field(name = "grid_id", value(item(prim = "Nat32")), references(entity = "Grid", weak))
+    )
+)]
+pub struct Visit {}

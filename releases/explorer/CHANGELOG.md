@@ -1,5 +1,11 @@
 # IC DB Explorer changelog
 
+## [0.7.0] - Unreleased
+
+### ✨ Added
+
+- Weak reference links select the target store and entity. The RPG visit fixture retains live and retired map cell IDs. [#49 Support Explorer navigation for historical IDs](https://github.com/dragginzgame/ic-db/issues/49).
+
 ## [0.6.0] - 2026-11-30
 
 ### 🔄 Changed

@@ -352,6 +352,16 @@ identity. Qualifying an existing bare entity changes its identity and requires
 a schema transition. An existing logical name of the form `A.B` can retain
 its identity by declaring namespace `A` and local name `B`.
 
+Strong references belong to a single store's atomic commit. Weak references
+identify historical IDs across stores of the same canister. The schema owner
+checks the Rust canister type and validates the source scalar against the
+target's primary-key type at admission, including a direct member inside a
+bounded list. Weak metadata carries the stable store key and qualified target
+entity for inspection. It creates no reverse entries, opens no target store,
+and contributes no bytes to the durable fingerprint. The bounded list values
+remain ordinary stored data. Strong references continue to participate in
+validation, migration and fingerprinting.
+
 Full logical names define the contract. A const FNV-1a/32 of each name supplies
 compact internal storage handles; admission rejects collisions among entities or
 among one entity's indexes. Handles never substitute for full-name admission,

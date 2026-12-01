@@ -1245,6 +1245,13 @@ Omit the option for a root entity such as `Bookmark`. The optional `name`
 overrides the local entity name. Each component must be nonempty and free of
 dots, and the full name including the separator must fit in 64 UTF-8 bytes.
 
+Use a singular domain name for both the Rust module (`generator`) and the
+schema namespace (`Generator`). Name the Rust type for the entity within that
+domain. For `Generator.Bookmark`, declare `Bookmark` and expose it as
+`generator::Bookmark`. When a caller uses two types named `Bookmark`, qualify
+them with their module paths. For a hard cut from `GeneratorBookmark`, update
+callers to the new path and remove the old spelling.
+
 Group declarations by the domain that owns them. Usually the first domain
 module under the model root supplies the namespace by convention. Both
 `model/generator/bookmark.rs` and `model/generator/other/rule.rs` would
@@ -1254,6 +1261,22 @@ name-based lookups. Typed queries and relations continue to use the Rust type.
 Adding or changing a namespace on an existing entity requires the same explicit
 transition as renaming it. The [schema-owner fixture](qualification/experiments/schema-owner/producer/src/model/mod.rs)
 declares a relation between two namespaces in one store.
+
+A strong `references(entity = "Holding")` requires both entities to belong
+to the same store. For a historical ID, declare
+`references(entity = "Holding", weak)`. A weak reference may target another
+store on the **same canister**. The Rust target type supplies its store,
+qualified entity name and scalar primary-key type. Writes retain the ID even
+if the target never existed or has since been deleted. No reverse index or
+target read is required. Choose non-reused IDs when retaining history.
+
+Weak references support required and optional scalar IDs, bounded lists of IDs,
+and a direct scalar member of a record or a bounded list of records. For the
+last form use `references(member = "holding_id", entity = "Holding", weak)`
+on the enclosing entity field. A compound target key and a remote canister
+instance are outside this contract. Weak annotations alone can be added to
+existing fields without migrating rows. Converting an existing strong
+reference changes the stored integrity contract and requires a transition.
 
 Use the `_id` suffix for a scalar field that stores another entity’s ID,
 including an optional field or an embedded record member. Name it for the

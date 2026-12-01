@@ -48,7 +48,10 @@ use field::Field;
 /// For example, with `pk(fields = ["parent_id", "child_id"])`, the `parent_id` field
 /// can declare `references(entity = "Parent")` without a secondary index. Other scalar
 /// references select the sole eligible leading secondary index, or use `index = "name"`.
-/// List references maintain their own reverse entries and accept a combined bound of 32 items
+/// Strong references are store-local. Add `weak` for an inspection-only ID in this store
+/// or another store belonging to the same canister. Weak references accept an absent target
+/// and require no index. A weak member may also live in each item of a bounded record list.
+/// Strong list references maintain their own reverse entries and accept a combined bound of 32 items
 /// per entity. Use `max_row_bytes` to set this entity’s encoded row budget (default 4096, maximum 32768).
 /// `None` has no target; every `Some(id)` requires that target in the final batch state.
 /// `entity = "path::Target"` lets Rust resolve an entity type (including imports
@@ -179,7 +182,7 @@ impl Index {
                 once(&mut index_name, text(&part)?, &part)?;
             } else if part.path().is_ident("references") {
                 let target = field::parse_reference(&part)?;
-                if target.index.is_some() || target.member.is_some() {
+                if target.weak || target.index.is_some() || target.member.is_some() {
                     return Err(syn::Error::new_spanned(
                         part,
                         "a compound reference names its target entity",
@@ -508,6 +511,7 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
         .collect::<syn::Result<_>>()?;
     let field_constants = field_constants(&authored, &item.ident)?;
     let auto_increment = auto_increment.is_some();
+    let mut scalar_key = quote!(None);
     let mut components = Vec::new();
     for component in &primary {
         let (field, id) = authored.iter().zip(&field_ids)
@@ -525,6 +529,10 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             return Err(fail(
                 "auto_increment requires a primitive Nat32 or Nat64 primary key",
             ));
+        }
+        if primary.len() == 1 {
+            let kind = field.type_description();
+            scalar_key = quote!(Some((#component, #kind)));
         }
         components.push((id, field.rust_type()));
     }
@@ -578,6 +586,9 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     let mut encoded_indexes = Vec::new();
     for field in &mut authored {
         if let Some(reference) = &mut field.reference {
+            if reference.weak {
+                continue;
+            }
             let selected = &mut reference.index;
             if field.many.is_some() {
                 if selected.is_some() {
@@ -815,12 +826,19 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     let max_row_bytes = max_row_bytes.unwrap_or(4096);
     let membership = membership(name);
     let reference_checks = authored.iter().filter_map(|field| {
-        let target = &field.reference.as_ref()?.target;
+        let reference = field.reference.as_ref()?;
+        let target = &reference.target;
+        if reference.weak {
+            return Some(quote! {
+                { fn same_canister<S: ::ic_db::Store<Canister = <#store as ::ic_db::Store>::Canister>>() {}
+                  let _ = same_canister::<<#target as ::ic_db::Entity>::Store>; }
+            });
+        }
         Some(quote! {
             { fn same_store<T: ::ic_db::Entity<Store = #store>>() {} let _ = same_store::<#target>; }
         })
     });
-    let list_links = named_fields().filter(|(f, _)| f.reference.is_some() && f.many.is_some()).map(|(f, ident)| {
+    let list_links = named_fields().filter(|(f, _)| f.reference.as_ref().is_some_and(|r| !r.weak) && f.many.is_some()).map(|(f, ident)| {
         let logical = &f.name;
         let items = if f.optional { quote!(row.#ident.iter().flatten()) } else { quote!(row.#ident.iter()) };
         quote!(links.extend(#items.map(|key| (::ic_db::__private::handle(#logical), ::ic_db::PrimaryKey::into_row_key(*key))));)
@@ -904,6 +922,7 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
 
         impl ::ic_db::__private::ReferenceTarget for #name {
             const NAME: &'static str = #logical_name;
+            const SCALAR_KEY: Option<(&'static str, ::ic_db::FieldType)> = #scalar_key;
         }
 
         #membership

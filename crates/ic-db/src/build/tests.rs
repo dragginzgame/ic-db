@@ -19,6 +19,7 @@ static PARENT: EntitySchema = EntitySchema {
     id: crate::schema::handle("Parent"),
     name: "Parent",
     fields: &[FieldSchema {
+        weak_reference: None,
         default: None,
         managed: None,
         name: "id",
@@ -36,6 +37,7 @@ static CHILD: EntitySchema = EntitySchema {
     name: "Child",
     fields: &[
         FieldSchema {
+            weak_reference: None,
             default: None,
             managed: None,
             name: "id",
@@ -44,6 +46,7 @@ static CHILD: EntitySchema = EntitySchema {
             reference: None,
         },
         FieldSchema {
+            weak_reference: None,
             default: None,
             managed: None,
             name: "parent",
