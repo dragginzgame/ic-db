@@ -19,10 +19,11 @@ pub(crate) use query::QuerySource;
 #[cfg(feature = "explain")]
 pub use query::explain;
 pub use query::{
-    Aggregate, AggregateJobs, Column, Comparison, GetMany, GroupCount, GroupCursor, GroupOrder,
-    GroupPage, GroupSummaries, GroupSummary, GroupSummaryPage, GroupValue, JobHandle, JobOutcome,
-    JobStep, OrderTerm, Query, QueryCursor, QueryOperand, QueryPage, SelectColumns,
-    SelectedGetMany, SelectedQuery, Selection, SortDirection, SummaryMeasure,
+    Aggregate, AggregateJobs, BrowseEntity, BrowseFrom, BrowsePage, BrowseValue, Column,
+    Comparison, GetMany, GroupCount, GroupCursor, GroupOrder, GroupPage, GroupSummaries,
+    GroupSummary, GroupSummaryPage, GroupValue, JobHandle, JobOutcome, JobStep, OrderTerm, Query,
+    QueryCursor, QueryOperand, QueryPage, SelectColumns, SelectedGetMany, SelectedQuery, Selection,
+    SortDirection, SummaryMeasure,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1136,10 +1137,11 @@ impl<M: Memory> Database<M> {
         }
         if skip_insert {
             // No candidate row will be published to satisfy its own references.
-            self.validate_references(&required, &deleted, &removes, &BTreeMap::new())?;
+            self.validate_required_targets(&required, &removes, &BTreeMap::new())?;
             return Ok(None);
         }
-        self.validate_references(&required, &deleted, &removes, &writes)?;
+        self.validate_required_targets(&required, &removes, &writes)?;
+        self.validate_deleted_targets(&deleted, &removes)?;
         for (entity, pending) in entities {
             if let Some(state) = pending.finish()? {
                 writes.insert(entity_state_key(entity), state.encode());
@@ -1150,10 +1152,9 @@ impl<M: Memory> Database<M> {
 
     // Reuse the prepared final rows and ordinary index changes. No durable
     // relationship catalog or second mutation executor is involved.
-    fn validate_references(
+    fn validate_required_targets(
         &self,
         required: &BTreeSet<(u32, RowKey)>,
-        deleted: &[(u32, RowKey)],
         removes: &BTreeSet<StoreKey>,
         writes: &BTreeMap<StoreKey, Vec<u8>>,
     ) -> Result<(), Error> {
@@ -1167,6 +1168,14 @@ impl<M: Memory> Database<M> {
             }
             validate_reference_target(&self.map, &self.schema, entity, id)?;
         }
+        Ok(())
+    }
+
+    fn validate_deleted_targets(
+        &self,
+        deleted: &[(u32, RowKey)],
+        removes: &BTreeSet<StoreKey>,
+    ) -> Result<(), Error> {
         // A lower-bound seek proves the gap before its first physical key is empty.
         // Keep one such gap only for this immutable preparation pass.
         let mut gap: Option<(StoreKey, Option<StoreKey>)> = None;

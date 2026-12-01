@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { Entity, Field, Page, Schema } from "./api/types";
+import { BrowseData } from "./components/BrowseData";
+import {fixtureRead, type ExplorerHost} from "./api/browse";
 import { Pane } from "./components/Pane";
 import { TableList } from "./components/TableList";
 import "./index.css";
 import { EntityLink, navigate, selectionUrl, useSelection } from "./navigation";
 
-import { records, read, cursorHex } from "./api/records";
+import { readDocumentPage, read, cursorHex } from "./api/records";
 import { RelatedRecords, type Relation } from "./components/RelatedRecords";
 
 // Fixture pages carry exact millisecond counts as decimal strings.
@@ -105,45 +107,12 @@ function EntityTables({ entity, store, lookup }: { entity: Entity; store: string
     });
     if (cursor !== null) params.set("after", cursor);
     const request = documents
-      ? records.document
-          .findMany({
-            take: 2,
-            after: cursor,
-            include: includeEntry
-              ? { entry: { select: { category: true, amount: true } } }
-              : undefined,
-            signal: controller.signal,
-          })
-          .then((result) => {
-            const fields = [
-              "id",
-              "entry_id",
-              "title",
-              "note",
-              "published",
-              "score",
-              "previous_score",
-              "priority",
-            ] as const;
-            return {
-              page: {
-                columns: [
-                  ...fields,
-                  ...(includeEntry ? ["entry.category", "entry.amount"] : []),
-                ],
-                rows: result.rows.map((row) => [
-                  ...fields.map((f) => String(row[f] ?? "—")),
-                  ...(row.entry ? [row.entry.category, row.entry.amount] : []),
-                ]),
-                next: result.next,
-              },
-            };
-          })
-      : read<{ page: Page }>(`/api/records?${params}`, controller.signal);
+      ? readDocumentPage(cursor, includeEntry, controller.signal)
+      : read<{ page: Page }>(`/api/records?${params}`, controller.signal).then(({ page }) => page);
     request
-      .then((result) => {
+      .then((page) => {
         if (!controller.signal.aborted) {
-          setPage(result.page);
+          setPage(page);
           setLoading(false);
         }
       })
@@ -374,7 +343,7 @@ function schemaRelations(entities: Entity[]) {
         field: index.fields.join(", "),
         weakStore: null,
         targetEntity: index.reference,
-        target: `${index.reference}.(${keys.get(index.reference)!.join(", ")})`,
+        target: `${index.reference}.(${keys.get(index.reference)?.join(", ") ?? "key"})`,
         index: index.name,
       }];
     }),
@@ -383,8 +352,9 @@ function schemaRelations(entities: Entity[]) {
 
 function StoreView({
   store,
-  selected,
+  selected, canister, catalog, readPage, exposedStores,
 }: {
+  exposedStores?:ExplorerHost["canisters"][number]["stores"]; canister?:string; catalog?:Schema; readPage?:ExplorerHost["readPage"];
   store: string;
   selected: string | null;
 }) {
@@ -392,6 +362,7 @@ function StoreView({
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
+    if(catalog){setSchema(catalog);return;}
     read<Schema>(
       `/api/schema?store=${encodeURIComponent(store)}`,
       controller.signal,
@@ -403,7 +374,7 @@ function StoreView({
         if (!controller.signal.aborted) setError(e.message);
       });
     return () => controller.abort();
-  }, [store]);
+  }, [store,catalog]);
   const entity = selected === null
     ? schema?.entities.find((item) => item.name === "Entry") ?? schema?.entities[0]
     : schema?.entities.find((item) => item.name === selected);
@@ -415,7 +386,15 @@ function StoreView({
       referenceStore(store, ref.weakStore) === store
     ) },
   ];
-  const lookup = useSelection().get("lookup");
+  const selection = useSelection();
+  const lookup = selection.get("lookup");
+  const data = selection.get("view")==="data";
+  const browse = readPage ?? (schema?.schema_only ? undefined : fixtureRead);
+  function view(data:boolean){
+    const url=selectionUrl(store,entity?.name);
+    if(data)url.searchParams.set("view","data");else url.searchParams.delete("view");
+    navigate(url);
+  }
   return (
     <>
       {error ? (
@@ -437,7 +416,17 @@ function StoreView({
             {entity ? (
               <>
                 <h1>{entity.name}</h1>
-                {schema.schema_only ? (
+                {browse && <nav aria-label="Entity view"><button aria-pressed={!data} onClick={()=>view(false)}>{(catalog||schema.schema_only)?"Schema":"Overview"}</button> <button aria-pressed={data} onClick={()=>view(true)}>Data</button></nav>}
+                {data && browse ? <BrowseData key={JSON.stringify([canister,store,entity.name,lookup])} canister={canister??"fixture"} store={store} entity={entity} lookup={lookup} readPage={browse}
+                    fingerprint={schema.schema_fingerprint??cursorHex(schema.status?.schema??[])}
+                    targetStore={(weak,target)=>{
+                      if(exposedStores){
+                        const key=weak??store;
+                        return exposedStores.find(s=>s.key===key)?.schema.entities.some(e=>e.name===target)?key:null;
+                      }
+                      return !weak?store:weak==="m1.rpg.v1"?"RpgStore":weak==="m1.records.v1"?"RecordsStore":null;
+                    }}/>
+                 : (catalog || schema.schema_only) ? (
                   <section aria-label="Schema">
                     <h2>Schema</h2>
                     <div className="scroll">
@@ -545,6 +534,19 @@ function StoreView({
   );
 }
 
+function HostedApp({host}:{host:ExplorerHost}){
+  const selection=useSelection();
+  const canister=host.canisters.find(c=>c.id===selection.get("canister"))??host.canisters[0];
+  const store=canister?.stores.find(s=>s.key===selection.get("store"))??canister?.stores[0];
+  function select(id:string,key?:string){
+    const url=new URL(location.href);url.searchParams.set("canister",id);
+    for(const name of ["lookup","entity","store"])url.searchParams.delete(name);
+    if(key)url.searchParams.set("store",key);navigate(url);
+  }
+  return <><header><h1>IC DB Explorer</h1><label>Canister <select value={canister?.id??""} onChange={e=>select(e.target.value)}>{host.canisters.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</select></label>
+    {canister&&<label>Store <select value={store?.key??""} onChange={e=>select(canister.id,e.target.value)}>{canister.stores.map(s=><option key={s.key}>{s.key}</option>)}</select></label>}</header>
+    {canister && store?<StoreView key={JSON.stringify([canister.id,store.key])} canister={canister.id} store={store.key} catalog={store.schema} exposedStores={canister.stores} selected={selection.get("entity")} readPage={host.readPage}/>:<p>No exposed stores.</p>}</>;
+}
 function App() {
   const [stores, setStores] = useState<string[]>([]);
   const selection = useSelection();
@@ -596,4 +598,4 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(window.icDbExplorer?<HostedApp host={window.icDbExplorer}/>:<App />);

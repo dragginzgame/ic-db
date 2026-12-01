@@ -1,6 +1,6 @@
 //! Typed column selection at the boundary of the shared projection executor.
 
-use super::{Decoder, Entity, Error, Memory, Query, QueryPage, SingleResult, fetch_rows};
+use super::{Decoder, Entity, Error, Memory, Query, QueryPage, RowGoal, fetch_rows};
 use std::marker::PhantomData;
 
 /// A column of entity `E` whose stored value decodes to `T`.
@@ -142,7 +142,10 @@ impl<'a, E: Entity, M: Memory, S: Selection<E>> SelectedQuery<'a, E, M, S> {
     /// Returns the same errors as the unprojected complete collection and column selection.
     pub fn collect_bounded(self, max_rows: usize) -> Result<Vec<S::Output>, Error> {
         self.query
-            .collect_with(max_rows, |query| selected_page(query, &self.selection))
+            .terminal_page(RowGoal::Complete(max_rows), |query| {
+                selected_page(query, &self.selection)
+            })
+            .map(|page| page.rows)
     }
 
     /// Return the first selected value in query order.
@@ -150,9 +153,11 @@ impl<'a, E: Entity, M: Memory, S: Selection<E>> SelectedQuery<'a, E, M, S> {
     /// Returns `Limit` if the work budget ends before a match or proven exhaustion.
     /// Ordinary selection and query errors apply.
     pub fn first(self) -> Result<Option<S::Output>, Error> {
-        self.query.single_with(SingleResult::First, |query| {
-            selected_page(query, &self.selection)
-        })
+        self.query
+            .terminal_page(RowGoal::First, |query| {
+                selected_page(query, &self.selection)
+            })
+            .map(|mut page| page.rows.pop())
     }
 
     /// Return the sole selected result, or `None` on a proven miss.
@@ -160,9 +165,9 @@ impl<'a, E: Entity, M: Memory, S: Selection<E>> SelectedQuery<'a, E, M, S> {
     /// A second match returns `MultipleMatches`; an inconclusive scan returns
     /// `Limit`. A continuation is refused. Ordinary selection and query errors apply.
     pub fn try_one(self) -> Result<Option<S::Output>, Error> {
-        self.query.single_with(SingleResult::Only, |query| {
-            selected_page(query, &self.selection)
-        })
+        self.query
+            .terminal_page(RowGoal::Only, |query| selected_page(query, &self.selection))
+            .map(|mut page| page.rows.pop())
     }
 }
 

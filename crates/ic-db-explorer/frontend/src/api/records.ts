@@ -1,3 +1,5 @@
+import type { Page } from "./types";
+
 // 64-bit integers cross JSON as decimal strings. Optional database fields retain null.
 export interface EntryRow {
   id: string;
@@ -86,4 +88,29 @@ export const records = {
 };
 export function cursorHex(bytes: number[]) {
   return bytes.map((n) => n.toString(16).padStart(2, "0")).join("");
+}
+
+const documentColumns = [
+  "id", "entry_id", "title", "note", "published", "score", "previous_score", "priority",
+] as const satisfies readonly (keyof DocumentRow)[];
+
+export async function readDocumentPage(
+  after: string | null,
+  includeEntry: boolean,
+  signal: AbortSignal,
+): Promise<Page> {
+  const { rows, next } = await records.document.findMany({
+    take: 2,
+    after,
+    include: includeEntry ? { entry: { select: { category: true, amount: true } } } : undefined,
+    signal,
+  });
+  return {
+    columns: [...documentColumns, ...(includeEntry ? ["entry.category", "entry.amount"] : [])],
+    rows: rows.map((row) => [
+      ...documentColumns.map((field) => String(row[field] ?? "—")),
+      ...(row.entry ? [row.entry.category, row.entry.amount] : []),
+    ]),
+    next,
+  };
 }

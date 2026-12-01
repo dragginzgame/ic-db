@@ -181,7 +181,7 @@ pub(super) fn select<'a>(
     }
     // For try_one, any second owner proves multiplicity and the sole owner
     // is independent of order. DISTINCT may still need to compare owners.
-    if request.single_result_probe == Some(super::SingleResult::Only) && !request.distinct {
+    if request.terminal == Some(super::RowGoal::Only) && !request.distinct {
         return Ok(Path::Filtered { sort: None });
     }
     // Every requested field has been admitted. Equal components contribute
@@ -277,19 +277,36 @@ struct CandidateRank<'a> {
     index_name: &'a str,
 }
 
+pub(super) struct FilteredPath<'a> {
+    // None retains the already admitted traversal, including an explicit index.
+    index: Option<IndexPath<'a>>,
+    pub keys_cover_predicates: bool,
+}
+
+impl<'a> FilteredPath<'a> {
+    pub fn apply_index(self, entity: &EntitySchema, plan: &mut super::Plan<'a>) {
+        if let Some(index) = self.index {
+            plan.use_index(entity, index);
+        }
+    }
+}
+
 /// Select a complete input range before reduction or sorting. Predicate coverage
 /// saves owner reads only when the terminal can consume keys alone.
 pub(super) fn select_filtered_path<'a>(
     entity: &'a EntitySchema,
     request: &Request<'_>,
-    plan: &mut super::Plan<'a>,
+    plan: &super::Plan<'a>,
     probe: Option<super::probe::MemberProbe>,
-) -> Result<bool, Error> {
+) -> Result<FilteredPath<'a>, Error> {
     if request.index.is_some() {
-        return Ok(plan.index.is_some()
-            && covers_keys(entity, request, plan, CoveragePath::Selected, &|field| {
-                fixed_prefix_value(entity, request, plan, field)
-            }));
+        return Ok(FilteredPath {
+            index: None,
+            keys_cover_predicates: plan.index.is_some()
+                && covers_keys(entity, request, plan, CoveragePath::Selected, &|field| {
+                    fixed_prefix_value(entity, request, plan, field)
+                }),
+        });
     }
     let primary = (entity.primary_key.len() == 1)
         .then(|| equality(entity, request, entity.primary_key[0]))
@@ -303,7 +320,10 @@ pub(super) fn select_filtered_path<'a>(
         },
         &|field| primary.filter(|_| entity.primary_key == [field]),
     ) {
-        return Ok(true);
+        return Ok(FilteredPath {
+            index: None,
+            keys_cover_predicates: true,
+        });
     }
     let exact_id = primary.is_some();
     let can_probe = probe.is_some();
@@ -328,9 +348,10 @@ pub(super) fn select_filtered_path<'a>(
         // The exact key proves exhaustion in one visit. If it also covers
         // every predicate, no other candidate can improve the work bound.
         if single_owner && covered {
-            plan.use_index(entity, path);
-
-            return Ok(true);
+            return Ok(FilteredPath {
+                index: Some(path),
+                keys_cover_predicates: true,
+            });
         }
         if !covered
             && (exact_id
@@ -362,13 +383,16 @@ pub(super) fn select_filtered_path<'a>(
             best = Some((score, (path, covered)));
         }
     }
-    if let Some((_, (path, covered))) = best {
-        plan.use_index(entity, path);
-
-        return Ok(covered);
-    }
-
-    Ok(false)
+    Ok(match best {
+        Some((_, (path, covered))) => FilteredPath {
+            index: Some(path),
+            keys_cover_predicates: covered,
+        },
+        None => FilteredPath {
+            index: None,
+            keys_cover_predicates: false,
+        },
+    })
 }
 
 #[derive(Clone, Copy)]

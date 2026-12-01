@@ -215,7 +215,10 @@ impl Plan<'_> {
         if let Some(mask) = self.projection {
             hash.update(b"projection\0");
             hash.update(mask.to_le_bytes());
-            if let Some(Projection::Columns(columns)) = projection {
+            if matches!(projection, Some(Projection::Browse(_))) {
+                hash.update(b"browse-v1");
+            }
+            if let Some(Projection::Columns(columns) | Projection::Browse(columns)) = projection {
                 hash.update(b"columns\0");
                 hash.update(columns);
             }

@@ -1,5 +1,19 @@
 # IC DB changelog
 
+## [0.50.3]
+
+### ✨ Added
+
+- Read a native page by store and entity name using a host-supplied field allowlist. Pages expose typed values, mark fields that exceed the byte budget and resume through the ordinary query cursor. Exact lookup accepts scalar and composite primary keys. [#51 — browse entity pages](https://github.com/dragginzgame/ic-db/issues/51).
+
+### 🔄 Changed
+
+- Bounded row reads share their limit and cursor checks across entity and projected results. Write preparation checks required targets and surviving dependents separately.
+
+### 🧪 Testing
+
+- The installed mixed-lifecycle fixture uses its own guarded read and write endpoints. Canic 0.293.0 supplies the optional status query for its source store. [Canic #161 — retire the bundled DB query/write mount](https://github.com/dragginzgame/canic/issues/161).
+
 ## [0.50.2] - 2026-12-01
 
 ### ✨ Added

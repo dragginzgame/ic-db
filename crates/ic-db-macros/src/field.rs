@@ -81,10 +81,13 @@ pub(super) struct Field {
     pub reference: Option<Reference>,
 }
 pub(super) struct Reference {
-    pub weak: bool,
+    pub kind: ReferenceKind,
     pub member: Option<String>,
     pub target: syn::Path,
-    pub index: Option<String>,
+}
+pub(super) enum ReferenceKind {
+    Strong { index: Option<String> },
+    Weak,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Management {
@@ -180,7 +183,9 @@ impl Field {
             ));
         }
         if let Some(member_ref) = reference.as_ref().filter(|r| r.member.is_some()) {
-            if (many.is_some() && !member_ref.weak) || !matches!(kind, Kind::Named(_, false)) {
+            if (many.is_some() && matches!(member_ref.kind, ReferenceKind::Strong { .. }))
+                || !matches!(kind, Kind::Named(_, false))
+            {
                 return Err(syn::Error::new_spanned(
                     meta,
                     "member reference requires one directly embedded named record",
@@ -296,23 +301,31 @@ impl Field {
                 quote!(Some(&#value))
             },
         );
-        let weak = self.reference.as_ref().filter(|r| r.weak).map_or_else(|| quote!(None), |r| {
-            let target = &r.target;
-            let member = r.member.as_ref().map_or_else(|| quote!(None), |m| quote!(Some(#m)));
-            quote!(Some(&::ic_db::WeakReferenceSchema {
-                store: <<#target as ::ic_db::Entity>::Store as ::ic_db::Store>::KEY,
-                entity: <#target as ::ic_db::__private::ReferenceTarget>::NAME,
-                key: match <#target as ::ic_db::__private::ReferenceTarget>::SCALAR_KEY {
-                    Some(key) => key, None => panic!("weak field reference requires a scalar target primary key"),
-                },
-                member: #member,
-            }))
-        });
-        let reference = match self.reference.as_ref().filter(|r| !r.weak) {
-            None => quote!(None),
+        let (reference, weak) = match &self.reference {
+            None => (quote!(None), quote!(None)),
+            Some(Reference {
+                kind: ReferenceKind::Weak,
+                target,
+                member,
+            }) => {
+                let member = member
+                    .as_ref()
+                    .map_or_else(|| quote!(None), |m| quote!(Some(#m)));
+                (
+                    quote!(None),
+                    quote!(Some(&::ic_db::WeakReferenceSchema {
+                        store: <<#target as ::ic_db::Entity>::Store as ::ic_db::Store>::KEY,
+                        entity: <#target as ::ic_db::__private::ReferenceTarget>::NAME,
+                        key: match <#target as ::ic_db::__private::ReferenceTarget>::SCALAR_KEY {
+                            Some(key) => key, None => panic!("weak field reference requires a scalar target primary key"),
+                        },
+                        member: #member,
+                    })),
+                )
+            }
             Some(Reference {
                 target: entity,
-                index,
+                kind: ReferenceKind::Strong { index },
                 ..
             }) => {
                 let index = index.as_ref().map_or_else(
@@ -320,11 +333,14 @@ impl Field {
                     |name| quote!(Some(::ic_db::__private::handle(#name))),
                 );
 
-                quote!(Some(::ic_db::ReferenceSchema {
-                    entity: ::ic_db::__private::handle(<#entity as ::ic_db::__private::ReferenceTarget>::NAME),
-                    entity_name: <#entity as ::ic_db::__private::ReferenceTarget>::NAME,
-                    index: #index
-                }))
+                (
+                    quote!(Some(::ic_db::ReferenceSchema {
+                        entity: ::ic_db::__private::handle(<#entity as ::ic_db::__private::ReferenceTarget>::NAME),
+                        entity_name: <#entity as ::ic_db::__private::ReferenceTarget>::NAME,
+                        index: #index
+                    })),
+                    quote!(None),
+                )
             }
         };
 
@@ -480,12 +496,15 @@ pub(super) fn parse_reference(part: &Meta) -> syn::Result<Reference> {
         ));
     }
     Ok(Reference {
-        weak: weak.is_some(),
+        kind: if weak.is_some() {
+            ReferenceKind::Weak
+        } else {
+            ReferenceKind::Strong { index }
+        },
         member,
         target: entity.ok_or_else(|| {
             syn::Error::new_spanned(part, "references requires an entity type path")
         })?,
-        index,
     })
 }
 

@@ -1510,6 +1510,44 @@ Select one entity when an endpoint has a smaller response budget. The embedding 
 owns response limits, authorization and transport. Counts read maintained metadata through
 an admitted database handle.
 
+### Browse rows locally
+
+A host with a `CanisterSession` can read native pages by stable store key and qualified
+entity name. Supply an allowlist from trusted application configuration on every call.
+Each entity lists its visible top-level fields. Selecting a record or collection exposes
+its contents. Include all primary-key components because the continuation carries the
+last traversal position.
+
+```rust,ignore
+use ic_db::{BrowseEntity, BrowseStore};
+
+let policy = [BrowseStore {
+    key: "probe.audit.v1",
+    entities: &[BrowseEntity { entity: "AuditEvent", fields: &["id", "revision"] }],
+}];
+let page = db.browse_page(&policy, "probe.audit.v1", "AuditEvent", None, 16, 4096)?;
+for row in page.rows() {
+    let values = row?;
+    // Values correspond to page.columns() in canonical schema order.
+}
+```
+
+For a single open `Database`, pass the entity allowlist directly. Both readers use
+ordinary primary-key order and return the store fingerprint and an optional cursor.
+The byte budget counts encoded visible fields and a four-byte omission bitmap per row.
+Fields that do not fit are returned as `BrowseValue::Truncated`. Primary-key components
+get priority, followed by other fields in canonical order. A budget below four bytes
+is refused. Retrying the same position with a larger budget can show more fields.
+Use `BrowseFrom::Key(&parts)` for an exact lookup, with every typed primary-key component
+in declaration order. A missing key returns an empty page.
+
+To browse installed data, the consumer supplies its existing database handle, a caller
+guard, a trusted exposure policy, optional tighter limits, and a host page with a
+signed transport and the matching compiled store catalog. The host chooses its agent
+and canister. The [Explorer integration guide](crates/ic-db-explorer/README.md#data-view-and-host-transport)
+describes the callback and local fixture adapter. The separate opt-in remote browse
+mount is tracked in [Canic #166](https://github.com/dragginzgame/canic/issues/166).
+
 ## Database console
 
 ```sh

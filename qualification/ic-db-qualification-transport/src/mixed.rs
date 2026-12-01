@@ -2,15 +2,15 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Wire method for the mounted mixed-history query endpoint.
-pub const QUERY: u64 = 242;
-/// Wire method for the mounted mixed-history write endpoint.
-pub const WRITE: u64 = 241;
+/// Name of the fixture-owned mixed-history query.
+pub const QUERY: &str = "mixed_read";
+/// Name of the fixture-owned mixed-history update.
+pub const WRITE: &str = "mixed_write";
 
 /// Entity, operation, key and two operands in a fixture batch.
 pub type Command = (u8, u8, u64, u64, u64);
 
-/// Authorized actions on the Canic update mount.
+/// Authorized actions on the fixture update.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum WriteRequest {
     /// Commit the commands to the selected schema.

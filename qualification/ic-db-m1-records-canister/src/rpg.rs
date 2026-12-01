@@ -46,7 +46,7 @@ fn seed<E: ic_db::Entity>(db: &mut Database, rows: &[E]) {
     }
 }
 
-fn open() -> Database {
+pub(super) fn open() -> Database {
     Database::open(memory(&runtime()), RpgStore::compiled()).unwrap()
 }
 

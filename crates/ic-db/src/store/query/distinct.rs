@@ -104,7 +104,12 @@ pub(super) fn admit(
     // With one possible output tuple, changing the order of matching owners
     // cannot change the projected result. A validated match proves existence.
     let varying = projected & !constants;
-    if request.single_result_probe.is_some() && request.cursor.is_none() && varying == 0 {
+    if matches!(
+        request.terminal,
+        Some(super::RowGoal::First | super::RowGoal::Only)
+    ) && request.cursor.is_none()
+        && varying == 0
+    {
         return Ok(Strategy::FirstMatch);
     }
     if constants & primary == primary {

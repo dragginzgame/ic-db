@@ -5,6 +5,7 @@ mod hooks;
 pub mod mixed;
 
 pub use hooks::*;
+pub use ic_db_cli::browse;
 pub use ic_db_cli::fixture_codec;
 pub use serde_bytes::ByteBuf;
 

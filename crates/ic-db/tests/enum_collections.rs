@@ -376,3 +376,38 @@ fn wrapped_collection_keys_keep_numeric_order_on_typed_and_borrowed_reads() {
         }
     }
 }
+
+#[test]
+fn browse_preserves_enum_collection_values() {
+    use ic_db::{BrowseEntity, BrowseValue::*, IndexValue};
+    let fixture = ic_db::testing::Fixture::new("test.enum.v1");
+    let mut db = fixture
+        .create(Schema::new(&[Row::SCHEMA]).unwrap(), [17; 16])
+        .unwrap();
+    let mut batch = Batch::new();
+    batch.insert(&row()).unwrap();
+    db.commit(batch).unwrap();
+    let page = db
+        .browse_page(
+            &[BrowseEntity {
+                entity: "Row",
+                fields: &["counts", "id", "states"],
+            }],
+            "Row",
+            None,
+            1,
+            128,
+        )
+        .unwrap();
+    assert_eq!(
+        page.rows().next().unwrap().unwrap(),
+        [
+            Map(vec![
+                (Variant("Archived", None), Scalar(IndexValue::Absent)),
+                (Variant("Ready", None), Scalar(IndexValue::Nat16(256)))
+            ]),
+            Scalar(IndexValue::Nat64(1)),
+            Sequence(vec![Variant("Archived", None), Variant("Ready", None)])
+        ]
+    );
+}

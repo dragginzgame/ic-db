@@ -166,6 +166,24 @@ fn host_reopens_only_the_selected_canisters_allocations() {
     });
     assert!(matches!(failed, Err(ic_db::Error::Maintenance)));
     let db = CanisterSession::<Hub>::try_attach(reopen).unwrap();
+    let browse = [ic_db::BrowseStore {
+        key: audit.key,
+        entities: &[ic_db::BrowseEntity {
+            entity: AuditEvent::SCHEMA.name,
+            fields: &["id", "revision"],
+        }],
+    }];
+    let page = db
+        .browse_page(&browse, audit.key, AuditEvent::SCHEMA.name, None, 2, 64)
+        .unwrap();
+    assert_eq!(page.fingerprint, (audit.schema)().fingerprint());
+    assert_eq!(page.rows().collect::<Result<Vec<_>, _>>().unwrap().len(), 2);
+    for key in [accounts.key, "missing"] {
+        assert!(matches!(
+            db.browse_page(&browse, key, AuditEvent::SCHEMA.name, None, 2, 64),
+            Err(ic_db::Error::UnknownEntity)
+        ));
+    }
     assert_eq!(db.get::<Entry>(42).unwrap().unwrap().id, 42);
     assert_eq!(db.query::<User>().try_one().unwrap().unwrap().id, 42);
     assert_eq!(

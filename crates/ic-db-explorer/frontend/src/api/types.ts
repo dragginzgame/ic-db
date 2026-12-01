@@ -20,6 +20,8 @@ export interface Entity {
 }
 export interface Schema {
   schema_only?: boolean;
+  schema_fingerprint?: string;
+  status?: {schema:number[]};
   entities: Entity[];
   types: { name: string; kind: string; members: Field[] }[];
 }

@@ -589,12 +589,15 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         )? {
             return Ok(count);
         }
-        if super::order::select_filtered_path(
+        let path = super::order::select_filtered_path(
             E::SCHEMA,
             &self.request,
-            &mut plan,
+            &plan,
             Some(MemberProbe::CountWithRows),
-        )? {
+        )?;
+        let covered = path.keys_cover_predicates;
+        path.apply_index(E::SCHEMA, &mut plan);
+        if covered {
             return self.count_keys(&plan, stop);
         }
         self.count_matching_rows(&plan, MemberProbe::CountWithRows, stop)
@@ -748,7 +751,8 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         probe: Option<MemberProbe>,
     ) -> Result<(), Error> {
         if plan.index.is_none() {
-            super::order::select_filtered_path(E::SCHEMA, &self.request, plan, probe)?;
+            super::order::select_filtered_path(E::SCHEMA, &self.request, plan, probe)?
+                .apply_index(E::SCHEMA, plan);
         }
 
         Ok(())
@@ -926,8 +930,8 @@ impl<'a> super::Request<'a> {
             descending: false,
             distinct: false,
             cursor: None,
-            single_result_probe: None,
-            rows: _, work: _, bytes: _, over_limit: _, complete_rows: None,
+            terminal: None,
+            rows: _, work: _, bytes: _, over_limit: _,
         } if predicates.is_empty() && groups.is_empty() && self.within_limits())
     }
 

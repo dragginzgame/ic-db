@@ -1,5 +1,6 @@
 //! Complete reads, ordered equality ranges and widened positional reads.
 use super::*;
+use ic_db::design::prelude::*;
 
 #[test]
 fn complete_collection_checks_rows_work_bytes_and_projection() {
@@ -154,4 +155,143 @@ fn prefix_merge_pages_overlap_once_and_preserves_primary_resume_order() {
         .collect_bounded(20)
         .unwrap();
     assert_eq!(actual, (1..=40).step_by(2).collect::<Vec<_>>());
+}
+
+#[test]
+fn browse_pages_resume_with_only_the_exposed_fields() {
+    use ic_db::{BrowseEntity, BrowseValue::Scalar};
+    let host = host(VectorMemory::default());
+    let db = create(&host, 1);
+    let policy = [BrowseEntity {
+        entity: "Entry",
+        fields: &["id", "amount"],
+    }];
+    let first = db.browse_page(&policy, "Entry", None, 8, 20).unwrap();
+    assert_eq!(first.fingerprint, db.schema().fingerprint());
+    assert_eq!(
+        first.columns().iter().map(|f| f.name).collect::<Vec<_>>(),
+        ["amount", "id"]
+    );
+    assert_eq!(
+        first.rows().collect::<Result<Vec<_>, _>>().unwrap(),
+        [vec![
+            Scalar(IndexValue::Nat64(10)),
+            Scalar(IndexValue::Nat64(1))
+        ]]
+    );
+    // A large Blob consumes only its marker. Each resume advances one complete owner.
+    let blob_policy = [BrowseEntity {
+        entity: "Entry",
+        fields: &["id", "payload", "amount"],
+    }];
+    let mut position = None;
+    for id in 1..=8 {
+        let page = db
+            .browse_page(&blob_policy, "Entry", position.as_ref(), 8, 20)
+            .unwrap();
+        assert_eq!(
+            page.rows().collect::<Result<Vec<_>, _>>().unwrap(),
+            [vec![
+                Scalar((id * 10u64).into()),
+                Scalar(id.into()),
+                ic_db::BrowseValue::Truncated
+            ]]
+        );
+        position = page.next;
+    }
+    if let Some(last) = position {
+        let end = db
+            .browse_page(&blob_policy, "Entry", Some(&last), 8, 20)
+            .unwrap();
+        assert!(end.next.is_none() && end.rows().len() == 0);
+    }
+    let markers = db.browse_page(&policy, "Entry", None, 1, 4).unwrap();
+    assert_eq!(
+        markers.rows().next().unwrap().unwrap(),
+        vec![ic_db::BrowseValue::Truncated, ic_db::BrowseValue::Truncated]
+    );
+    assert!(matches!(
+        db.browse_page(&policy, "Entry", None, 1, 3),
+        Err(Error::Limit)
+    ));
+    for name in ["Other", "Missing"] {
+        assert!(matches!(
+            db.browse_page(&policy, name, None, 8, 16),
+            Err(Error::UnknownEntity)
+        ));
+    }
+    for fields in [&["amount"][..], &["id", "typo"], &["id", "id"]] {
+        assert!(matches!(
+            db.browse_page(
+                &[BrowseEntity {
+                    entity: "Entry",
+                    fields
+                }],
+                "Entry",
+                None,
+                8,
+                16
+            ),
+            Err(Error::InvalidQuery)
+        ));
+    }
+    assert!(matches!(
+        db.browse_page(&policy, "Entry", None, 33, 16),
+        Err(Error::Limit)
+    ));
+    let mut cursor = first.next.unwrap();
+    assert!(matches!(
+        db.browse_page(
+            &[BrowseEntity {
+                entity: "Entry",
+                fields: &["id"]
+            }],
+            "Entry",
+            Some(&cursor),
+            8,
+            16
+        ),
+        Err(Error::InvalidCursor)
+    ));
+    let schema = db.schema().clone();
+    drop(db);
+    let db = Database::open(
+        host.open_memory(&StableKey::parse("test.db.v1").unwrap())
+            .unwrap(),
+        schema,
+    )
+    .unwrap();
+    let mut ids = vec![1u64];
+    loop {
+        let page = db
+            .browse_page(&policy, "Entry", Some(&cursor), 2, 128)
+            .unwrap();
+        for row in page.rows() {
+            let [
+                Scalar(IndexValue::Nat64(amount)),
+                Scalar(IndexValue::Nat64(id)),
+            ] = row.unwrap()[..]
+            else {
+                panic!("expected two visible integers")
+            };
+            assert_eq!(amount, id * 10);
+            ids.push(id);
+        }
+        let Some(next) = page.next else { break };
+        cursor = next;
+    }
+    assert_eq!(ids, (1..=8).collect::<Vec<_>>());
+    let fresh = test_host::host(VectorMemory::default());
+    let changed = Database::create(
+        fresh
+            .open_memory(&StableKey::parse("test.db.v1").unwrap())
+            .unwrap(),
+        Schema::new(&[Entry::SCHEMA]).unwrap(),
+        [1; 16],
+    )
+    .unwrap();
+    assert!(matches!(
+        changed.browse_page(&policy, "Entry", Some(&cursor), 2, 128),
+        Err(Error::InvalidCursor)
+    ));
 }

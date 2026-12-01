@@ -7,7 +7,13 @@ license-file.workspace = true
 repository.workspace = true
 description = "Read-only browser explorer for local IC DB fixtures"
 publish = ["crates-io"]
-include = ["/src/**", "/bundle/**", "/README.md"]
+include = [
+    "/src/**",
+    "/bundle/**",
+    "/frontend/src/api/browse.ts",
+    "/frontend/src/api/types.ts",
+    "/README.md",
+]
 
 [package.metadata.cargo-machete]
 ignored = ["toko-tooling"]

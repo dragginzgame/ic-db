@@ -182,7 +182,9 @@ impl Index {
                 once(&mut index_name, text(&part)?, &part)?;
             } else if part.path().is_ident("references") {
                 let target = field::parse_reference(&part)?;
-                if target.weak || target.index.is_some() || target.member.is_some() {
+                if !matches!(target.kind, field::ReferenceKind::Strong { index: None })
+                    || target.member.is_some()
+                {
                     return Err(syn::Error::new_spanned(
                         part,
                         "a compound reference names its target entity",
@@ -586,10 +588,9 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     let mut encoded_indexes = Vec::new();
     for field in &mut authored {
         if let Some(reference) = &mut field.reference {
-            if reference.weak {
+            let field::ReferenceKind::Strong { index: selected } = &mut reference.kind else {
                 continue;
-            }
-            let selected = &mut reference.index;
+            };
             if field.many.is_some() {
                 if selected.is_some() {
                     return Err(fail("list references maintain their own reverse index"));
@@ -828,7 +829,7 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     let reference_checks = authored.iter().filter_map(|field| {
         let reference = field.reference.as_ref()?;
         let target = &reference.target;
-        if reference.weak {
+        if matches!(reference.kind, field::ReferenceKind::Weak) {
             return Some(quote! {
                 { fn same_canister<S: ::ic_db::Store<Canister = <#store as ::ic_db::Store>::Canister>>() {}
                   let _ = same_canister::<<#target as ::ic_db::Entity>::Store>; }
@@ -838,7 +839,7 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             { fn same_store<T: ::ic_db::Entity<Store = #store>>() {} let _ = same_store::<#target>; }
         })
     });
-    let list_links = named_fields().filter(|(f, _)| f.reference.as_ref().is_some_and(|r| !r.weak) && f.many.is_some()).map(|(f, ident)| {
+    let list_links = named_fields().filter(|(f, _)| f.reference.as_ref().is_some_and(|r| matches!(r.kind, field::ReferenceKind::Strong { .. })) && f.many.is_some()).map(|(f, ident)| {
         let logical = &f.name;
         let items = if f.optional { quote!(row.#ident.iter().flatten()) } else { quote!(row.#ident.iter()) };
         quote!(links.extend(#items.map(|key| (::ic_db::__private::handle(#logical), ::ic_db::PrimaryKey::into_row_key(*key))));)

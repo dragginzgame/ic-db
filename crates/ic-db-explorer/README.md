@@ -6,7 +6,7 @@ Run this from the IC DB checkout to open the seeded records database in your def
 make explorer
 ```
 
-The command prepares PocketIC, builds the records canister and frontend, installs a fresh fixture, and serves the app on your machine. While the command is running, open [IC DB Explorer](http://127.0.0.1:4175/) from any browser on the same machine. For a terminal without a graphical browser, use `make explorer-serve`. Stop the command with Ctrl-C. The launcher bounds each session to one hour.
+The command prepares PocketIC, builds the records canister and frontend, installs a fresh fixture, and serves the app on your machine. While the command is running, open [IC DB Explorer](http://127.0.0.1:4175/) from any browser on the same machine. For a terminal without a graphical browser, use `make explorer-serve`. Set `IC_DB_EXPLORER_PORT=0` to select a free loopback port and use the printed URL. Stop the command with Ctrl-C. The launcher bounds each session to one hour.
 
 Use the repository’s Rust toolchain, Wasm target, Node.js 22.12 or later, and npm. The first build fetches dependencies. The browser view uses the local server and has no desktop SDK requirement.
 
@@ -35,6 +35,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 Pass one label and generated `STORES` roster per canister. Labels must be nonempty and contain no slash. Each roster supplies every store's stable key and compiled schema. Version 1 JSON has a numeric `version` and a `stores` object keyed by `<canister>/<stable-key>`. Store entries contain `schema_fingerprint`, `entities` (including primary keys, fields, reference targets and indexes), and `types` (including members). The schema server exposes only store names, schema descriptions and browser assets.
 
 The CLI runs the local Cargo example. With Cargo alone the equivalent command is `cargo run -p my-schema --example db-explorer`; pass `-- --json` to export. The example is a development target and does not run in the deployed application.
+
+## Data view and host transport
+
+Open **Data** on an entity. The local fixture calls the read-only `/api/browse`
+adapter on the Explorer server, which reads a native page from the selected
+PocketIC store. Use Next and Previous to page through live data. A reference
+opens an exact primary-key lookup. Composite references use all components in
+index order. Truncated values are marked and cannot be used as link keys.
+
+For an application, serve the packaged `bundle/assets/app.js` and
+`bundle/assets/index.css` with an element named `root` (its HTML id).
+Set `window.icDbExplorer` **before** loading the module. The bundled TypeScript
+[host interface](frontend/src/api/browse.ts) defines the page, cell and request
+shapes. A host with an authenticated agent can connect several instances to
+the same compiled catalog, using actual canister IDs for routing:
+
+```js
+window.icDbExplorer = {
+  canisters: fleet.map(({ id, label, stores }) => ({ id, label, stores })),
+  async readPage(canisterId, request, signal) {
+    return signedBrowseClient.readPage(canisterId, request, signal);
+  },
+};
+await import("/assets/app.js");
+```
+
+Here `fleet` and `signedBrowseClient` belong to the embedding application.
+Each store entry contains its stable `key` and a `schema` from the compiled
+catalog (`db explorer -p my-schema --json`), including its lowercase hex
+`schema_fingerprint`. Supply only the catalog entries the viewer may see.
+The transport returns that fingerprint, column names, rows in column order
+and the opaque next cursor. Scalars use exact strings with their type supplied
+by the schema. Optional absence and truncation have distinct tags. Return a
+different fingerprint and Explorer requires a refreshed catalog before
+showing rows. A host can enforce smaller page limits.
+
+On the canister, pass the existing database handle, caller guard and exposure
+policy to the application-owned integration. [Canic #166](https://github.com/dragginzgame/canic/issues/166)
+tracks the signed remote adapter. The browser callback is independent of its
+Wire encoding. The compiled-schema launcher continues to work without a transport.
 
 ## Standalone crate
 

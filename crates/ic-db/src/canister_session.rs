@@ -13,6 +13,14 @@ pub trait MountedStore: Store {
     const SLOT: usize;
 }
 
+/// Browse policy for one stable key in this canister's compiled roster.
+pub struct BrowseStore<'a> {
+    /// Stable key of the mounted allocation.
+    pub key: &'a str,
+    /// Trusted exposure rules for this store.
+    pub entities: &'a [crate::BrowseEntity<'a>],
+}
+
 /// All store sessions for one declared canister. Clones share the same leases.
 pub struct CanisterSession<C> {
     stores: Rc<[DatabaseSession]>,
@@ -52,6 +60,35 @@ impl<C: CompiledCanister> CanisterSession<C> {
 
     fn session<S: MountedStore<Canister = C>>(&self) -> &DatabaseSession {
         &self.stores[S::SLOT]
+    }
+
+    /// Read a named entity in a store explicitly exposed by the host on this call.
+    /// # Errors
+    /// Unknown and unlisted stores or entities return `UnknownEntity`.
+    /// Also propagates borrow, configuration and [page](crate::Database::browse_page) errors.
+    pub fn browse_page<'a>(
+        &self,
+        policy: &[BrowseStore<'_>],
+        store: &str,
+        entity: &str,
+        from: impl Into<crate::BrowseFrom<'a>>,
+        rows: usize,
+        bytes: usize,
+    ) -> Result<crate::BrowsePage, Error> {
+        let mut stores = policy.iter().filter(|s| s.key == store);
+        let exposed = stores.next().ok_or(Error::UnknownEntity)?;
+        if stores.next().is_some() {
+            return Err(Error::InvalidQuery);
+        }
+        if !exposed.entities.iter().any(|rule| rule.entity == entity) {
+            return Err(Error::UnknownEntity);
+        }
+        let slot = C::STORES
+            .binary_search_by_key(&store, |s| s.key)
+            .map_err(|_| Error::UnknownEntity)?;
+        self.stores[slot]
+            .read()?
+            .browse_page(exposed.entities, entity, from, rows, bytes)
     }
 
     /// Prepare dependent changes in one store, inferred from the entities added.

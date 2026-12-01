@@ -39,36 +39,35 @@ fn mixed_migrate((operation, counter): crate::transport::Measured<u8>) -> (u64, 
 }
 
 mod endpoints {
-    // Mount the fixture’s inspection, reads and updates through Canic.
-    canic::mount_db_endpoints! {
-        protocol = ic_db_qualification_transport::mixed,
+    use super::{QueryReply, QueryRequest, WriteReply, WriteRequest};
+
+    canic::mount_db_inspection! {
         authorize = crate::mixed_lifecycle::endpoints::authorize,
         inspect = crate::mixed_lifecycle::inspect,
-        query = crate::mixed_lifecycle::endpoints::query,
-        write = crate::mixed_lifecycle::endpoints::apply_update,
     }
 
-    fn query(_: ic_db::Principal, request: super::QueryRequest) -> super::QueryReply {
+    #[canic::query(guard = self_call)]
+    fn mixed_read(request: QueryRequest) -> QueryReply {
         super::query(
             request,
-            crate::transport::instruction_meter().expect("installed Canic endpoint"),
+            crate::transport::instruction_meter().expect("installed fixture"),
         )
     }
 
-    fn apply_update(
-        _: ic_db::Principal,
-        request: super::WriteRequest,
-        time_ns: u64,
-    ) -> super::WriteReply {
+    #[canic::update(guard = self_call)]
+    fn mixed_write(request: WriteRequest) -> WriteReply {
         super::apply_update(
             request,
-            time_ns,
-            crate::transport::instruction_meter().expect("installed Canic endpoint"),
+            ic_platform_runtime::system::time(),
+            crate::transport::instruction_meter().expect("installed fixture"),
         )
     }
 
-    // Only the fixture canister itself may invoke the mounted operations.
-    fn authorize(caller: ic_db::Principal, _: canic::db::Operation) -> Result<(), String> {
+    fn self_call() -> Result<(), String> {
+        authorize(ic_platform_runtime::system::caller())
+    }
+
+    fn authorize(caller: ic_db::Principal) -> Result<(), String> {
         if caller == ic_platform_runtime::system::canister_self() {
             Ok(())
         } else {
@@ -282,7 +281,7 @@ fn write(target: bool, commands: Vec<Command>) -> Result<(), Error> {
 }
 
 // Inspect the source store declared by this host, including while it is frozen.
-fn inspect(_: ic_db::Principal, (): ()) -> canic::db::inspection::Response {
+fn inspect() -> canic::db::inspection::Response {
     use canic::db::inspection::{Admission, Response};
 
     let source = schema(false);

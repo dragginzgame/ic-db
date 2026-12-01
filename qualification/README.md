@@ -14,7 +14,7 @@ Storage 0.80 records codec bounds in the map header. Raw DB probes use the physi
 The CLI and standalone qualification endpoints exchange positional Postcard in private
 fixture frames. Admission checks the method and direction before copying the body. The
 frame is capped at 64 KiB and each method decodes exactly one value of its declared fixture type. Rebuild the CLI and its fixture together. The
-mixed-lifecycle application's Canic mounts and their clients use IC Wire 0.34.2 through Canic.
+mixed-lifecycle fixture owns its guarded `mixed_read` and `mixed_write` methods and uses Canic’s ordinary application Wire budgets. Its separate `canic_db_inspect` mount reports the status of the designated source store, `m1.mixed.source.v1`, under Canic’s 256-byte inspection contract.
 The archived-console test speaks the old format only to its v0.33.1 artifact.
 
 With the named-struct worktree as the 0.275.0 control, the 0.276.0 adoption
@@ -7773,3 +7773,10 @@ then bulk-fetches winning rows. The parent baseline visits each parent in order.
 The merged parent path groups children back into that order. Separate seeks
 cost less for populated parent groups in this fixture. A downstream generator
 qualification should also compare its serialized snapshot and configuration hash.
+
+A matched rerun of `make m2-prefix-reads` against DB 0.50.2 after unifying
+row terminals and making scan sources explicit measured 4,892,281 instructions
+for the complete 256-row read (+2,571) and 6,646,331 across its pages (−2,662).
+Across the six merged-prefix cases, differences ranged from +13 to +1,993
+instructions. The uncompressed fixture grew from 1,019,054 to 1,019,995 bytes.
+These figures measure the complete fixture at a fixed schema size.

@@ -1,6 +1,8 @@
 //! Bounded fluent traversal. Typed result construction stays outside shared execution.
 
 mod aggregate;
+mod browse;
+pub use browse::{BrowseEntity, BrowseFrom, BrowsePage, BrowseValue};
 mod cursor;
 pub use cursor::QueryCursor;
 use cursor::Resume;
@@ -17,6 +19,7 @@ mod select;
 mod sort;
 mod union;
 use crate::member::ResolvedField;
+use crate::store_key::StoreKey;
 pub use select::{Column, SelectColumns, SelectedQuery, Selection};
 
 pub use aggregate::{
@@ -524,9 +527,10 @@ impl<'a> Predicate<'a> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SingleResult {
+enum RowGoal {
     First,
     Only,
+    Complete(usize),
 }
 
 struct Request<'a> {
@@ -536,8 +540,7 @@ struct Request<'a> {
     order: Option<Vec<OrderTerm<'a>>>,
     descending: bool,
     distinct: bool,
-    single_result_probe: Option<SingleResult>,
-    complete_rows: Option<usize>,
+    terminal: Option<RowGoal>,
     rows: usize,
     work: usize,
     bytes: usize,
@@ -554,8 +557,7 @@ impl Default for Request<'_> {
             order: None,
             descending: false,
             distinct: false,
-            single_result_probe: None,
-            complete_rows: None,
+            terminal: None,
             rows: 32,
             work: 128,
             bytes: MAX_OUTPUT,
@@ -570,7 +572,8 @@ impl Default for Request<'_> {
 impl<'a> Request<'a> {
     fn within_limits(&self) -> bool {
         !self.over_limit
-            && (self.complete_rows.is_some() || (1..=32).contains(&self.rows))
+            && (matches!(self.terminal, Some(RowGoal::Complete(_)))
+                || (1..=32).contains(&self.rows))
             && (1..=MAX_WORK).contains(&self.work)
             && (1..=MAX_OUTPUT).contains(&self.bytes)
     }
@@ -578,10 +581,10 @@ impl<'a> Request<'a> {
     // A single-result probe never returns two rows. Once both are proven,
     // the second needs no space in the response.
     fn check_result_count(&self, count: usize) -> Result<(), Error> {
-        if self.complete_rows.is_some_and(|max| count > max) {
+        if matches!(self.terminal, Some(RowGoal::Complete(max)) if count > max) {
             return Err(Error::Limit);
         }
-        if self.single_result_probe == Some(SingleResult::Only) && count > 1 {
+        if self.terminal == Some(RowGoal::Only) && count > 1 {
             return Err(Error::MultipleMatches);
         }
         Ok(())
@@ -1278,38 +1281,16 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// # Errors
     /// Returns `Limit` if completion cannot be proved within the budgets. Refuses cursors.
     pub fn collect_bounded(self, max_rows: usize) -> Result<Vec<E>, Error> {
-        self.collect_with(max_rows, Self::entity_page)
+        self.terminal_page(RowGoal::Complete(max_rows), Self::entity_page)
+            .map(|page| page.rows)
     }
 
     /// Collect a complete named-record projection under the same bounds.
     /// # Errors
     /// Returns ordinary projection and complete-collection admission errors.
     pub fn collect_bounded_as<R: Value>(self, max_rows: usize) -> Result<Vec<R>, Error> {
-        self.collect_with(max_rows, Self::projected_page::<R>)
-    }
-
-    fn collect_with<R>(
-        mut self,
-        max_rows: usize,
-        fetch: impl FnOnce(Self) -> Result<QueryPage<R>, Error>,
-    ) -> Result<Vec<R>, Error> {
-        observe!(query, {
-            if self.request.cursor.is_some() {
-                return Err(Error::InvalidQuery);
-            }
-            if max_rows > MAX_WORK || !(1..=32).contains(&self.request.rows) {
-                return Err(Error::Limit);
-            }
-            self.request.complete_rows = Some(max_rows);
-            // Sorted top-k must retain one extra winner to detect overflow.
-            self.request.rows = max_rows + 1;
-            let page = fetch(self)?;
-            if page.next.is_some() {
-                return Err(Error::Limit);
-            }
-            Ok(page)
-        })
-        .map(|page| page.rows)
+        self.terminal_page(RowGoal::Complete(max_rows), Self::projected_page::<R>)
+            .map(|page| page.rows)
     }
 
     /// Return the first matching entity in query order, or `None` on a proven miss.
@@ -1318,14 +1299,16 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// Returns the same admission and storage errors as `fetch`. Returns `Limit`
     /// if the work budget ends before a match or exhaustion is established.
     pub fn first(self) -> Result<Option<E>, Error> {
-        self.single_with(SingleResult::First, Self::entity_page)
+        self.terminal_page(RowGoal::First, Self::entity_page)
+            .map(|mut page| page.rows.pop())
     }
 
     /// Return the first projected record in query order.
     /// # Errors
     /// Applies the projection checks of [`Self::fetch_as`] and the work bound of [`Self::first`].
     pub fn first_as<R: Value>(self) -> Result<Option<R>, Error> {
-        self.single_with(SingleResult::First, Self::projected_page::<R>)
+        self.terminal_page(RowGoal::First, Self::projected_page::<R>)
+            .map(|mut page| page.rows.pop())
     }
 
     /// Return the only match, or `None` when the query is exhausted without one.
@@ -1335,7 +1318,8 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// Returns `MultipleMatches` on a second match and `Limit` if the page is
     /// incomplete before cardinality is known. Ordinary fetch errors apply.
     pub fn try_one(self) -> Result<Option<E>, Error> {
-        self.single_with(SingleResult::Only, Self::entity_page)
+        self.terminal_page(RowGoal::Only, Self::entity_page)
+            .map(|mut page| page.rows.pop())
     }
 
     /// Return the sole projected result, or `None` on a proven miss.
@@ -1344,28 +1328,38 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// # Errors
     /// Applies the projection checks of [`Self::fetch_as`] and the cardinality checks of [`Self::try_one`].
     pub fn try_one_as<R: Value>(self) -> Result<Option<R>, Error> {
-        self.single_with(SingleResult::Only, Self::projected_page::<R>)
+        self.terminal_page(RowGoal::Only, Self::projected_page::<R>)
+            .map(|mut page| page.rows.pop())
     }
 
-    fn single_with<R>(
+    fn terminal_page<R>(
         mut self,
-        probe: SingleResult,
+        terminal: RowGoal,
         fetch: impl FnOnce(Self) -> Result<QueryPage<R>, Error>,
-    ) -> Result<Option<R>, Error> {
+    ) -> Result<QueryPage<R>, Error> {
         observe!(query, {
-            if probe == SingleResult::Only && self.request.cursor.is_some() {
+            if matches!(terminal, RowGoal::Only | RowGoal::Complete(_))
+                && self.request.cursor.is_some()
+            {
                 return Err(Error::InvalidQuery);
             }
             if !(1..=32).contains(&self.request.rows) {
                 return Err(Error::Limit);
             }
-            self.request.single_result_probe = Some(probe);
-            fetch(self.limit(match probe {
-                SingleResult::First => 1,
-                SingleResult::Only => 2,
-            }))
+            self.request.rows = match terminal {
+                RowGoal::First => 1,
+                RowGoal::Only => 2,
+                // Keep one extra sorted winner to detect overflow.
+                RowGoal::Complete(max) if max <= MAX_WORK => max + 1,
+                RowGoal::Complete(_) => return Err(Error::Limit),
+            };
+            self.request.terminal = Some(terminal);
+            let page = fetch(self)?;
+            if matches!(terminal, RowGoal::Complete(_)) && page.next.is_some() {
+                return Err(Error::Limit);
+            }
+            Ok(page)
         })
-        .map(|mut page| page.rows.pop())
     }
 
     /// Project matching top-level fields into an existing `#[record]` type.
@@ -1395,6 +1389,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
 
 #[derive(Clone, Copy)]
 enum Projection<'a> {
+    Browse(&'a [u8]),
     Record(&'a TypeSchema),
     Columns(&'a [u8]),
 }
@@ -1403,7 +1398,7 @@ impl Projection<'_> {
     fn mask(self, entity: &EntitySchema) -> Result<u32, Error> {
         match self {
             Self::Record(record) => admit_projection(entity, record),
-            Self::Columns(columns) => {
+            Self::Columns(columns) | Self::Browse(columns) => {
                 let mut mask = 0;
                 for &column in columns {
                     if usize::from(column) >= entity.fields.len() || mask & (1 << column) != 0 {
@@ -1797,6 +1792,7 @@ struct Plan<'a> {
     span_fields: u32,
     binding: [u8; 32],
     projection: Option<u32>,
+    browse: bool,
     distinct: distinct::Strategy,
     sort: Option<Vec<order::SortField>>,
     descending: bool,
@@ -1856,6 +1852,7 @@ impl<'a> Plan<'a> {
             selected: entity.primary_mask(),
             span_fields: 0,
             binding: [0; 32],
+            browse: matches!(projection, Some(Projection::Browse(_))),
             projection: projection.map(|output| output.mask(entity)).transpose()?,
             distinct: distinct::Strategy::Identity,
             sort: None,
@@ -1876,7 +1873,8 @@ impl<'a> Plan<'a> {
                 plan.descending = request.descending ^ descending;
             }
             order::Path::Filtered { sort } => {
-                order::select_filtered_path(entity, request, &mut plan, None)?;
+                order::select_filtered_path(entity, request, &plan, None)?
+                    .apply_index(entity, &mut plan);
                 for term in sort.iter().flatten() {
                     if term.field.member.is_some() {
                         plan.span_fields |= 1 << term.field.position;
@@ -1917,7 +1915,8 @@ impl<'a> Plan<'a> {
         }
         // Immediate counts and cursorless single-result reads have no continuation.
         if matches!(output, PlanOutput::ImmediateCount)
-            || (request.single_result_probe.is_some() && request.cursor.is_none())
+            || (matches!(request.terminal, Some(RowGoal::First | RowGoal::Only))
+                && request.cursor.is_none())
         {
             return Ok(plan);
         }
@@ -1927,7 +1926,7 @@ impl<'a> Plan<'a> {
             plan.selected |= entity.key_fields();
             plan.union = prefixes;
         }
-        if request.complete_rows.is_none() {
+        if !matches!(request.terminal, Some(RowGoal::Complete(_))) {
             plan.bind_cursor(entity, request, schema, incarnation, projection)?;
         }
 
@@ -1998,6 +1997,31 @@ const fn candidate_byte_limit(row_bytes: usize) -> usize {
     row_bytes + 2 * crate::MAX_INDEX_KEY_BYTES
 }
 
+enum Scan<'a, R, M: Memory> {
+    Primary(R),
+    Secondary(R),
+    Merged(union::Merge<'a, M>),
+}
+
+impl<R, M: Memory> Scan<'_, R, M>
+where
+    R: FnMut() -> Option<(StoreKey, Vec<u8>)>,
+{
+    fn next(
+        &mut self,
+        entity: u32,
+        keys: &mut Vec<StoreKey>,
+    ) -> Result<Option<(StoreKey, Vec<u8>)>, Error> {
+        match self {
+            Self::Primary(next) | Self::Secondary(next) => Ok(next()),
+            Self::Merged(merge) => {
+                keys.clear();
+                merge.next(entity, keys)
+            }
+        }
+    }
+}
+
 fn execute_inner<M: Memory>(
     map: &Map<M>,
     entity: &EntitySchema,
@@ -2018,24 +2042,17 @@ fn execute_inner<M: Memory>(
         return Ok(page);
     };
     let terminal = range::terminal_key(&bounds, plan.descending);
-    enum Scan<R, U> {
-        Range(R),
-        Union(U),
-    }
-    let indexed = plan.index.is_some() || !plan.union.is_empty();
-    let mut scan = if plan.union.is_empty() {
-        Scan::Range(range::entries(map, &bounds, plan.descending))
+    let mut scan = if !plan.union.is_empty() {
+        Scan::Merged(union::Merge::new(map, plan, &bounds)?)
     } else {
-        Scan::Union(union::Merge::new(map, plan, &bounds)?)
-    };
-    let mut union_keys = Vec::new();
-    let mut next_entry = |keys: &mut Vec<_>| {
-        keys.clear();
-        match &mut scan {
-            Scan::Range(next) => Ok(next()),
-            Scan::Union(merge) => merge.next(entity.id, keys),
+        let next = range::entries(map, &bounds, plan.descending);
+        if plan.index.is_some() {
+            Scan::Secondary(next)
+        } else {
+            Scan::Primary(next)
         }
     };
+    let mut union_keys = Vec::new();
     let mut collected = if let distinct::Strategy::Complete { key_fields } = plan.distinct {
         Some(distinct::Collection::new(
             plan.projection.ok_or(Error::InvalidQuery)?,
@@ -2057,7 +2074,7 @@ fn execute_inner<M: Memory>(
         None
     };
     let candidate_bytes = candidate_byte_limit(entity.max_row_bytes);
-    let needs_spans = indexed
+    let needs_spans = !matches!(scan, Scan::Primary(_))
         || plan.span_fields != 0
         || match &aggregate {
             Some(accumulator) => accumulator.needs_spans(),
@@ -2066,15 +2083,17 @@ fn execute_inner<M: Memory>(
     // Inspection overwrites every declared field's span, including absent fields.
     let mut spans = [(0_u16, 0_u16); crate::schema::MAX_FIELDS];
     let mut index_info = None;
-    while let Some((stored_key, stored_value)) = next_entry(&mut union_keys)? {
+    while let Some((stored_key, stored_value)) = scan.next(entity.id, &mut union_keys)? {
         // Overlapping entries count separately, but an owner is emitted atomically.
         // A fresh page has enough work for every prefix, so a retry makes progress.
-        let cost = union_keys.len().max(1);
+        let index_keys = match &scan {
+            Scan::Primary(_) => None,
+            Scan::Secondary(_) => Some(std::slice::from_ref(&stored_key)),
+            Scan::Merged(_) => Some(union_keys.as_slice()),
+        };
+        let cost = index_keys.map_or(1, <[_]>::len);
         if cost > request.work - page.examined {
-            if !union_keys.is_empty()
-                && request.complete_rows.is_none()
-                && request.single_result_probe.is_none()
-            {
+            if matches!(scan, Scan::Merged(_)) && request.terminal.is_none() {
                 page.next = Some(plan.cursor(&stored_key, Resume::Retry));
                 return Ok(page);
             }
@@ -2082,7 +2101,7 @@ fn execute_inner<M: Memory>(
         }
         page.examined += cost;
         let mut read_bytes = stored_key.len();
-        let (owner, bytes) = if indexed {
+        let (owner, bytes) = if index_keys.is_some() {
             read_bytes += stored_value.len();
             read_index_owner(map, entity, &stored_value)?
         } else {
@@ -2107,16 +2126,12 @@ fn execute_inner<M: Memory>(
             needs_spans.then_some(&mut spans),
         )?;
         let row_key = entity.row_identity(&values)?;
-        if indexed {
+        if let Some(keys) = index_keys {
             let info = index_info.get_or_insert_with(|| crate::__private::RowInfo::new(row_key));
             info.key = row_key;
             entity.fill_index_info(&values, &bytes, &spans, info)?;
-            if !union_keys.is_empty() {
-                for key in &union_keys {
-                    validate_index_entry(entity, info, owner, key)?;
-                }
-            } else {
-                validate_index_entry(entity, info, owner, &stored_key)?;
+            for key in keys {
+                validate_index_entry(entity, info, owner, key)?;
             }
         } else if row_key != owner {
             return Err(Error::Corrupt);
@@ -2140,7 +2155,7 @@ fn execute_inner<M: Memory>(
         } else if matches && let Some(collection) = collected.as_mut() {
             collection.push(entity, request, &values, &bytes, &spans, &mut component)?;
             // First occurrences follow traversal order, so first() can finish here.
-            if request.single_result_probe == Some(SingleResult::First) {
+            if request.terminal == Some(RowGoal::First) {
                 break;
             }
         } else if matches && let Some(collection) = sorted.as_mut() {
@@ -2149,9 +2164,19 @@ fn execute_inner<M: Memory>(
             request.check_result_count(collection.result_count())?;
         } else if matches && !duplicate {
             request.check_result_count(page.rows.len() + 1)?;
-            let size = plan
-                .projection
-                .map_or(bytes.len(), |mask| projection_size(&spans, mask));
+            let mut visible = plan.projection;
+            let mut omitted = 0;
+            let size = match visible {
+                Some(mask) if plan.browse => {
+                    let (keep, size) =
+                        browse::fit_fields(mask, entity.primary_mask(), &spans, request.bytes)?;
+                    visible = Some(keep);
+                    omitted = mask ^ keep;
+                    size + 4
+                }
+                Some(mask) => projection_size(&spans, mask),
+                None => bytes.len(),
+            };
             if size > request.bytes {
                 return Err(Error::RowTooLarge);
             }
@@ -2161,12 +2186,16 @@ fn execute_inner<M: Memory>(
                 return Ok(page);
             }
             page.output_bytes += size;
-            if let Some(mask) = plan.projection {
-                page.rows.push(copy_projection(&bytes, &spans, mask, size));
+            if let Some(mask) = visible {
+                let mut row = copy_projection(&bytes, &spans, mask, size);
+                if plan.browse {
+                    row.extend_from_slice(&omitted.to_le_bytes());
+                }
+                page.rows.push(row);
             } else {
                 page.rows.push(bytes);
             }
-            if request.single_result_probe == Some(SingleResult::First)
+            if request.terminal == Some(RowGoal::First)
                 || plan.distinct.finishes_on_match(plan.fixed_components)
             {
                 return Ok(page);
@@ -2184,8 +2213,7 @@ fn execute_inner<M: Memory>(
             if terminal == Some(&stored_key) {
                 break;
             }
-            if request.complete_rows.is_some()
-                || request.single_result_probe.is_some()
+            if request.terminal.is_some()
                 || (aggregate.is_some() && input_bytes.is_none())
                 || collected.is_some()
                 || sorted.is_some()
@@ -2197,7 +2225,7 @@ fn execute_inner<M: Memory>(
             // A retained job can finish on a full chunk. Probe the iterator
             // without fetching another row or index owner. A later advance
             // resumes after the last processed key and visits the probed entry.
-            if input_bytes.is_some() && next_entry(&mut union_keys)?.is_none() {
+            if input_bytes.is_some() && scan.next(entity.id, &mut union_keys)?.is_none() {
                 break;
             }
             let resume = if boundary.is_some_and(|key| previous.as_deref() != Some(key)) {

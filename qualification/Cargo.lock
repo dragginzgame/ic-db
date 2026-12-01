@@ -161,9 +161,9 @@ checksum = "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797"
 
 [[package]]
 name = "byteorder"
-version = "1.5.0"
+version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
+checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
 
 [[package]]
 name = "bytes"
@@ -208,9 +208,9 @@ dependencies = [
 
 [[package]]
 name = "canic"
-version = "0.292.1"
+version = "0.293.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8dbb8c926434a5aae86bd1d370046d14a1fdf18c785f82d9584cdb9b22370e2c"
+checksum = "dbe32c46ddef09b18a421759c27631b60a6bef297443b0f9b39214ea6525305d"
 dependencies = [
  "canic-macros",
  "ic-auth-wire",
@@ -232,9 +232,9 @@ dependencies = [
 
 [[package]]
 name = "canic-macros"
-version = "0.292.1"
+version = "0.293.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f7fde454af5c3d963535668c2aa9a7dc655853ad1db23e41e0e9b548cac1a2d"
+checksum = "6b2c16850ea9d52b151f78b3ac01ec6c71098f47fe71aec82cc912fe0454d24a"
 dependencies = [
  "proc-macro2",
  "quote",

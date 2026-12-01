@@ -579,6 +579,39 @@ fn composite_identity_orders_pages_and_enforces_whole_references_in_final_batch_
             .unwrap(),
         [Some(key(1).project), None, Some(key(8).project)]
     );
+    let browse = |parts: &[ic_db::IndexValue<'_>]| {
+        session.read()?.browse_page(
+            &[ic_db::BrowseEntity {
+                entity: "Membership",
+                fields: &["project", "wallet"],
+            }],
+            "Membership",
+            ic_db::BrowseFrom::Key(parts),
+            1,
+            64,
+        )
+    };
+    let target = key(4);
+    let exact = browse(&[wallet.into(), target.project.into()]).unwrap();
+    assert!(exact.next.is_none());
+    assert_eq!(
+        exact.rows().next().unwrap().unwrap(),
+        [
+            ic_db::BrowseValue::Scalar(target.project.into()),
+            ic_db::BrowseValue::Scalar(wallet.into())
+        ]
+    );
+    assert_eq!(
+        browse(&[wallet.into(), key(2).project.into()])
+            .unwrap()
+            .rows()
+            .len(),
+        0
+    );
+    assert!(matches!(
+        browse(&[wallet.into()]),
+        Err(Error::InvalidOperand)
+    ));
     let page = || {
         session
             .query::<Membership>()

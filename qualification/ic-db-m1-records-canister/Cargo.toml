@@ -27,7 +27,7 @@ maintenance-faults = ["maintenance", "fault-injection"]
 mixed-lifecycle = ["dep:canic"]
 
 [dependencies]
-canic = { workspace = true, optional = true }
+canic = { workspace = true, optional = true, features = ["endpoints"] }
 ic-db = { workspace = true, features = ["test-support"] }
 ic-db-qualification-transport.workspace = true
 ic-platform-runtime = { workspace = true, features = ["entrypoint-macros", "system-raw"] }

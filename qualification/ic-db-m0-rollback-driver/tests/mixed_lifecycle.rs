@@ -140,31 +140,31 @@ impl Model {
     }
 }
 
-fn application_request<T: Serialize>(method: u64, value: &T) -> Vec<u8> {
+fn application_request<T: Serialize>(name: &str, value: &T) -> Vec<u8> {
     method::encode_frame(
         value,
         method::Frame {
-            method,
+            method: method::method_id(name),
             direction: method::Direction::Request,
         },
-        canic::db::RPC_LIMITS,
+        method::LIMITS,
     )
     .unwrap()
 }
 
-fn application_reply<T: DeserializeOwned>(method: u64, bytes: &[u8]) -> T {
+fn application_reply<T: DeserializeOwned>(name: &str, bytes: &[u8]) -> T {
     method::decode_frame(
         bytes,
         method::Frame {
-            method,
+            method: method::method_id(name),
             direction: method::Direction::Response,
         },
-        canic::db::RPC_LIMITS,
+        method::LIMITS,
     )
     .unwrap()
 }
 
-async fn mounted_query(
+async fn fixture_query(
     pic: &PocketIc,
     canister: CanisterId,
     caller: CanisterId,
@@ -174,19 +174,19 @@ async fn mounted_query(
         .query_call(
             canister,
             caller,
-            "canic_db_query",
+            QUERY,
             application_request(QUERY, &request),
         )
         .await?;
     Ok(application_reply(QUERY, &bytes))
 }
 
-async fn mounted_write(pic: &PocketIc, canister: CanisterId, request: &WriteRequest) -> WriteReply {
+async fn fixture_write(pic: &PocketIc, canister: CanisterId, request: &WriteRequest) -> WriteReply {
     let bytes = pic
         .update_call(
             canister,
             canister,
-            "canic_db_write",
+            WRITE,
             application_request(WRITE, request),
         )
         .await
@@ -231,7 +231,7 @@ async fn compare_retained_count_advance_at_the_same_checkpoint() {
         pic.add_cycles(canister, 10_000_000_000_000).await;
         pic.install_canister(canister, wasm.clone(), vec![], None)
             .await;
-        let call = async |request| mounted_write(&pic, canister, &request).await;
+        let call = async |request| fixture_write(&pic, canister, &request).await;
         for (_, commands) in seed_batches() {
             assert!(matches!(
                 call(WriteRequest::Batch(false, commands)).await,
@@ -310,13 +310,16 @@ async fn compare_records_host_composition() {
         let path = std::env::var_os(variable).expect(variable);
         let (wasm, facts) = artifact::read(std::fs::File::open(path).unwrap()).unwrap();
         assert_eq!(
-            facts.exports.contains("canister_update canic_db_write"),
+            facts.exports.contains("canister_update mixed_write"),
             mounted
         );
+        assert_eq!(facts.exports.contains("canister_query mixed_read"), mounted);
         assert_eq!(
-            facts.exports.contains("canister_query canic_db_query"),
+            facts.exports.contains("canister_query canic_db_inspect"),
             mounted
         );
+        assert!(!facts.exports.contains("canister_query canic_db_query"));
+        assert!(!facts.exports.contains("canister_update canic_db_write"));
         assert!(!facts.exports.contains("canister_update fault_batch"));
         let endpoints = facts
             .exports
@@ -395,7 +398,11 @@ async fn compare_records_host_composition() {
 async fn mixed_history_matches_independent_model_through_upgrade_and_copy() {
     let path = std::env::var_os("IC_DB_M4_WASM").expect("run make m4-lifecycle");
     let (wasm, facts) = artifact::read(std::fs::File::open(path).unwrap()).unwrap();
-    assert!(facts.exports.contains("canister_update canic_db_write"));
+    assert!(facts.exports.contains("canister_update mixed_write"));
+    assert!(facts.exports.contains("canister_query mixed_read"));
+    assert!(facts.exports.contains("canister_query canic_db_inspect"));
+    assert!(!facts.exports.contains("canister_update canic_db_write"));
+    assert!(!facts.exports.contains("canister_query canic_db_query"));
     assert!(!facts.exports.contains("canister_update mixed_job"));
     assert!(!facts.exports.contains("canister_query mixed_page"));
     assert!(!facts.exports.contains("canister_update fault_batch"));
@@ -416,7 +423,7 @@ async fn mixed_history_matches_independent_model_through_upgrade_and_copy() {
         .update_call(
             canister,
             anonymous,
-            "canic_db_write",
+            WRITE,
             application_request(WRITE, &WriteRequest::Batch(false, vec![(0, 0, 1, 10, 0)])),
         )
         .await
@@ -429,7 +436,7 @@ async fn mixed_history_matches_independent_model_through_upgrade_and_copy() {
     );
     assert_eq!(pic.get_stable_memory(canister).await, before);
     let read = async |target: bool, parent: u64, minimum: u64| {
-        let reply = mounted_query(
+        let reply = fixture_query(
             pic,
             canister,
             canister,
@@ -444,7 +451,7 @@ async fn mixed_history_matches_independent_model_through_upgrade_and_copy() {
         (result, instructions)
     };
     let items = async |target, minimum, work, after| {
-        let reply = mounted_query(
+        let reply = fixture_query(
             pic,
             canister,
             canister,
@@ -474,7 +481,7 @@ async fn mixed_history_matches_independent_model_through_upgrade_and_copy() {
         assert_eq!(pic.get_stable_memory(canister).await, before);
     };
     let write = async |target: bool, commands: &[Command]| {
-        let WriteReply::Batch(result, instructions) = mounted_write(
+        let WriteReply::Batch(result, instructions) = fixture_write(
             pic,
             canister,
             &WriteRequest::Batch(target, commands.to_vec()),
@@ -564,18 +571,34 @@ async fn mixed_history_matches_independent_model_through_upgrade_and_copy() {
             .contains("mixed workload caller denied"),
         "{refused:?}"
     );
-    use canic::db::inspection::{Admission, INSPECT, Response};
+    use canic::db::inspection::{Admission, INSPECT, LIMITS, Response};
     let inspect = async || {
         let bytes = pic
             .query_call(
                 canister,
                 canister,
                 "canic_db_inspect",
-                application_request(INSPECT, &()),
+                method::encode_frame(
+                    &(),
+                    method::Frame {
+                        method: INSPECT,
+                        direction: method::Direction::Request,
+                    },
+                    LIMITS,
+                )
+                .unwrap(),
             )
             .await
             .unwrap();
-        application_reply::<Response>(INSPECT, &bytes)
+        method::decode_frame::<Response>(
+            &bytes,
+            method::Frame {
+                method: INSPECT,
+                direction: method::Direction::Response,
+            },
+            LIMITS,
+        )
+        .unwrap()
     };
     let inspected = inspect().await;
     assert_eq!(
@@ -586,7 +609,7 @@ async fn mixed_history_matches_independent_model_through_upgrade_and_copy() {
     );
     let job = async |request: CountRequest| {
         let WriteReply::Count(result, _) =
-            mounted_write(pic, canister, &WriteRequest::Count(request)).await
+            fixture_write(pic, canister, &WriteRequest::Count(request)).await
         else {
             panic!("expected count reply")
         };
@@ -637,7 +660,7 @@ async fn mixed_history_matches_independent_model_through_upgrade_and_copy() {
         .update_call(
             canister,
             anonymous,
-            "canic_db_write",
+            WRITE,
             application_request(
                 WRITE,
                 &WriteRequest::Count(CountRequest::Cancel(handle.clone())),
@@ -683,7 +706,7 @@ async fn mixed_history_matches_independent_model_through_upgrade_and_copy() {
             assert_eq!(empty_continued, 1);
             upgrade().await;
             let before = pic.get_stable_memory(canister).await;
-            let denied = mounted_query(
+            let denied = fixture_query(
                 pic,
                 canister,
                 anonymous,
@@ -1099,7 +1122,7 @@ async fn skewed_listing_and_retained_count_across_write_and_upgrade() {
     pic.install_canister(canister, wasm.clone(), vec![], None)
         .await;
 
-    let update = async |request| mounted_write(&pic, canister, &request).await;
+    let update = async |request| fixture_write(&pic, canister, &request).await;
     let write = async |model: &mut Model, commands: Vec<Command>| {
         model.apply(&commands).unwrap();
         let WriteReply::Batch(result, instructions) =
@@ -1126,7 +1149,7 @@ async fn skewed_listing_and_retained_count_across_write_and_upgrade() {
         write(&mut model, batch).await;
     }
     let read_page = async |request: QueryRequest| {
-        let QueryReply::Items(result, cost) = mounted_query(&pic, canister, canister, request)
+        let QueryReply::Items(result, cost) = fixture_query(&pic, canister, canister, request)
             .await
             .unwrap()
         else {
@@ -1413,7 +1436,7 @@ async fn retained_counts_by_parent_selectivity() {
     let canister = pic.create_canister().await;
     pic.add_cycles(canister, 10_000_000_000_000).await;
     pic.install_canister(canister, wasm, vec![], None).await;
-    let update = async |request| mounted_write(&pic, canister, &request).await;
+    let update = async |request| fixture_write(&pic, canister, &request).await;
     let write = async |commands| {
         assert!(matches!(
             update(WriteRequest::Batch(false, commands)).await,
@@ -1433,7 +1456,7 @@ async fn retained_counts_by_parent_selectivity() {
     let expected = items.iter().filter(|item| item.3 == 1).count() as u64;
     assert_eq!(expected, 415);
     let read = async |request| {
-        mounted_query(&pic, canister, canister, request)
+        fixture_query(&pic, canister, canister, request)
             .await
             .unwrap()
     };
@@ -1683,7 +1706,7 @@ async fn compare_mounted_read_modify_write_batch_sizes() {
             .await;
         let write = async |commands| {
             let WriteReply::Batch(result, work) =
-                mounted_write(&pic, canister, &WriteRequest::Batch(false, commands)).await
+                fixture_write(&pic, canister, &WriteRequest::Batch(false, commands)).await
             else {
                 panic!("expected batch reply")
             };
@@ -1707,7 +1730,7 @@ async fn compare_mounted_read_modify_write_batch_sizes() {
         let cycles = before - pic.cycle_balance(canister).await;
         let verify = async |model: &Model| {
             for parent in 1..=4 {
-                let QueryReply::Snapshot(result, _) = mounted_query(
+                let QueryReply::Snapshot(result, _) = fixture_query(
                     &pic,
                     canister,
                     canister,
@@ -1776,7 +1799,7 @@ async fn compare_returned_managed_row_with_read_after_commit() {
                 .await;
             pic.tick().await;
             let before = pic.cycle_balance(canister).await;
-            let reply = mounted_write(
+            let reply = fixture_write(
                 &pic,
                 canister,
                 &WriteRequest::ReplaceManaged {
@@ -1843,7 +1866,7 @@ async fn managed_upsert_replays_across_upgrade_and_refuses_a_conflicting_batch()
 
     let upsert = async |body: &str, second: Option<&str>| {
         let request = WriteRequest::UpsertManaged(body.into(), second.map(str::to_owned));
-        let WriteReply::Managed(row, _) = mounted_write(&pic, canister, &request).await else {
+        let WriteReply::Managed(row, _) = fixture_write(&pic, canister, &request).await else {
             panic!("expected managed row")
         };
         row
@@ -1900,7 +1923,7 @@ async fn grouped_count_under_interleaved_writes() {
 
     let update = async |request| {
         let before = pic.cycle_balance(canister).await;
-        let reply = mounted_write(&pic, canister, &request).await;
+        let reply = fixture_write(&pic, canister, &request).await;
         (reply, before - pic.cycle_balance(canister).await)
     };
     let write = async |model: &mut Model, commands: Vec<Command>| {

@@ -1,6 +1,7 @@
 //! Transport types shared by the local DB console and its fixture canister.
 #![forbid(unsafe_code)]
 
+pub mod browse;
 #[cfg(feature = "fixture-codec")]
 pub mod fixture_codec;
 

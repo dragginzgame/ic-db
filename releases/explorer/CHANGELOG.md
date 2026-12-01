@@ -1,5 +1,15 @@
 # IC DB Explorer changelog
 
+## [0.7.2]
+
+### ✨ Added
+
+- Browse bounded rows in the Data view, follow references and select a canister through a host-supplied transport. The local fixture provides a working adapter. [#51 — browse entity pages](https://github.com/dragginzgame/ic-db/issues/51).
+
+### 🔄 Changed
+
+- The fixture client now prepares Document table pages, including the optional related Entry columns, for the record browser.
+
 ## [0.7.1] - 2026-12-01
 
 ### 🔄 Changed

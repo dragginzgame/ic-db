@@ -16,7 +16,6 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::sync::Arc;
 
 type Failure = (StatusCode, String);
-const ADDRESS: &str = "127.0.0.1:4175";
 
 #[derive(Clone)]
 struct Fixture {
@@ -175,6 +174,17 @@ async fn records(
     .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))
 }
 
+async fn browse_data(
+    State(fixture): State<Fixture>,
+    Json(request): Json<ic_db_cli::browse::Request>,
+) -> Result<Json<ic_db_cli::browse::Page>, Failure> {
+    fixture
+        .read::<Result<_, String>>("explorer_data", 156, &request)
+        .await?
+        .map(Json)
+        .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))
+}
+
 fn fixture_routes(fixture: Fixture) -> Router {
     Router::new()
         .route("/api/records-store/documents", get(documents))
@@ -182,6 +192,7 @@ fn fixture_routes(fixture: Fixture) -> Router {
         .route("/api/stores", get(stores))
         .route("/api/schema", get(schema))
         .route("/api/records", get(records))
+        .route("/api/browse", axum::routing::post(browse_data))
         .with_state(fixture)
 }
 
@@ -192,7 +203,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(path) => std::fs::read(path)?,
         None => include_bytes!("../bundle/fixture.wasm").to_vec(),
     };
-    let listener = tokio::net::TcpListener::bind(ADDRESS).await?;
+    let port =
+        std::env::var("IC_DB_EXPLORER_PORT").map_or(Ok(4175), |value| value.parse::<u16>())?;
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
     let pic = Arc::new(ic_db_cli::host::instance().await?);
     let canister = pic.create_canister().await;
     pic.add_cycles(canister, 2_000_000_000_000).await;

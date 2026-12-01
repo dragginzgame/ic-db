@@ -10,6 +10,8 @@ IC DB owns detailed inspection of its compiled schema. The local console uses th
 entity and named-type selection. Canic and the embedding application own remote
 transport, authorization and endpoint qualification.
 The changelog and Git tags record releases.
+Native row browsing uses the store roster to resolve a stable key and the query planner to read a primary-key page. The host supplies an entity and top-level field allowlist on every call. A visible structured field includes all its members. Primary-key components must be visible because a continuation contains its traversal position. The cursor also binds the projection, executable schema and database incarnation. The page exposes typed values using the admitted schema and borrows variable-length scalars from its projected bytes. Each projected row reserves four bytes for omitted-field positions. Key components have priority when allocating the remaining budget. An oversized value gets a typed truncation marker. Exact relation lookup admits each primary-key component against the target schema and reads the inclusive point bound using the same executor. The [frozen shell call boundary](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-cli/src/shell/call.rs) placed remote invocation outside rendering. IC DB keeps transport with the host and uses its existing fluent executor for these reads.
+
 Application helpers can borrow a database directly or independently obtain a
 `DatabaseSession` clone from their host. One attachment owns the storage lease.
 A session query owns a handle and observes committed data at execution.

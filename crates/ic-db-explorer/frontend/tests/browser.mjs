@@ -7,7 +7,7 @@ const browser = await chromium.launch({
 });
 try {
   const page = await browser.newPage();
-  const base = "http://127.0.0.1:4175";
+  const base = process.env.IC_DB_EXPLORER_URL ?? "http://127.0.0.1:4175";
   await page.goto(base);
   const records = page.getByRole("region", { name: "Stored records" });
   async function checkSchemaOrder() {
@@ -234,6 +234,53 @@ try {
   await records.getByText("No current Grid with ID 4294967295.").waitFor();
   await store.selectOption("RecordsStore");
   await first.filter({ hasText: /^1$/ }).waitFor();
+  // Use the same seeded data first through the local adapter and then through
+  // a host-supplied transport with a second canister selection.
+  await page.goto(base + "/?store=RecordsStore&entity=Document&view=data");
+  const data = page.getByRole("region", {name:"Data",exact:true});
+  await data.getByRole("link",{name:"Entry 1",exact:true}).first().click();
+  await page.getByRole("heading",{name:"Entry",exact:true}).waitFor();
+  await data.locator("tbody tr").first().waitFor();
+  assert.equal(await data.locator("tbody tr").count(),1);
+  const catalog=await (await page.request.get(base+"/api/schema?store=RecordsStore")).json();
+  catalog.schema_fingerprint=Buffer.from(catalog.status.schema).toString("hex");
+  await page.addInitScript(schema=>{
+    window.icDbExplorer={
+      canisters:["first","second"].map(id=>({id,label:id,stores:[{key:"m1.records.v1",schema}]})),
+      async readPage(canister,req,signal){
+        window.lastBrowse={canister,req};
+        const response=await fetch("/api/browse",{method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({...req,store:"RecordsStore",rows:2,bytes:req.entity==="BinaryObject"?16:req.bytes}),signal});
+        if(!response.ok)throw Error(await response.text());
+        return response.json();
+      }
+    };
+  },catalog);
+  await page.goto(base+"/?view=data&entity=Entry");
+  await data.locator("tbody tr").first().waitFor();
+  await data.getByRole("button",{name:"Next"}).click();
+  await data.getByText("Page 2").waitFor();
+  await data.locator("tbody tr").first().waitFor();
+  assert.ok((await page.evaluate(()=>window.lastBrowse.req.after)).length>0);
+  await page.getByLabel("Canister").selectOption("second");
+  await data.getByText("Page 1").waitFor();
+  await data.locator("tbody tr").first().waitFor();
+  assert.equal(await page.evaluate(()=>window.lastBrowse.canister),"second");
+  for(const [entity,value] of [["BinaryObject","Truncated"],["TimeRow","2023-11-15T22:13:20.000Z"],["IdentityRow","2vxsx-fae"]]){
+    await page.getByRole("button",{name:new RegExp("^"+entity+" ")}).click();
+    await data.getByText(value,{exact:true}).first().waitFor();
+  }
+  await page.getByRole("button",{name:/^Document /}).click();
+  await data.getByRole("link",{name:"Entry 1",exact:true}).first().click();
+  await page.getByRole("heading",{name:"Entry",exact:true}).waitFor();
+  await data.locator("tbody tr").first().waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.lastBrowse.req.key),["1"]);
+  await page.route("**/api/browse",async route=>{
+    const res=await route.fetch();
+    await route.fulfill({json:{...await res.json(),fingerprint:"outdated"}});
+  });
+  await page.getByRole("button",{name:/^Document /}).click();
+  await data.getByRole("alert").filter({hasText:/schema has changed/}).waitFor();
   console.log(
     "Verified real rows, forward/back paging, all catalogue entities and read-only routes.",
   );

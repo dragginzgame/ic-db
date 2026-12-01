@@ -2,6 +2,8 @@
 
 mod blob;
 #[cfg(feature = "explorer")]
+mod data;
+#[cfg(feature = "explorer")]
 mod explorer;
 #[cfg(feature = "retained-console")]
 pub(crate) mod migration;
