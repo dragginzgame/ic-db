@@ -1106,9 +1106,9 @@ dependencies = [
 
 [[package]]
 name = "ic-jobs"
-version = "0.40.0"
+version = "0.40.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29b7ca131d57bb6269b2146122073272d159074d4c28952418012bf8a46935bf"
+checksum = "aac8ff86748c3234a13a1b06119b52b94030af9b78af167f645487dea443ac22"
 dependencies = [
  "chrono",
  "ic-metrics",
@@ -1189,9 +1189,9 @@ dependencies = [
 
 [[package]]
 name = "ic-storage"
-version = "0.80.6"
+version = "0.80.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "598e7b4093383b82777ed0a592841f8788bd737eae4c149a2dc3d7188deaccae"
+checksum = "c05304659ee51ef353c5a8d2c76df8a513d6cbc93a10a5e2b2a9935d620ad60d"
 dependencies = [
  "ic-platform-runtime",
  "serde",
@@ -1209,9 +1209,9 @@ dependencies = [
 
 [[package]]
 name = "ic-timers"
-version = "0.46.19"
+version = "0.46.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cbda2634237a434c15073ce78d1d44ce922d319074b8c32137b8f1ebf9c4eb6c"
+checksum = "72f426a9ec6ffc56f47127a1e143df0431db074fd792b49e577428366668723d"
 dependencies = [
  "ic-metrics",
  "ic-platform-runtime",
@@ -2683,9 +2683,9 @@ dependencies = [
 
 [[package]]
 name = "toko-tooling"
-version = "0.47.1"
+version = "0.47.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d615d80abcb92b5221580b1d51736505b05c51c13efafaaaf2e0922bfc0eae1"
+checksum = "b8dcc39cae39b49b29aacb7498f32d7b004b0b1aea97e1763f27be9b46e1a968"
 
 [[package]]
 name = "toml"

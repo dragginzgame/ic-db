@@ -6,11 +6,10 @@ use super::{
 };
 use crate::{EntitySchema, Error, IndexValue};
 
-pub(super) struct Collection {
+pub(super) struct Collection<'a> {
     rows: Vec<Row>,
     state_bytes: usize,
-    limit: usize,
-    descending: bool,
+    request: &'a Request<'a>,
     prefix_len: Option<usize>,
 }
 
@@ -19,13 +18,12 @@ struct Row {
     bytes: Vec<u8>,
 }
 
-impl Collection {
-    pub(super) fn new(request: &Request<'_>, strategy: super::distinct::Strategy) -> Self {
+impl<'a> Collection<'a> {
+    pub(super) fn new(request: &'a Request<'a>, strategy: super::distinct::Strategy) -> Self {
         Self {
             rows: Vec::new(),
             state_bytes: 0,
-            limit: request.rows,
-            descending: request.descending,
+            request,
             prefix_len: match strategy {
                 super::distinct::Strategy::Sorted { prefix_len } => Some(prefix_len),
                 _ => None,
@@ -42,6 +40,9 @@ impl Collection {
         spans: &[(u16, u16)],
         key: &mut Vec<u8>,
     ) -> Result<(), Error> {
+        if self.prefix_len.is_none() {
+            self.request.check_result_count(self.rows.len() + 1)?;
+        }
         key.clear();
         let order = plan.sort.as_ref().ok_or(Error::InvalidQuery)?;
         // Trailing fields only order representatives of the same projected
@@ -67,13 +68,13 @@ impl Collection {
         // evicted, a tuple ranks below every retained tuple, even if seen again
         // with a different primary tie-breaker.
         let compare = |row: &Row| {
-            if self.descending {
+            if self.request.descending {
                 key.as_slice().cmp(&row.key)
             } else {
                 row.key.as_ref().cmp(key.as_slice())
             }
         };
-        let candidates = if self.rows.len() == self.limit {
+        let candidates = if self.rows.len() == self.request.rows {
             let (worst, better) = self.rows.split_last().ok_or(Error::InvalidQuery)?;
             if !compare(worst).is_gt() {
                 return Ok(());
@@ -88,7 +89,10 @@ impl Collection {
             Ok(_) => return Ok(()),
             Err(position) => position,
         };
-        if self.rows.len() == self.limit {
+        if self.prefix_len.is_some() {
+            self.request.check_result_count(self.rows.len() + 1)?;
+        }
+        if self.rows.len() == self.request.rows {
             // Release the worst retained output before charging its replacement.
             let removed = self.rows.pop().ok_or(Error::InvalidQuery)?;
             self.state_bytes -= removed.key.len() + removed.bytes.capacity();
@@ -119,10 +123,6 @@ impl Collection {
         );
 
         Ok(())
-    }
-
-    pub(super) fn result_count(&self) -> usize {
-        self.rows.len()
     }
 
     // Only called after the scanner observes exhaustion. Retained keys are unique.

@@ -103,10 +103,10 @@ fn key(value: IndexValue<'_>) -> Vec<u8> {
 
 #[test]
 fn default_identity_and_exact_fixed_bytes_share_one_canonical_representation() {
-    // Independent Node byte framing and SHA-256.
+    // Independent byte framing and SHA-256.
     fingerprint::check(
         Schema::new(&[AccountRow::SCHEMA]).unwrap().fingerprint(),
-        "413850bca71d0d2f6a9dcc425d7ecc92ed42ac178dcdb23f26cd25d27772c6a2",
+        "92b4037b7468af7ccf5ab9554e5987d617dabdd0b4db2a8aa53558924afb58bc",
     );
     for len in 0..=29 {
         let owner = vec![0xa5; len];
@@ -142,9 +142,10 @@ fn default_identity_and_exact_fixed_bytes_share_one_canonical_representation() {
         zone: true,
     };
     let mut golden = vec![7, 0, 0, 0, 0, 0, 0, 0, 0];
+    golden.push(1);
     golden.extend(1_u8..=32);
     golden.extend([1, 0, 0, 0, 4]);
-    golden.extend([0; 32]);
+    golden.push(0);
     golden.push(1);
     assert_eq!(row.encode().unwrap(), golden);
     assert_eq!(AccountRow::decode(&golden).unwrap().value.subaccount, None);
@@ -161,8 +162,13 @@ fn default_identity_and_exact_fixed_bytes_share_one_canonical_representation() {
     let mut excess = golden.clone();
     excess.push(0);
     assert!(matches!(AccountRow::decode(&excess), Err(Error::Corrupt)));
+    for suffix in [vec![2], vec![1; 32], [vec![1], vec![0; 32]].concat()] {
+        let mut bad = golden.clone();
+        bad.splice(47..48, suffix);
+        assert!(matches!(AccountRow::decode(&bad), Err(Error::Corrupt)));
+    }
     let mut bad = golden.clone();
-    bad[41..45].copy_from_slice(&30_u32.to_le_bytes());
+    bad[42..46].copy_from_slice(&30_u32.to_le_bytes());
     assert!(matches!(AccountRow::decode(&bad), Err(Error::Corrupt)));
     let mut short = golden;
     short.remove(9);
@@ -178,11 +184,12 @@ fn ordered_components_follow_owner_then_effective_subaccount() {
             assert_eq!(key((*a).into()).cmp(&key((*b).into())), i.cmp(&j));
         }
     }
-    let mut literal = vec![1, 4];
+    let mut literal = vec![1, 4, 1];
     literal.extend([255; 32]);
     assert_eq!(key(account(&[4], Some([255; 32])).into()), literal);
     let bytes: Subaccount = std::array::from_fn(|i| i as u8);
-    assert_eq!(key(bytes.into()), bytes);
+    assert_eq!(key(bytes.into()), [&[1][..], &bytes].concat());
+    assert_eq!(key([0; 32].into()), [0]);
     for (a, b) in [([0; 32], [1; 32]), ([1; 32], [255; 32])] {
         assert!(key(a.into()) < key(b.into()));
     }
@@ -276,7 +283,7 @@ fn indexed_default_account_refusal_noop_and_final_state_exchange() {
     let mut physical = vec![3];
     physical.extend(AccountRow::SCHEMA.id.to_be_bytes());
     physical.extend(index.id.to_be_bytes());
-    physical.extend([1, 1, 4]);
+    physical.extend([1, 1, 4, 1]);
     physical.extend([255; 32]);
     physical.extend(5_u64.to_be_bytes());
     physical.extend(5_u64.to_be_bytes());
@@ -306,9 +313,14 @@ fn collections_cannot_hide_duplicate_default_accounts_or_malformed_owners() {
     assert_eq!(row.set.0.len(), 2);
     let bytes = row.encode().unwrap();
     assert_eq!(Collections::decode(&bytes).unwrap(), row);
-    // Empty-owner accounts occupy 36 bytes; the first map key starts at 88.
+    let mut present_zero = row.clone();
+    present_zero.map.0.insert(default, Some([0; 32]));
+    let encoded = present_zero.encode().unwrap();
+    assert_eq!(encoded.len(), bytes.len() + 1);
+    assert_eq!(Collections::decode(&encoded).unwrap(), present_zero);
+    // Two five-byte list items place the first map key at 26, followed by its absent value.
     let mut duplicate = bytes.clone();
-    duplicate.splice(125..162, vec![0; 36]);
+    duplicate.splice(32..70, [0; 5]);
     assert!(matches!(
         Collections::decode(&duplicate),
         Err(Error::Corrupt)
@@ -368,17 +380,19 @@ struct LargeAccounts {}
 fn account_lists_respect_the_row_byte_budget() {
     let mut row = LargeAccounts {
         id: 1,
-        values: vec![account(&[255; 29], Some([255; 32])); 62],
+        values: vec![account(&[255; 29], Some([255; 32])); 61],
     };
     let bytes = row.encode().unwrap();
-    assert_eq!(bytes.len(), 4042);
+    assert_eq!(bytes.len(), 4038);
     assert_eq!(LargeAccounts::decode(&bytes).unwrap(), row);
     row.values.push(row.values[0]);
     assert!(matches!(row.encode(), Err(Error::Limit)));
     let mut bad = bytes;
-    bad[8..12].copy_from_slice(&63_u32.to_le_bytes());
+    bad[8..12].copy_from_slice(&62_u32.to_le_bytes());
     bad.extend([29, 0, 0, 0]);
-    bad.extend([255; 61]);
+    bad.extend([255; 29]);
+    bad.push(1);
+    bad.extend([255; 32]);
     assert!(matches!(LargeAccounts::decode(&bad), Err(Error::Corrupt)));
 }
 

@@ -528,6 +528,18 @@ fn complete_sort_uses_exact_text_keys_and_bounds_retained_buffers() {
             .collect::<Vec<_>>(),
         expected
     );
+    let distinct_labels = || sorted().distinct().select(|r| r.label);
+    assert_eq!(
+        distinct_labels()
+            .collect_bounded(expected.len())
+            .unwrap()
+            .len(),
+        expected.len()
+    );
+    assert!(matches!(
+        distinct_labels().collect_bounded(expected.len() - 1),
+        Err(Error::TooManyRows)
+    ));
     let rows = sorted().fetch().unwrap();
     assert_eq!(
         rows.rows.iter().map(|r| r.id).collect::<Vec<_>>(),
@@ -536,6 +548,18 @@ fn complete_sort_uses_exact_text_keys_and_bounds_retained_buffers() {
     // The payload needs more than 4 KiB as a sort key. A sole-result probe
     // still admits the order and validates matching owners before deciding.
     let by_payload = || db.query::<SortRow>().order_asc(SortRow::PAYLOAD);
+    // A zero cap is disproved even when the first row cannot fit a sort key.
+    assert!(matches!(
+        by_payload().collect_bounded(0),
+        Err(Error::TooManyRows)
+    ));
+    assert!(matches!(
+        by_payload()
+            .distinct()
+            .select(|r| r.payload)
+            .collect_bounded(0),
+        Err(Error::TooManyRows)
+    ));
     assert!(matches!(
         by_payload().work_limit(2).try_one(),
         Err(Error::MultipleMatches)

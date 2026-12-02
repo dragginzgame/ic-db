@@ -19,6 +19,28 @@ pub const MAX_ROW_BYTES: usize = 32 * 1024;
 // A durable contract bound, independent of any future supplier API expansion.
 pub(crate) const MAX_PRINCIPAL_BYTES: usize = 29;
 
+// Rows and ordered keys use the same tag and optional 32-byte payload.
+pub(crate) fn subaccount_parts(value: Option<&Subaccount>) -> (u8, &[u8]) {
+    match value {
+        Some(sub) if *sub != [0; 32] => (1, sub),
+        _ => (0, &[]),
+    }
+}
+
+pub(crate) fn split_subaccount(bytes: &[u8]) -> Result<(Option<&Subaccount>, &[u8]), Error> {
+    match bytes.split_first() {
+        Some((0, rest)) => Ok((None, rest)),
+        Some((1, payload)) => {
+            let (sub, rest) = payload.split_first_chunk::<32>().ok_or(Error::Corrupt)?;
+            if *sub == [0; 32] {
+                return Err(Error::Corrupt);
+            }
+            Ok((Some(sub), rest))
+        }
+        _ => Err(Error::Corrupt),
+    }
+}
+
 /// Read the length prefix of a Text, Blob or collection span already validated by inspect_fields.
 pub(crate) fn validated_length(span: &[u8], optional: bool) -> Option<u32> {
     if optional && span[0] == 0 {
@@ -169,7 +191,13 @@ impl Encoder {
     }
 
     pub fn subaccount(&mut self, value: Subaccount) -> Result<(), Error> {
-        self.append(&value)
+        self.tagged_subaccount(Some(&value))
+    }
+
+    fn tagged_subaccount(&mut self, value: Option<&Subaccount>) -> Result<(), Error> {
+        let (tag, payload) = subaccount_parts(value);
+        self.nat8(tag)?;
+        self.append(payload)
     }
 
     pub fn ulid(&mut self, value: Ulid) -> Result<(), Error> {
@@ -200,7 +228,7 @@ impl Encoder {
     pub fn account(&mut self, value: Account) -> Result<(), Error> {
         self.principal(&value.owner)?;
 
-        self.subaccount(*value.effective_subaccount())
+        self.tagged_subaccount(value.subaccount.as_ref())
     }
 
     // IcyDB's owned U256 payload is exactly 32 big-endian bytes. Preserve that
@@ -544,7 +572,13 @@ impl<'a> Decoder<'a> {
     }
 
     pub fn subaccount(&mut self) -> Result<Subaccount, Error> {
-        self.fixed()
+        Ok(self.tagged_subaccount()?.unwrap_or_default())
+    }
+
+    fn tagged_subaccount(&mut self) -> Result<Option<Subaccount>, Error> {
+        let (sub, rest) = split_subaccount(&self.bytes[self.position..])?;
+        self.position = self.bytes.len() - rest.len();
+        Ok(sub.copied())
     }
 
     pub fn ulid(&mut self) -> Result<Ulid, Error> {
@@ -575,11 +609,10 @@ impl<'a> Decoder<'a> {
 
     pub fn account(&mut self) -> Result<Account, Error> {
         let owner = self.principal()?;
-        let bytes = self.subaccount()?;
 
         Ok(Account {
             owner,
-            subaccount: (bytes != [0; 32]).then_some(bytes),
+            subaccount: self.tagged_subaccount()?,
         })
     }
 
@@ -661,7 +694,7 @@ impl<'a> Decoder<'a> {
             FieldType::Nat128 | FieldType::Int128 | FieldType::Ulid => {
                 self.take(16)?;
             }
-            FieldType::Subaccount | FieldType::U256 => {
+            FieldType::U256 => {
                 self.take(32)?;
             }
             scalar => {

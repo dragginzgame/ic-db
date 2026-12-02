@@ -579,11 +579,10 @@ impl<'a> Request<'a> {
             && (1..=MAX_OUTPUT).contains(&self.bytes)
     }
 
-    // A single-result probe never returns two rows. Once both are proven,
-    // the second needs no space in the response.
+    // An excess result proves overflow before its bytes are charged to the response.
     fn check_result_count(&self, count: usize) -> Result<(), Error> {
         if matches!(self.terminal, Some(RowGoal::Complete(max)) if count > max) {
-            return Err(Error::Limit);
+            return Err(Error::TooManyRows);
         }
         if self.terminal == Some(RowGoal::Only) && count > 1 {
             return Err(Error::MultipleMatches);
@@ -1188,7 +1187,8 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// Collect the complete ordered result within a maximum of 0..=512 matching rows.
     /// This maximum replaces the page limit. The work and encoded output budgets apply to the whole call.
     /// # Errors
-    /// Returns `Limit` if completion cannot be proved within the budgets. Refuses cursors.
+    /// Returns `TooManyRows` on a proven extra result and `Limit` on inconclusive
+    /// work or whole-result byte exhaustion. Refuses cursors.
     pub fn collect_bounded(self, max_rows: usize) -> Result<Vec<E>, Error> {
         self.terminal_page(RowGoal::Complete(max_rows), Self::entity_page)
             .map(|page| page.rows)
@@ -2105,6 +2105,10 @@ fn execute_inner<M: Memory>(
             span_fields: plan.span_fields,
         }
         .matches(&plan.terms, &mut component, &mut right_component)?;
+        // Even DISTINCT has one result on its first match, before constructing a key.
+        if matches && request.terminal == Some(RowGoal::Complete(0)) {
+            return Err(Error::TooManyRows);
+        }
         let boundary = distinct::boundary(entity, plan.index, plan.distinct, &stored_key)?;
         let duplicate = boundary.is_some_and(|key| previous.as_deref() == Some(key));
         if matches && let Some(accumulator) = aggregate.as_mut() {
@@ -2121,8 +2125,6 @@ fn execute_inner<M: Memory>(
             }
         } else if matches && let Some(collection) = sorted.as_mut() {
             collection.push(entity, plan, &values, &bytes, &spans, &mut component)?;
-            // Later candidates can change the top two, but cannot make them one result.
-            request.check_result_count(collection.result_count())?;
         } else if matches && !duplicate {
             request.check_result_count(page.rows.len() + 1)?;
             let Some(row) =

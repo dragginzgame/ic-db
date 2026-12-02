@@ -186,7 +186,7 @@ async fn product_records_and_message_boundary() {
     assert_eq!(
         original.0.map(|b| format!("{b:02x}")).concat(),
         // Store-v1 hash domain and row codec 1 over the 31-entity fixture contract.
-        "4d7b8f8f7f72c241c1c859990f2e28287cb740b80c1e3d1f3dc34e7ee1af17d5"
+        "e63f45fa452ca8f895daebb36e5f0a50fe929d13b03db9eb84e5cd9248bc65e6"
     );
     assert_eq!(original.1, [1; 16]);
     assert_eq!(original.2, 1);
@@ -254,14 +254,14 @@ async fn product_records_and_message_boundary() {
         "sub".into(),
         "Subaccount".into(),
         false,
-        "32 bytes".into(),
+        "1 byte for zero, 33 otherwise".into(),
         None
     )));
     assert!(entity("AccountRow").2.contains(&(
         "value".into(),
         "Account".into(),
         false,
-        "owner max 29 bytes; subaccount 32 bytes".into(),
+        "owner max 29 bytes; subaccount suffix 1 byte for default, 33 otherwise".into(),
         None
     )));
     assert!(entity("FloatRow").2.contains(&(
@@ -2116,11 +2116,15 @@ async fn accounts_preserve_default_identity_order_and_rollback() {
         .enumerate()
         .map(|(n, value)| (n as u64 + 1, Some(value.clone()), [n as u8; 32], value))
         .collect();
-    // Independent row oracle: u32 owner length, owner bytes, effective 32-byte subaccount.
+    // Independent row oracle: u32 owner length, owner bytes, tag, and only a non-default payload.
     let account_bytes = |value: &AccountInput| {
         let mut bytes = (value.0.len() as u32).to_le_bytes().to_vec();
         bytes.extend(&value.0);
-        bytes.extend(value.1.unwrap_or([0; 32]));
+        let sub = value.1.filter(|s| *s != [0; 32]);
+        bytes.push(u8::from(sub.is_some()));
+        if let Some(sub) = sub {
+            bytes.extend(sub);
+        }
 
         bytes
     };
@@ -2132,7 +2136,10 @@ async fn accounts_preserve_default_identity_order_and_rollback() {
                 if let Some(maybe) = maybe {
                     bytes.extend(account_bytes(maybe));
                 }
-                bytes.extend(sub);
+                bytes.push(u8::from(*sub != [0; 32]));
+                if *sub != [0; 32] {
+                    bytes.extend(sub);
+                }
                 bytes.extend(account_bytes(value));
                 bytes.push(1);
 
@@ -2213,12 +2220,13 @@ async fn accounts_preserve_default_identity_order_and_rollback() {
         );
     }
     let mut golden = vec![7, 0, 0, 0, 0, 0, 0, 0, 0];
+    golden.push(1);
     golden.extend(1_u8..=32);
     golden.extend([1, 0, 0, 0, 4]);
-    golden.extend([0; 32]);
+    golden.push(0);
     golden.push(1);
     let mut bad_owner = golden.clone();
-    bad_owner[41..45].copy_from_slice(&30_u32.to_le_bytes());
+    bad_owner[42..46].copy_from_slice(&30_u32.to_le_bytes());
     let mut bad_tag = golden.clone();
     bad_tag[8] = 2;
     let mut short = golden.clone();

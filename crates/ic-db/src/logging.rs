@@ -95,6 +95,7 @@ pub(crate) fn observe<T>(
             Error::JobCapacity => "aggregate job capacity exhausted",
             Error::ArithmeticOverflow => "arithmetic overflow",
             Error::InvalidQuery => "invalid query",
+            Error::TooManyRows => "result exceeds row cap",
             Error::MultipleMatches => "multiple rows matched",
             Error::InvalidCursor => "invalid cursor",
             Error::RowTooLarge => "row exceeds output allowance",

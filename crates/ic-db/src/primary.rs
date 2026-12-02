@@ -1,7 +1,7 @@
 //! Small typed identity boundary over shared commit/traversal execution.
 //! Primary and secondary keys share their ordered component encoding.
 
-use crate::{Account, Error, FieldType, IndexValue, Principal, Subaccount, U256, Ulid, key};
+use crate::{Account, Error, FieldType, IndexValue, Principal, Subaccount, U256, Ulid};
 
 /// An application key branded with the entity that owns it. Constructing one
 /// does not read storage or prove that the row exists.
@@ -198,35 +198,31 @@ impl KeyComponent {
                 bytes.try_into().map_err(|_| Error::Corrupt)?,
             ))),
             FieldType::Subaccount => Ok(Self::Subaccount(
-                bytes.try_into().map_err(|_| Error::Corrupt)?,
+                exact_subaccount(bytes)?.unwrap_or_default(),
             )),
             FieldType::Principal | FieldType::Account => {
-                let mut remaining = bytes;
-                key::consume(&mut remaining, field)?;
-                if !remaining.is_empty() {
-                    return Err(Error::Corrupt);
-                }
-                // Component admission proves the owner length and, for an
-                // account, the complete effective-subaccount suffix.
-                let owner_end = 1 + usize::from(bytes[0]);
-                let owner =
-                    Principal::try_from_slice(&bytes[1..owner_end]).map_err(|_| Error::Corrupt)?;
-
-                if field == FieldType::Principal {
-                    Ok(Self::Principal(owner))
-                } else {
-                    let subaccount: Subaccount =
-                        bytes[owner_end..].try_into().map_err(|_| Error::Corrupt)?;
-
-                    Ok(Self::Account(Account {
+                let (owner, suffix) = crate::key::split_owner(bytes)?;
+                let owner = Principal::try_from_slice(owner).map_err(|_| Error::Corrupt)?;
+                match field {
+                    FieldType::Principal if suffix.is_empty() => Ok(Self::Principal(owner)),
+                    FieldType::Account => Ok(Self::Account(Account {
                         owner,
-                        subaccount: (subaccount != [0; 32]).then_some(subaccount),
-                    }))
+                        subaccount: exact_subaccount(suffix)?,
+                    })),
+                    _ => Err(Error::Corrupt),
                 }
             }
             _ => Err(Error::Corrupt),
         }
     }
+}
+
+fn exact_subaccount(bytes: &[u8]) -> Result<Option<Subaccount>, Error> {
+    let (sub, rest) = crate::codec::split_subaccount(bytes)?;
+    if !rest.is_empty() {
+        return Err(Error::Corrupt);
+    }
+    Ok(sub.copied())
 }
 
 // Keep scalar query operands independent of complete row identities.

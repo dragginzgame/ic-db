@@ -235,6 +235,8 @@ pub enum Error {
     InvalidQuery,
     /// A query requiring at most one matching entity found a second.
     MultipleMatches,
+    /// Complete collection proved that the result exceeds the caller’s row cap.
+    TooManyRows,
     /// Malformed continuation or a different database/schema/query boundary.
     InvalidCursor,
     /// One matching encoded row exceeds the whole requested output-byte allowance.

@@ -170,3 +170,60 @@ async fn account_aliases_and_mixed_references_survive_rollback_and_upgrade() {
     );
     owned.drop().await;
 }
+
+/// Compare identical account-row updates on a fresh canister for each distribution.
+#[tokio::test]
+#[ignore = "installed account storage measurement"]
+async fn account_storage_cost() {
+    let wasm = ic_db_m0_rollback_driver::records_wasm();
+    let owned = instance().await.unwrap();
+    for (default_percent, zero_sub_percent) in
+        [(0, 100), (90, 100), (100, 100), (100, 90), (100, 0)]
+    {
+        let id = owned.create_canister().await;
+        owned.add_cycles(id, 10_000_000_000_000).await;
+        owned.install_canister(id, wasm.clone(), vec![], None).await;
+        let initial = owned.get_stable_memory(id).await.len();
+        let mut cold = 0;
+        let mut warm = 0;
+        for batch in 0..32_u64 {
+            let rows: Vec<_> = (0..32)
+                .map(|i| {
+                    let key = 1 + batch * 32 + i;
+                    let mut owner = vec![7; 29];
+                    owner[..8].copy_from_slice(&key.to_be_bytes());
+                    let account = (owner, (key % 100 >= default_percent).then_some([1u8; 32]));
+                    let sub = if key % 100 < zero_sub_percent {
+                        [0; 32]
+                    } else {
+                        [1; 32]
+                    };
+                    (key, Some(account.clone()), sub, account)
+                })
+                .collect();
+            let before = owned.cycle_balance(id).await;
+            let reply = owned
+                .update_call(
+                    id,
+                    id,
+                    "account_batch",
+                    wire_frame::request(49, &(rows, false)),
+                )
+                .await
+                .unwrap();
+            assert_eq!(wire_frame::response::<Result<(), u8>>(49, &reply), Ok(()));
+            let cost = before - owned.cycle_balance(id).await;
+            if batch == 0 {
+                cold = cost;
+            } else {
+                warm += cost;
+            }
+        }
+        let stable = owned.get_stable_memory(id).await.len();
+        println!(
+            "account-storage threshold={default_percent} zero_sub={zero_sub_percent} rows=1024 stable_growth={} cold={cold} warm={warm}",
+            stable - initial
+        );
+    }
+    owned.drop().await;
+}

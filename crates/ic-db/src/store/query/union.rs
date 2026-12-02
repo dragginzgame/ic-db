@@ -31,7 +31,10 @@ pub(super) fn prefixes(
     {
         return None;
     }
-    let width = key::fixed_width(entity.fields[plan.primary].value)?;
+    let max_owner_bytes = match entity.fields[plan.primary].value {
+        crate::FieldType::Subaccount => 33,
+        field => key::fixed_width(field)?,
+    };
     let clause = plan.clauses().find(|c| c.len() >= 2)?;
     let mut prefixes = Vec::<Prefix>::new();
     for term in clause {
@@ -47,7 +50,7 @@ pub(super) fn prefixes(
         })?;
         let mut bytes = super::super::index_prefix(entity.id, index.id);
         value.append_component(field.optional, &mut bytes);
-        if bytes.len() + width > crate::MAX_INDEX_KEY_BYTES {
+        if bytes.len() + max_owner_bytes > crate::MAX_INDEX_KEY_BYTES {
             return None;
         }
         if !prefixes.iter().any(|p| p.bytes == bytes) {

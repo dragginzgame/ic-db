@@ -1,5 +1,13 @@
 # IC DB changelog
 
+## [0.51.0] - Unreleased
+
+### 🔄 Changed
+
+- Complete bounded queries return `Error::TooManyRows` when an extra result is proven. Work or total output exhaustion still returns `Error::Limit`. [#54 — Distinguish proven row overflow from incomplete reads](https://github.com/dragginzgame/ic-db/issues/54).
+- Standalone Subaccount fields and the subaccount inside Account share a compact encoding in rows and keys. Zero uses one byte and nonzero values use 33. Optional standalone fields preserve the distinction between absent and present zero. Stores using the previous encoding of either type refuse to open under the new schema.
+- Both workspaces use Toko Tooling 0.47.3. Publication verification targets now receive the selected packages’ evidence directory, attempt directory and publication mode.
+
 ## [0.50.4] - 2026-12-01
 
 ### 🔄 Changed

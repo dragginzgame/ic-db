@@ -168,7 +168,10 @@ For example, `query.work_limit(512).select(|r| r.id).collect_bounded(100)?`
 returns all matching IDs in query order or an error. The row cap can be zero.
 The default work budget is 128 candidates and the encoded output budget is
 128 KiB for the whole call. Named projections use `collect_bounded_as::<R>`.
-A continuation belongs to a paged read.
+`Error::TooManyRows` means the query found an extra result beyond the caller’s cap.
+If work or total output bytes run out before it can decide, it returns `Error::Limit`.
+For a pageable query, restart with `fetch()` and follow its cursor to finish the read.
+A single row larger than the output allowance still returns `Error::RowTooLarge`.
 
 Omit `using_index` for default primary-key result order. Filter operands must match the exact
 declared type. Pass a borrowed `String` or `Vec<u8>` directly, such as
@@ -882,7 +885,12 @@ and collection keys agree on that canonical value. Inspect `FloatRow` with
 `ic_db::Account` and `ic_db::Subaccount` (32 bytes). An account's absent and
 explicit-zero subaccounts share one identity and encoding; decoding returns
 `None` for that default. Account ordering compares the owner first, then the
-effective subaccount. Optional fields and collections use the same rules.
+effective subaccount. In rows and keys, the default uses a one-byte tag. A
+nondefault subaccount uses the tag plus 32 bytes. Standalone Subaccount fields
+and keys use the same encoding. For an optional standalone field, absence takes
+one byte, a present zero takes two, and a present nonzero value takes 34.
+Existing stores using the earlier encoding of either type refuse to open with
+the new schema.
 Inspect `AccountRow` with `db schema`; the Info column shows byte widths.
 `prim = "Ulid"` uses `ic_db::Ulid`, with exact 16-byte storage and ordered keys.
 Construct supplied values with `Ulid::from_bytes`, `Ulid::from_u128`, or parse

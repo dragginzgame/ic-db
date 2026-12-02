@@ -1,5 +1,11 @@
 # IC DB Explorer changelog
 
+## [0.7.3] - Unreleased
+
+### 🔄 Changed
+
+- Schema inspection shows the encoded size of zero and nonzero subaccounts, standalone and inside Account.
+
 ## [0.7.2] - 2026-12-01
 
 ### ✨ Added

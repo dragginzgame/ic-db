@@ -324,7 +324,7 @@ index's complete contract. No numeric authoring ID syntax remains supported.
 
 For a scalar reference inside a named record, the entity field declares the member and the target. Schema assembly resolves the complete member index and verifies the leaf type against the target primary key. The index already encodes absence at either the parent or the member, and the admitted fingerprint binds the field, target, selected index and indexed member path. Both commit and schema-copy validation read the reference from those index components. Target deletion seeks the same index under the usual batch bound. The frozen predecessor’s audit found that counting only successful lookups understated the work for repeated collection projections. IC DB’s direct scalar path yields at most one key per declaration per row and uses the existing final-state target set. [Frozen nested-relation audit](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/docs/reports/investigations/nested-relation-integrity-recovery.md) [Installed comparison](../../qualification/README.md#embedded-scalar-references)
 
-An entity can declare one scalar primary field or two ordered, required scalar fields. Each component uses the same self-delimiting ordered encoding as a scalar primary key. The concatenation orders rows lexicographically in declaration order. The widest pair is two Accounts at 124 bytes (two 29-byte principals with length bytes and 32-byte effective subaccounts). A nonunique secondary key appends the complete owner, and all secondary values store the owner. The complete physical key and cursor position remain bounded at 512 bytes. The schema fingerprint frames both names in order and binds each field's type. Scalar fingerprints retain their existing framing.
+An entity can declare one scalar primary field or two ordered, required scalar fields. Each component uses the same self-delimiting ordered encoding as a scalar primary key. The concatenation orders rows lexicographically in declaration order. The widest pair is two Accounts at 126 bytes (two 29-byte principals, each with a length byte and a 33-byte nondefault subaccount suffix). A nonunique secondary key appends the complete owner, and all secondary values store the owner. The complete physical key and cursor position remain bounded at 512 bytes. The schema fingerprint frames both names in order and binds each field's type. Scalar fingerprints retain their existing framing.
 
 A compound strong reference is declared on an unfiltered two-field index. Both required source fields must match the target key in order and type. Its ordinary index supplies reverse lookups. Batch preparation checks target existence and surviving dependents against the final batch state. Component fields may separately reference a scalar entity.
 
@@ -1553,6 +1553,13 @@ is an executable example of the selected contract, not another migration engine.
 A Boolean filtered index stores the field and required value in its schema fingerprint. Typed writes check the flag on the new row. Stored-row inspection uses the same flag when deriving old entries and validating owners. Schema copy rebuilds entries under the target declaration. Scalar reference deletion checks require a complete reverse path. Frozen IcyDB also binds filtered-index membership to schema field identity. IC DB admits one equality on a required top-level Bool and uses the existing sparse-entry representation. [Frozen schema predicate contract](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/schema/index_predicate/mod.rs)
 
 ## 5. Reads and query semantics
+
+A complete bounded read returns `TooManyRows` when it observes a result beyond
+the caller's row cap, after DISTINCT when applicable. Work and byte exhaustion
+can leave cardinality unknown and return a resource error. The caller can restart
+a pageable read with its ordinary cursor API. This preserves the distinction
+between the result cap and page budgets exercised by the [frozen scalar page
+tests](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/session/tests/cardinality_tiebreak/scalar_page_limits.rs).
 
 The optional `explain` feature describes the admitted fetch plan from schema and request data. It uses the same physical bounds, clause coverage and ordering decisions as the engine. A bounded sort can therefore be explained before the caller knows whether the actual candidates will fit its work limit. The page owns the execution counters. Frozen IcyDB also kept explanation outside execution. IC DB exposes typed page diagnostics for its fluent interface. [Frozen explanation module](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/query/explain/mod.rs)
 
@@ -4605,24 +4612,26 @@ or persisted contract; schema-owned policies are separate, versioned additions.
 Account/Subaccount fields use `value(item(prim="Account"))` or
 `prim="Subaccount"`, including optional/list forms and scalar set/map keys.
 The public values are re-exported Platform Types, with no extra database wrapper.
-Subaccount rows and keys contain exactly 32 raw bytes. Account rows contain the
+A standalone Subaccount and the subaccount inside an Account share one tagged
+encoding in rows and keys. Account rows contain the
 existing Principal encoding (u32 little-endian owner length, then raw owner)
-followed by 32 effective subaccount bytes. Absent and explicit-zero subaccounts
-therefore encode identically; decoding zero returns `subaccount: None`. This
-deliberately spends 32 bytes on default subaccounts for one simple canonical
-layout. A whole optional account's absence remains a separate presence tag.
+followed by a one-byte tag. Tag 0 encodes both absent and explicit-zero subaccounts
+and decodes to `subaccount: None` inside Account. For a standalone field it
+decodes to the all-zero array. An optional field has a separate presence tag, so
+absence and a present all-zero array are distinct. Tag 1 precedes the 32 subaccount bytes.
+Decoders reject other tags and tagged all-zero payloads.
 Account keys use the Principal key's one-byte length and raw owner, then the
-same 32 subaccount bytes. Ordering agrees with Platform Types: owner length,
+same tagged suffix. Ordering agrees with Platform Types: owner length,
 owner bytes, then effective subaccount. Operand types must match exactly.
 
 This retains frozen IcyDB `6d421e3`'s default-account equality and boundary cases
-from `icydb-schema/src/account/tests.rs` and `subaccount/tests.rs`, and adapts the
+from [account tests](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-schema/src/account/tests.rs) and [subaccount tests](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-schema/src/subaccount/tests.rs), and adapts the
 owned scalar codec's fixed 32-byte Subaccount payload. The Account row composition
 is new; it is not copied from a Wire representation. IcyDB's separate wrapper,
 transport conversions and packed presence-first account ordering are not retained:
 the existing platform value already supplies the selected equality/hash/order.
-Tags 20/21 bind Subaccount/Account into the contract; schemas without them retain
-their identities. No new dependency, durable metadata or authorization policy is
+Tags 28/27 bind Subaccount/Account into the contract. Stores using a previous
+layout for either type refuse to open before reading rows or indexes. No new dependency, durable metadata or authorization policy is
 added. Independent byte/order witnesses cover owner lengths 0–29, zero identity,
 duplicate stored map keys, malformed lengths and row limits. Wasm probes cover
 unique exchanges, no-ops/refusals, complete-message rollback and unchanged reopen.
@@ -4825,10 +4834,9 @@ nonunique index suffixes. Primary and secondary key encoding share the existing
 ordered scalar encoder: signed integers bias the sign bit, unsigned integers use
 big-endian bytes, and ULIDs retain their exact atom bytes. Payload widths are
 1/2/4/8/16/32 bytes for fixed-width keys; Principal uses a length byte and 0–29
-significant bytes. Account appends its 32-byte effective subaccount to that owner
-frame; Subaccount keys contain exactly 32 bytes. Existing key bytes and admitted schema identities are unchanged;
-new primary-key types were previously refused and cannot reopen another key type’s
-data. No width or signedness conversion is implicit in arguments or references.
+significant bytes. Account appends its tagged subaccount to that owner
+frame. Standalone Subaccount keys contain just the tagged subaccount. When scalar primary keys were introduced,
+each newly admitted type received its own identity. No width or signedness conversion is implicit in arguments or references.
 
 This retains IcyDB `6d421e3`'s entity-aware key validation and the corruption
 regressions in `db/data/key/tests.rs` and `db/commit/prepare/tests/mod.rs`:
@@ -4933,7 +4941,7 @@ before row decoding, including those already using row codec 3. No implicit
 migration or historical fallback decoder is provided; data is not recreated.
 Field tags are Nat64=`1`, Bool=`2`, Text=`3`, Int64=`4`, Nat128=`5`, Int128=`6`, Blob=`7`;
 Nat8/16/32=`8/9/10`, Int8/16/32=`11/12/13`, Principal=`14`, U256=`17`,
-Float32/Float64=`18/19`, Subaccount/Account=`20/21`, Ulid=`22`, Date=`23`,
+Float32/Float64=`18/19`, Subaccount/Account=`28/27`, Ulid=`22`, Date=`23`,
 Timestamp=`24`, Duration=`25`, and Decimal=`26` (followed by its u32 scale).
 Lists use tag `16`, followed by four little-endian u32 bounds (declared maximum
 items, row depth 32, structured values 256, total collection items 256), then the item
@@ -4979,7 +4987,7 @@ this contract deliberately, rather than silently changing derived names.
 Manifest key `[0]` stores `ICMF0001`, fingerprint and 16-byte nonzero incarnation.
 Entity-metadata/row/index keys start with tags 1/2/3, then the big-endian generated entity handle; rows add
 the exact ordered primary-key bytes (declared-width integer, 16-byte ULID or
-length-framed Principal/Account or 32-byte Subaccount). Index keys
+length-framed Principal/Account or tagged Subaccount). Index keys
 add the generated index handle and declared components.
 Integers occupy their exact width in big-endian order, with signed values' leading
 sign bit flipped. Principal occupies one length byte followed by 0–29 raw bytes.
@@ -4992,26 +5000,27 @@ independently. Nonunique indexes append the primary key. Index values are the ex
 key; entity metadata is little-endian `u64` revision followed by `u64` row count.
 
 Account remains the largest supported scalar primary-key encoding: one owner
-length byte, 0–29 owner bytes and 32 effective subaccount bytes (33–62 total).
+length byte, 0–29 owner bytes and a 1- or 33-byte subaccount suffix (2–63 total).
 This is not the largest stored value: Text, Blob and structured values have their
 own declared bounds within the 4096-byte row envelope. Account's row-field codec
-uses a four-byte owner length instead, giving 36–65 bytes before optional framing.
+uses a four-byte owner length instead, giving 5–66 bytes before optional framing.
 
 | Primary-key type | Encoded identity bytes | Complete row-key bytes |
 | --- | ---: | ---: |
 | Nat64 / Int64 | 8 | 13 |
 | Ulid / Nat128 / Int128 | 16 | 21 |
-| U256 / Subaccount | 32 | 37 |
+| U256 | 32 | 37 |
+| Subaccount | 1 or 33 | 6 or 38 |
 | Principal | 1–30 | 6–35 |
-| Account | 33–62 | 38–67 |
+| Account | 2–63 | 7–68 |
 
 Row keys add a one-byte tag and four-byte entity handle. Secondary keys start
 with nine namespace bytes; actual component bytes and any nonunique primary-key
 suffix consume the shared 512-byte limit. Four required Account components and
-an Account owner suffix therefore need at most 319 bytes. Text/Blob escaping and
+an Account owner suffix therefore need at most 324 bytes. Text/Blob escaping and
 compound components, not Account alone, motivate the independent complete-key cap.
 The shared map's variable-length `StoreKey` advertises 512 bytes for all key kinds;
-encoded keys are not padded to either 62 or 512 bytes. Supplier allocation overhead
+encoded keys are not padded to 512 bytes. Supplier allocation overhead
 is a separate measurement, not implied by these encoded lengths. Frozen IcyDB
 `6d421e3` derives its scalar primary-key maximum from Account and its composite
 maximum from four such components (`db/key_taxonomy/mod.rs`); its complete

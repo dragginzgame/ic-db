@@ -304,10 +304,12 @@ pub(super) fn key_range_proves_clause(
                 || (component.secondary()
                     && !index.is_some_and(|i| i.is_unique_lookup(fixed + 1))
                     && low.len() == high.len()
-                    && entity
-                        .index_field(component.name())
-                        .and_then(|f| crate::key::fixed_width(crate::key::operand_type(f.value)))
-                        .is_some()
+                    && entity.index_field(component.name()).is_some_and(|f| {
+                        // Equal-length Subaccounts in a nontrivial run all have tag 1.
+                        let field = crate::key::operand_type(f.value);
+                        field == crate::FieldType::Subaccount
+                            || crate::key::fixed_width(field).is_some()
+                    })
                     && complete_key_run(low, high, clause))
         }
         _ => false,

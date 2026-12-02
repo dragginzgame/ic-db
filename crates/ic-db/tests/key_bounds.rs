@@ -184,7 +184,7 @@ fn combined_fields_wide_owners_and_sparse_membership_share_the_cap() {
     ));
     let mut wide = Wide {
         id: [7; 32],
-        text: "x".repeat(469),
+        text: "x".repeat(468),
     };
     let mut batch = Batch::new();
     batch.insert(&wide).unwrap();
@@ -193,10 +193,16 @@ fn combined_fields_wide_owners_and_sparse_membership_share_the_cap() {
     let mut batch = Batch::new();
     batch.replace(&wide).unwrap();
     assert!(matches!(db.commit(batch), Err(Error::Limit)));
-    assert!(matches!(
-        db.index_prefix::<Wide>("text", &[wide.text.as_str().into()], 1),
-        Err(Error::Limit)
-    ));
+    // The same text fits with a one-byte zero owner, so the prefix is admissible.
+    wide.id = [0; 32];
+    let mut batch = Batch::new();
+    batch.insert(&wide).unwrap();
+    db.commit(batch).unwrap();
+    assert_eq!(
+        db.index_prefix::<Wide>("text", &[wide.text.as_str().into()], 1)
+            .unwrap(),
+        [wide]
+    );
     let sparse = Sparse {
         id: 1,
         a: "x".repeat(3000),

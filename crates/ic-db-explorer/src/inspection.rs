@@ -195,7 +195,7 @@ fn type_view(value: FieldType) -> (String, String) {
         FieldType::Text { max_bytes } => ("Text".into(), format!("max {max_bytes} bytes")),
         FieldType::Blob { max_bytes } => ("Blob".into(), format!("max {max_bytes} bytes")),
         FieldType::Principal => ("Principal".into(), "max 29 bytes".into()),
-        FieldType::Subaccount => ("Subaccount".into(), "32 bytes".into()),
+        FieldType::Subaccount => ("Subaccount".into(), "1 byte for zero, 33 otherwise".into()),
         FieldType::Date => ("Date".into(), "4 bytes; days; 0000–9999".into()),
         FieldType::Timestamp => (
             "Timestamp".into(),
@@ -211,7 +211,7 @@ fn type_view(value: FieldType) -> (String, String) {
         FieldType::Ulid => ("Ulid".into(), "16 bytes".into()),
         FieldType::Account => (
             "Account".into(),
-            "owner max 29 bytes; subaccount 32 bytes".into(),
+            "owner max 29 bytes; subaccount suffix 1 byte for default, 33 otherwise".into(),
         ),
         scalar => (format!("{scalar:?}"), String::new()),
     }

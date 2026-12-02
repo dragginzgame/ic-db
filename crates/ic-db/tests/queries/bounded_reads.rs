@@ -11,7 +11,7 @@ fn complete_collection_checks_rows_work_bytes_and_projection() {
         ids(&q().work_limit(8).collect_bounded(8).unwrap()),
         (1..=8).rev().collect::<Vec<_>>()
     );
-    assert!(matches!(q().collect_bounded(7), Err(Error::Limit)));
+    assert!(matches!(q().collect_bounded(7), Err(Error::TooManyRows)));
     assert!(matches!(
         q().work_limit(7).collect_bounded(8),
         Err(Error::Limit)
@@ -26,7 +26,7 @@ fn complete_collection_checks_rows_work_bytes_and_projection() {
             .unwrap()
             .is_empty()
     );
-    assert!(matches!(q().collect_bounded(0), Err(Error::Limit)));
+    assert!(matches!(q().collect_bounded(0), Err(Error::TooManyRows)));
     let cursor = q().limit(1).fetch().unwrap().next.unwrap();
     assert!(matches!(
         q().after(Some(&cursor)).collect_bounded(8),
@@ -41,7 +41,46 @@ fn complete_collection_checks_rows_work_bytes_and_projection() {
         db.query::<Entry>()
             .order_by(&[Entry::CATEGORY, Entry::ID])
             .collect_bounded(7),
-        Err(Error::Limit)
+        Err(Error::TooManyRows)
+    ));
+}
+
+#[test]
+fn complete_collection_distinguishes_a_late_match_from_overflow() {
+    let runtime = host(VectorMemory::default());
+    let mut db = create(&runtime, 1);
+    let mut batch = Batch::new();
+    for id in 9..=300 {
+        let mut entry = row(id);
+        if id == 300 {
+            entry.payload = vec![9];
+        }
+        batch.insert(&entry).unwrap();
+    }
+    db.commit(batch).unwrap();
+
+    let query = || {
+        db.query::<Entry>()
+            .eq(Entry::PAYLOAD, &[9_u8][..])
+            .work_limit(257)
+    };
+    assert!(matches!(query().collect_bounded(1), Err(Error::Limit)));
+    let first = query().fetch().unwrap();
+    assert!(first.rows.is_empty());
+    let last = query().after(first.next.as_ref().unwrap()).fetch().unwrap();
+    assert_eq!(ids(&last.rows), [300]);
+    assert!(last.next.is_none());
+    assert_eq!(
+        query()
+            .work_limit(300)
+            .select(|r| r.id)
+            .collect_bounded(1)
+            .unwrap(),
+        [300]
+    );
+    assert!(matches!(
+        query().work_limit(300).collect_bounded_as::<Summary>(0),
+        Err(Error::TooManyRows)
     ));
 }
 

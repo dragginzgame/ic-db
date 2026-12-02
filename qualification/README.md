@@ -1156,6 +1156,46 @@ checks cover all owner lengths 0–29, independent bytes/order, default-subaccou
 identity in sets/maps, duplicate stored keys and the row byte limit. Wasm checks
 cover optional uniqueness, zero no-ops, final-state exchanges, malformed input,
 late traps and unchanged upgrade, including complete backing comparisons.
+
+**Default Account storage (2026-12-02).** Compared the records Wasm at
+`36b22f6` and the compact Account codec with the same dependency lock and release
+settings. Each fresh PocketIC canister received 32 inserts per update for 32
+updates. Each row stored its unique 29-byte owner in two Account fields and two
+secondary keys. The standalone Subaccount field was identical in both builds.
+
+| Default rows / 1,024 | Stable growth, before → after (KiB) | First update (cycles) | Following 31 updates combined (cycles) | Total cycle change |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 1,088 → 1,088 | 39,118,969 → 39,213,621 | 1,590,169,561 → 1,592,765,205 | +0.17% |
+| 924 | 1,088 → 896 | 34,840,916 → 33,967,576 | 1,469,660,996 → 1,385,693,561 | −5.64% |
+| 1,024 | 1,088 → 896 | 34,840,916 → 33,967,576 | 1,456,280,440 → 1,367,708,023 | −6.00% |
+
+Each default Account saves 31 encoded bytes per occurrence. Every nondefault
+Account adds one. The measured stable growth includes allocator pages and index
+storage. The full uncompressed fixture Wasm grew from 960,635 to 960,786 bytes
+(code section 901,724 to 901,951). The installed benchmark measures write calls.
+To repeat after `make m1-records-artifact`, run:
+
+```sh
+IC_DB_M1_RECORDS_WASM="$PWD/qualification/target/evidence/m1/records.wasm" \
+  bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml \
+  --locked -p ic-db-m0-rollback-driver --test account_keys account_storage_cost -- --ignored --nocapture
+```
+
+**Standalone Subaccount follow-up (2026-12-02).** The baseline already used
+compact Account fields. All 1,024 rows had default Accounts and each row stored
+the standalone Subaccount twice, once in the row and once in an index. The
+same installed benchmark varied the standalone value independently.
+
+| Zero standalone rows / 1,024 | Stable growth, before → after (KiB) | First update (cycles) | Following 31 updates combined (cycles) | Total cycle change |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,024 | 896 → 896 | 33,967,576 → 33,185,704 | 1,367,708,023 → 1,324,983,196 | -3.10% |
+| 924 | 896 → 896 | 33,967,576 → 33,185,704 | 1,369,998,400 → 1,329,288,118 | -2.96% |
+| 0 | 896 → 896 | 33,967,576 → 33,987,385 | 1,367,708,023 → 1,369,007,876 | +0.09% |
+
+With all zeros, the two occurrences saved 62 bytes per row, or 62 KiB of
+encoded data overall. All three distributions still grew by 14 stable-memory
+pages. The uncompressed records fixture grew from 960,786 to 961,995 bytes.
+
 `FloatRow` qualifies finite Float32/Float64 extremes, normals/subnormals, zero
 normalization and optional unique exchanges. Native tests compare key order to
 primitive numeric comparisons, including deterministic raw-bit samples, and

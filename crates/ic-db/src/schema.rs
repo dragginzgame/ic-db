@@ -997,8 +997,9 @@ pub(crate) fn encode_type(
         FieldType::U256 => 17,
         FieldType::Float32 => 18,
         FieldType::Float64 => 19,
-        FieldType::Subaccount => 20,
-        FieldType::Account => 21,
+        FieldType::Subaccount => 28,
+        // Distinguish tagged Account bytes when admitting existing stores.
+        FieldType::Account => 27,
         FieldType::Ulid => 22,
         FieldType::Date => 23,
         FieldType::Timestamp => 24,

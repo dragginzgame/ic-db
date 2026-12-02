@@ -211,10 +211,10 @@ impl<'a> IndexValue<'a> {
             Self::Nat128(value) => out.extend(value.to_be_bytes()),
             Self::Float32(value) => out.extend(value.ordered_bytes()),
             Self::Float64(value) => out.extend(value.ordered_bytes()),
-            Self::Subaccount(value) => out.extend(value),
+            Self::Subaccount(value) => append_subaccount(out, Some(&value)),
             Self::Account(value) => {
                 Self::Principal(value.owner).append_to(out);
-                out.extend(value.effective_subaccount());
+                append_subaccount(out, value.subaccount.as_ref());
             }
             Self::U256(value) => out.extend(value.to_be_bytes()),
             Self::Ulid(value) => out.extend(value.to_bytes()),
@@ -325,9 +325,9 @@ pub(crate) fn minimum_bytes(field: FieldType) -> Result<usize, Error> {
         return Ok(width);
     }
     match field {
-        FieldType::Principal | FieldType::Decimal { .. } => Ok(1),
+        FieldType::Principal | FieldType::Decimal { .. } | FieldType::Subaccount => Ok(1),
         FieldType::Text { .. } | FieldType::Blob { .. } => Ok(2),
-        FieldType::Account => Ok(33),
+        FieldType::Account => Ok(2),
         _ => Err(Error::InvalidOperand),
     }
 }
@@ -492,18 +492,31 @@ pub(crate) fn fixed_width(field: FieldType) -> Option<usize> {
         | FieldType::Timestamp
         | FieldType::Duration => Some(8),
         FieldType::Nat128 | FieldType::Int128 | FieldType::Ulid => Some(16),
-        FieldType::U256 | FieldType::Subaccount => Some(32),
+        FieldType::U256 => Some(32),
         _ => None,
     }
+}
+
+fn append_subaccount(out: &mut Vec<u8>, value: Option<&Subaccount>) {
+    let (tag, payload) = crate::codec::subaccount_parts(value);
+    out.push(tag);
+    out.extend_from_slice(payload);
 }
 
 fn ordered_i32(value: i32) -> [u8; 4] {
     (value ^ i32::MIN).to_be_bytes()
 }
 
-// Recognize proven extrema of present fixed-width keys when ranking index ranges.
+// Recognize proven extrema of present keys when ranking index ranges.
 pub(crate) fn is_fixed_extreme(field: FieldType, bytes: &[u8], upper: bool) -> bool {
     match operand_type(field) {
+        FieldType::Subaccount => {
+            if upper {
+                bytes.strip_prefix(&[1]) == Some(&[u8::MAX; 32][..])
+            } else {
+                bytes == [0]
+            }
+        }
         FieldType::Bool => bytes == [u8::from(upper)],
         FieldType::Date => {
             let date = if upper { Date::MAX } else { Date::MIN };
@@ -542,6 +555,15 @@ pub(crate) fn consume_component(
     }
 
     consume(bytes, field.value)
+}
+
+pub(crate) fn split_owner(bytes: &[u8]) -> Result<(&[u8], &[u8]), Error> {
+    let (&len, rest) = bytes.split_first().ok_or(Error::Corrupt)?;
+    if usize::from(len) > crate::codec::MAX_PRINCIPAL_BYTES {
+        return Err(Error::Corrupt);
+    }
+    rest.split_at_checked(usize::from(len))
+        .ok_or(Error::Corrupt)
 }
 
 // Consume exactly one self-delimiting component at the key integrity boundary.
@@ -606,21 +628,25 @@ pub(crate) fn consume(bytes: &mut &[u8], field: FieldType) -> Result<(), Error> 
     if field == FieldType::Bool && !matches!(bytes.first(), Some(0 | 1)) {
         return Err(Error::Corrupt);
     }
-    let width = if matches!(field, FieldType::Principal | FieldType::Account) {
-        let (&len, _) = bytes.split_first().ok_or(Error::Corrupt)?;
-        if usize::from(len) > crate::codec::MAX_PRINCIPAL_BYTES {
-            return Err(Error::Corrupt);
-        }
-
-        usize::from(len) + 1 + if field == FieldType::Account { 32 } else { 0 }
-    } else {
-        fixed_width(field).ok_or(Error::Corrupt)?
-    };
-    let component = bytes.get(..width).ok_or(Error::Corrupt)?;
-    if let Some(crate::NewtypeRule::NonAnonymous) = rule {
-        let principal = Principal::try_from_slice(&component[1..]).map_err(|_| Error::Corrupt)?;
-        crate::NonAnonymousPrincipal::try_from(principal).map_err(|_| Error::Corrupt)?;
+    if field == FieldType::Subaccount {
+        *bytes = crate::codec::split_subaccount(bytes)?.1;
+        return Ok(());
     }
+    if matches!(field, FieldType::Principal | FieldType::Account) {
+        let (owner, rest) = split_owner(bytes)?;
+        if let Some(crate::NewtypeRule::NonAnonymous) = rule {
+            let principal = Principal::try_from_slice(owner).map_err(|_| Error::Corrupt)?;
+            crate::NonAnonymousPrincipal::try_from(principal).map_err(|_| Error::Corrupt)?;
+        }
+        *bytes = if field == FieldType::Account {
+            crate::codec::split_subaccount(rest)?.1
+        } else {
+            rest
+        };
+        return Ok(());
+    }
+    let width = fixed_width(field).ok_or(Error::Corrupt)?;
+    let component = bytes.get(..width).ok_or(Error::Corrupt)?;
     match field {
         FieldType::Date => {
             let mut encoded: [u8; 4] = component.try_into().map_err(|_| Error::Corrupt)?;

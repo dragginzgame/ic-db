@@ -319,14 +319,22 @@ fn subaccount_keys_preserve_all_32_bytes() {
     let mut high = [0; 32];
     high[0] = 1;
     let ids = [[0; 32], low, high, [255; 32]];
-    exercise(&ids, &ids.map(|id| id.to_vec()), |id, next, rank| {
-        SubaccountRow {
+    exercise(
+        &ids,
+        &ids.map(|id| {
+            if id == [0; 32] {
+                vec![0]
+            } else {
+                [&[1][..], &id].concat()
+            }
+        }),
+        |id, next, rank| SubaccountRow {
             id,
             next,
             rank,
             zone: true,
-        }
-    });
+        },
+    );
 }
 
 #[test]
@@ -352,7 +360,10 @@ fn account_keys_order_owner_then_effective_subaccount() {
         .map(|(len, (owner, sub))| {
             let mut b = vec![len];
             b.extend(owner);
-            b.extend(sub.unwrap_or([0; 32]));
+            b.push(u8::from(sub.is_some()));
+            if let Some(sub) = sub {
+                b.extend(sub);
+            }
 
             b
         })
@@ -455,16 +466,23 @@ fn malformed_account_and_subaccount_owners_refuse_intact() {
             rank: 0,
             zone: true,
         },
-        vec![vec![], vec![0; 31], vec![0; 33], vec![1; 32]],
+        vec![
+            vec![],
+            vec![2],
+            vec![0; 31],
+            vec![0; 33],
+            vec![1; 32],
+            [&[1][..], &[0; 32]].concat(),
+        ],
     );
     let mut oversized = vec![30];
     oversized.extend([0; 62]);
-    let mut wrong_owner = vec![1, 8];
-    wrong_owner.extend([0; 32]);
-    let mut truncated = vec![1, 9];
-    truncated.extend([0; 31]);
-    let mut trailing = vec![1, 9];
-    trailing.extend([0; 33]);
+    let wrong_owner = vec![1, 8, 0];
+    let mut truncated = vec![1, 9, 1];
+    truncated.extend([1; 31]);
+    let trailing = vec![1, 9, 0, 0];
+    let mut noncanonical = vec![1, 9, 1];
+    noncanonical.extend([0; 32]);
     malformed_owners(
         &AccountRow {
             id: Account {
@@ -475,7 +493,15 @@ fn malformed_account_and_subaccount_owners_refuse_intact() {
             rank: 0,
             zone: true,
         },
-        vec![vec![], oversized, wrong_owner, truncated, trailing],
+        vec![
+            vec![],
+            oversized,
+            wrong_owner,
+            truncated,
+            trailing,
+            noncanonical,
+            vec![1, 9, 2],
+        ],
     );
 }
 
