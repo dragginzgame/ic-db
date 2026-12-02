@@ -615,10 +615,10 @@ pub(super) fn parse_item(meta: &Meta) -> syn::Result<Kind> {
                 return Err(syn::Error::new_spanned(part, "expected byte limit"));
             };
             let value: u32 = value.base10_parse()?;
-            if value > 32768 {
+            if value > 131072 {
                 return Err(syn::Error::new_spanned(
                     part,
-                    "max_bytes must not exceed 32768",
+                    "max_bytes must not exceed 131072",
                 ));
             }
             once(&mut max, value, &part)?;

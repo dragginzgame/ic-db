@@ -78,7 +78,7 @@ fn values() -> [Ulid; 6] {
 fn canonical_text_exact_bytes_and_distinct_schema_identity() {
     fingerprint::check(
         Schema::new(&[UlidRow::SCHEMA]).unwrap().fingerprint(),
-        "b3f4428cff177dd078e0f22cf29f1c887a3ae115db673f70afac577a4cfe3643",
+        "5a9ef96d59b6e80df7d8e6788311d20892a42d1a1f7c546b62f21bd1b40d3b06",
     );
     let known = "01ARZ3NDEKTSV4RRFFQ69G5FAV".parse::<Ulid>().unwrap();
     assert_eq!(
@@ -322,6 +322,7 @@ fn collections_reject_duplicate_keys_before_materialization() {
 
 #[entity(
     store = ic_db::testing::FixtureStore,
+    max_row_bytes = 4096,
     pk(field = "id"),
     fields(
         field(name = "id", value(item(prim = "Nat64"))),

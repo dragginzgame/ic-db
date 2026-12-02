@@ -534,6 +534,7 @@ struct BytesPayload {}
 
 #[entity(
     store = ic_db::testing::FixtureStore,
+    max_row_bytes = 4096,
     pk(field = "id"),
     fields(
         field(name = "id", value(item(prim = "Nat64"))),

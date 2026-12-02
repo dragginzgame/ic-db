@@ -14,8 +14,8 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const ROW_CODEC_VERSION: u32 = 1;
-pub const DEFAULT_ROW_BYTES: usize = 4096;
-pub const MAX_ROW_BYTES: usize = 32 * 1024;
+pub const DEFAULT_ROW_BYTES: usize = 16 * 1024;
+pub const MAX_ROW_BYTES: usize = 128 * 1024;
 // A durable contract bound, independent of any future supplier API expansion.
 pub(crate) const MAX_PRINCIPAL_BYTES: usize = 29;
 
@@ -746,6 +746,6 @@ impl Budget {
 }
 
 #[inline(always)]
-pub(crate) fn field_span(bytes: &[u8], (start, end): (u16, u16)) -> &[u8] {
-    &bytes[usize::from(start)..usize::from(end)]
+pub(crate) fn field_span(bytes: &[u8], (start, end): (u32, u32)) -> &[u8] {
+    &bytes[start as usize..end as usize]
 }

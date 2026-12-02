@@ -16,6 +16,7 @@ category = "tests"
 crate-type = ["cdylib"]
 
 [features]
+row-width = []
 link-identity = ["ic-db/test-support"]
 native-link = ["link-identity"]
 quad-link = ["native-link"]

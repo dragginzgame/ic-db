@@ -51,3 +51,15 @@ fn blob_defaults_refuse_wrong_types_and_oversized_metadata() {
         assert!(matches!(literal.encode(kind), Err(Error::InvalidSchema)));
     }
 }
+
+#[test]
+fn schema_literal_can_fill_a_wide_blob_field() {
+    static BYTES: [u8; 30 * 1024] = [42; 30 * 1024];
+    let encoded = LiteralDefault::Blob(&BYTES)
+        .encode(FieldType::Blob {
+            max_bytes: BYTES.len() as u32,
+        })
+        .unwrap();
+    assert_eq!(&encoded[..4], &(BYTES.len() as u32).to_le_bytes());
+    assert_eq!(&encoded[4..], &BYTES);
+}

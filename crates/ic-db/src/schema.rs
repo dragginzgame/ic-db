@@ -139,12 +139,12 @@ pub enum FieldType {
     Account,
     /// Exact UTF-8 text, bounded in bytes without implicit normalization.
     Text {
-        /// Maximum UTF-8 byte length (0..=32768); zero admits only empty text.
+        /// Maximum UTF-8 byte length (0..=131072); zero admits only empty text.
         max_bytes: u32,
     },
     /// Exact binary bytes without UTF-8 interpretation or normalization.
     Blob {
-        /// Maximum payload length (0..=32768); zero admits only an empty value.
+        /// Maximum payload length (0..=131072); zero admits only an empty value.
         max_bytes: u32,
     },
 }
@@ -454,7 +454,7 @@ impl EntitySchema {
         bytes: &'a [u8],
         selected: u32,
         keys: &mut [IndexValue<'a>; MAX_FIELDS],
-        mut spans: Option<&mut [(u16, u16); MAX_FIELDS]>,
+        mut spans: Option<&mut [(u32, u32); MAX_FIELDS]>,
     ) -> Result<(), Error> {
         let mut reader = Decoder::for_entity(bytes, self)?;
         let mut times = [None; 2];
@@ -474,7 +474,7 @@ impl EntitySchema {
                 reader.skip(field.value)?;
             }
             if let Some(spans) = &mut spans {
-                spans[position] = (start as u16, reader.position() as u16);
+                spans[position] = (start as u32, reader.position() as u32);
             }
         }
         reader.finish()?;
@@ -488,7 +488,7 @@ impl EntitySchema {
         &self,
         keys: &[IndexValue<'a>; MAX_FIELDS],
         bytes: &'a [u8],
-        spans: &[(u16, u16); MAX_FIELDS],
+        spans: &[(u32, u32); MAX_FIELDS],
         info: &mut RowInfo,
     ) -> Result<(), Error> {
         info.indexes.resize_with(self.indexes.len(), || None);
@@ -649,7 +649,8 @@ impl Schema {
                 return Err(Error::InvalidSchema.into());
             }
             name(&mut bytes, entity.name)?;
-            if entity.max_row_bytes != crate::codec::DEFAULT_ROW_BYTES {
+            // The original 4 KiB contract has no size marker in its fingerprint.
+            if entity.max_row_bytes != 4096 {
                 // A zero field count is reserved; a real entity always has a key.
                 bytes.extend(0_u32.to_le_bytes());
                 bytes.extend((entity.max_row_bytes as u32).to_le_bytes());

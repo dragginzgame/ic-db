@@ -530,7 +530,7 @@ the same 32-group and 16 KiB whole-job limits.
 
 The limits are 16 jobs per store, 16 KiB per encoded job, a one-hour
 maximum lifetime and one million examined candidates per job. Each advance uses
-the query's 1–512 candidate limit and at most 64 KiB of source row/key bytes.
+the query's 1–512 candidate limit and a 64 KiB source row/key budget. A step always admits its first candidate. It pauses before another fetch if the remaining budget cannot fit the entity’s largest candidate.
 Output bytes bound the completed result. Expired jobs still occupy a slot until
 `cleanup_expired(now, limit)` (1–16 removals) or `cancel(&handle)` releases it;
 neither promises that underlying stable memory shrinks. These operations run
@@ -851,7 +851,11 @@ Records use `#[record(fields(...))]` and enums use
 Both retain the empty-struct authoring style. Fields use `value(item(is = "Type"))`;
 optional values add `opt`. Recursive values can use `item(indirect, is = "Self")`
 and need a finite base case. Encoding, decoding and stored-row inspection share
-32-level, 256-structured-value and a default 4 KiB row bound. A schema can opt into up to 32 KiB for one entity with `max_row_bytes = 32768`. Complete encoded secondary-index
+32-level, 256-structured-value and a default 16 KiB encoded-row bound. For larger rows, set the entity’s `max_row_bytes` (up to 131072) and the blob or text field’s `max_bytes`. Allow room for all fields and framing. A maximum-size row consumes the full 128 KiB write payload budget.
+
+The row bound participates in schema identity. To reopen a store created with the former implicit 4 KiB limit, declare `max_row_bytes = 4096` on each entity that used that default. Widen existing stores through a schema transition.
+
+Complete encoded secondary-index
 keys are limited to 512 bytes, including namespace and any primary-key suffix.
 Oversized keys refuse before mutation; non-indexed values retain their row/field
 bounds. Semantics version 2 refuses older wider-key contracts intact. Lists use

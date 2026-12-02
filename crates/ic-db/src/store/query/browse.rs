@@ -30,7 +30,7 @@ impl<'a> From<Option<&'a QueryCursor>> for BrowseFrom<'a> {
 pub(super) fn fit_fields(
     mask: u32,
     primary: u32,
-    spans: &[(u16, u16)],
+    spans: &[(u32, u32)],
     budget: usize,
 ) -> Result<(u32, usize), Error> {
     let limit = budget.checked_sub(4).ok_or(Error::Limit)?;
@@ -38,7 +38,7 @@ pub(super) fn fit_fields(
     let mut keep = 0;
     for i in super::set_bit_positions(primary).chain(super::set_bit_positions(mask & !primary)) {
         let (start, end) = spans[i];
-        let bytes = usize::from(end - start);
+        let bytes = (end - start) as usize;
         if bytes <= limit - used {
             keep |= 1 << i;
             used += bytes;

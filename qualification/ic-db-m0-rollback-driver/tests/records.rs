@@ -186,7 +186,7 @@ async fn product_records_and_message_boundary() {
     assert_eq!(
         original.0.map(|b| format!("{b:02x}")).concat(),
         // Store-v1 hash domain and row codec 1 over the 31-entity fixture contract.
-        "e63f45fa452ca8f895daebb36e5f0a50fe929d13b03db9eb84e5cd9248bc65e6"
+        "e7c59f703c3c114ec58d105618edd1887ec477f3228d13c1009cda5a80bf9ec4"
     );
     assert_eq!(original.1, [1; 16]);
     assert_eq!(original.2, 1);

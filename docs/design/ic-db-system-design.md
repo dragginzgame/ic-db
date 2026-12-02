@@ -677,13 +677,21 @@ named Rust value but does not change its stored representation or contract.
 
 Typed encoding, decoding and borrowed stored-row inspection share a 32-level depth
 limit, 256 structured-value visits across the whole row, and the entity’s row byte
-limit (4 KiB by default, up to 32 KiB). Each entered record/enum/list/set/map counts once, including empty records, empty
+limit (16 KiB by default, up to 128 KiB). Each entered record/enum/list/set/map counts once, including empty records, empty
 lists and unit variants; absent optional values do not count. Scalars retain their existing byte
 and field limits. Write exhaustion returns Limit during preparation; malformed or
 over-budget stored values return Corrupt. Nested writes reuse one output buffer;
 there is no buffer or generic owned value tree for each nested value. Records
 encode canonical fields; enum bytes are a canonical ordinal followed by just the
 selected payload, including explicit presence when that payload is optional.
+
+The 128 KiB ceiling lets a single encoded row fit both a write batch and a full-row
+query page. An inspection span holds two in-memory `u32` offsets, so a selected field
+can follow a 64 KiB blob. Encoded field lengths already use `u32`. The effective row
+bound is part of schema identity. The original 4096-byte bound retains its original
+fingerprint representation for reopening existing stores. The [installed row-width
+measurements](../../qualification/README.md#encoded-row-width) cover inserts, replacements,
+point reads and trailing-field projections.
 
 The provisional unit-only `Enum` trait/`EnumSchema` give way to one generated
 `Value` codec boundary and finite metadata for both shapes. This trait is a small
@@ -885,7 +893,7 @@ elements await an explicit logical comparator. Sets are usable in entity/record 
 payloads and lists through existing named links. Optional sets distinguish absence
 from empty. Empty sets are finite constructors and consume one structured value;
 their elements share the 256-item row total with lists, in addition to declared
-0..256 counts, depth 32 and 4 KiB bytes. Typed reads and borrowed inspection share
+0..256 counts, depth 32 and the declared row byte bound. Typed reads and borrowed inspection share
 one strict ordered traversal; inspection retains only the preceding scalar or
 borrowed slice. There is no new value tree, persistent catalog, index or crate.
 This carries forward IcyDB's immutable-key lesson from
@@ -916,7 +924,7 @@ row's 256 collection items; nested collections consume additional items. Empty
 maps are finite constructors and count as one structured value. Recursive map
 values need no Box; the existing explicit Box option also remains usable, unlike
 IcyDB's old blanket indirect-map-value refusal. The compiled graph and shared
-32-depth/256-node/4 KiB traversal limits establish the current boundary instead.
+depth, node and entity byte limits establish the current boundary instead.
 
 Borrowed inspection traverses values without materializing them and retains only
 the preceding scalar key or borrowed slice. MapTree's Wasm witness checks the
@@ -2058,11 +2066,10 @@ when the allocation has no remaining jobs. Retained results and handles from ear
 require their original executable. A host switching layouts must provision a fresh job
 allocation with a fresh incarnation. Row storage is independent.
 Internal envelope constructors reuse scalar encoding
-with a byte budget owned by jobs; public row constructors retain 4 KiB.
+with a byte budget owned by jobs; public row constructors default to 16 KiB.
 At most 16 slots retain 16 KiB encoded bytes each; expiry is fixed at creation and
 at most one hour after host-captured time. A job admits one million candidates;
-each advance examines at most the fluent work limit (1–512) and reads at most
-64 KiB of source row/key bytes. Candidate bounds reserve room before another
+each advance examines at most the fluent work limit (1–512). A first candidate may exceed the 64 KiB source row/key target to guarantee progress. Candidate bounds reserve room before another
 fetch; neither this byte count nor the encoded-state cap claims total allocator
 or traversal memory. Finalization of one count/sum/average is fixed-size and
 output-bound. Job records use the cursor codec's own encoded-frame bound.
@@ -5079,7 +5086,7 @@ Each validation pass checks the store's metadata before its first page.
 
 Current bounds: 128 entities/store, 32 fields/entity, 64 UTF-8 bytes/name, eight indexes/
 entity and four components/index; 512 mutations/batch, 128 KiB total encoded new-row
-payload, 4 KiB/row by default (explicit entity limit up to 32 KiB), 512 bytes/complete index key, and 1–32 rows/page. The flat scalar codec checks the input row
+payload, 16 KiB/row by default (explicit entity limit up to 128 KiB), 512 bytes/complete index key, and 1–32 rows/page. The flat scalar codec checks the input row
 bound and field lengths before allocating owned values; total variable payload
 cannot exceed the row envelope. Nested traversal additionally shares depth,
 structured-value and collection-item bounds. Nat64-only records are smaller than that envelope; these are

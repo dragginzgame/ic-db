@@ -170,6 +170,7 @@ fn a_zero_item_limit_fixes_the_length_of_every_required_list() {
 
 #[entity(
     store = ic_db::testing::FixtureStore,
+    max_row_bytes = 4096,
     pk(field = "id"),
     fields(
         field(name = "id", value(item(prim = "Nat64"))),
@@ -230,7 +231,7 @@ fn list_order_duplicates_absence_and_element_bounds_are_exact() {
     // Independent Node framing and SHA-256, including list item/count bounds.
     fingerprint::check(
         Schema::new(&[ListRow::SCHEMA]).unwrap().fingerprint(),
-        "4bb5a4aef8338d830938cc7e3231758db24fa1547331831604b1b61dbf116079",
+        "69d4322a85d9835c2ad6884bfceb293ff05bc2523b9d3fad8dadae6783e873b3",
     );
     let golden = [7, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 1, 1, 0, 2, 1];
     assert_eq!(row.encode().unwrap(), golden);

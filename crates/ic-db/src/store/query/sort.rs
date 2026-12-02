@@ -37,7 +37,7 @@ impl<'a> Collection<'a> {
         plan: &Plan<'_>,
         values: &[IndexValue<'_>],
         bytes: &[u8],
-        spans: &[(u16, u16)],
+        spans: &[(u32, u32)],
         key: &mut Vec<u8>,
     ) -> Result<(), Error> {
         if self.prefix_len.is_none() {

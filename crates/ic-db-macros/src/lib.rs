@@ -52,7 +52,7 @@ use field::Field;
 /// or another store belonging to the same canister. Weak references accept an absent target
 /// and require no index. A weak member may also live in each item of a bounded record list.
 /// Strong list references maintain their own reverse entries and accept a combined bound of 32 items
-/// per entity. Use `max_row_bytes` to set this entity’s encoded row budget (default 4096, maximum 32768).
+/// per entity. Use `max_row_bytes` to set this entity’s encoded row budget (default 16384, maximum 131072).
 /// `None` has no target; every `Some(id)` requires that target in the final batch state.
 /// `entity = "path::Target"` lets Rust resolve an entity type (including imports
 /// and `Self`) to its logical identity. Numeric authoring IDs are unsupported.
@@ -439,10 +439,10 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
                 ));
             };
             let limit = value.base10_parse::<usize>()?;
-            if !(1..=32768).contains(&limit) {
+            if !(1..=131072).contains(&limit) {
                 return Err(syn::Error::new_spanned(
                     meta,
-                    "max_row_bytes must be 1..=32768",
+                    "max_row_bytes must be 1..=131072",
                 ));
             }
             once(&mut max_row_bytes, limit, &meta)?;
@@ -844,7 +844,7 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
 
         quote!(::ic_db::__private::validate_managed_order([#(#values),*])?;)
     };
-    let max_row_bytes = max_row_bytes.unwrap_or(4096);
+    let max_row_bytes = max_row_bytes.unwrap_or(16384);
     let membership = membership(name);
     let reference_checks = authored.iter().filter_map(|field| {
         let reference = field.reference.as_ref()?;

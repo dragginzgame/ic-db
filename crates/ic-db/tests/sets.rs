@@ -104,6 +104,7 @@ struct Mixed {}
 
 #[entity(
     store = ic_db::testing::FixtureStore,
+    max_row_bytes = 4096,
     pk(field = "id"),
     fields(
         field(name = "id", value(item(prim = "Nat64"))),
@@ -121,7 +122,7 @@ fn order_and_count_are_validated_before_materialization() {
     // Independent Node contract framing and SHA-256, not the product serializer.
     fingerprint::check(
         Schema::new(&[SetRow::SCHEMA]).unwrap().fingerprint(),
-        "5e34fe44ad5c100a3416ded9c295813da5e5f1f71a059ab16f4fa885a55718bd",
+        "142fb4ef18dae4212d6dedb5be2b0e8744f50d91c38646b73bf8da89b0205f98",
     );
     let golden = [7, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 255, 255, 0, 0, 0, 1];
     assert_eq!(row.encode().unwrap(), golden);

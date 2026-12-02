@@ -1671,16 +1671,16 @@ fn admit_output(size: usize, limit: usize, used: &mut usize) -> Result<(), Error
 }
 
 // Size and copy already validated projection spans using the same field mask.
-fn projection_size(spans: &[(u16, u16)], mask: u32) -> usize {
+fn projection_size(spans: &[(u32, u32)], mask: u32) -> usize {
     set_bit_positions(mask)
         .map(|i| {
             let (start, end) = spans[i];
-            usize::from(end - start)
+            (end - start) as usize
         })
         .sum()
 }
 
-fn copy_projection(bytes: &[u8], spans: &[(u16, u16)], mask: u32, size: usize) -> Vec<u8> {
+fn copy_projection(bytes: &[u8], spans: &[(u32, u32)], mask: u32, size: usize) -> Vec<u8> {
     let mut output = Vec::with_capacity(size);
     for i in set_bit_positions(mask) {
         output.extend_from_slice(crate::codec::field_span(bytes, spans[i]));
@@ -1707,7 +1707,7 @@ impl RowOutput {
     fn encode(
         self,
         bytes: Vec<u8>,
-        spans: &[(u16, u16)],
+        spans: &[(u32, u32)],
         entity: &EntitySchema,
         limit: usize,
         used: usize,
@@ -2047,7 +2047,7 @@ fn execute_inner<M: Memory>(
             None => plan.row_output.mask().is_some(),
         };
     // Inspection overwrites every declared field's span, including absent fields.
-    let mut spans = [(0_u16, 0_u16); crate::schema::MAX_FIELDS];
+    let mut spans = [(0_u32, 0_u32); crate::schema::MAX_FIELDS];
     let mut index_info = None;
     while let Some((stored_key, stored_value)) = scan.next(entity.id, &mut union_keys)? {
         // Overlapping entries count separately, but an owner is emitted atomically.
@@ -2154,7 +2154,7 @@ fn execute_inner<M: Memory>(
             || page.examined == request.work
             || input_bytes
                 .as_deref()
-                .is_some_and(|used| *used > STEP_INPUT_BYTES - candidate_bytes)
+                .is_some_and(|used| *used > STEP_INPUT_BYTES.saturating_sub(candidate_bytes))
         {
             if terminal == Some(&stored_key) {
                 break;

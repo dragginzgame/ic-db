@@ -13,10 +13,10 @@ use ic_db::{
 #[entity(
     store = FixtureStore,
     pk(field = "id"),
-    max_row_bytes = 32768,
+    max_row_bytes = 131072,
     fields(
         field(name = "id", value(item(prim = "Nat64"))),
-        field(name = "payload", value(item(prim = "Blob", max_bytes = 32768)))
+        field(name = "payload", value(item(prim = "Blob", max_bytes = 131072)))
     ),
     timestamps
 )]
@@ -80,9 +80,9 @@ fn list_references_follow_final_batch_state_and_large_rows_reopen() {
         Err(Error::ReferenceViolation)
     ));
     let mut updated = photo.clone();
-    updated.payload.resize(32768 - 28, 3);
+    updated.payload.resize(131072 - 28, 3);
     let stored = session.replace(&updated).unwrap();
-    assert_eq!(stored.encode().unwrap().len(), 32768);
+    assert_eq!(stored.encode().unwrap().len(), 131072);
     assert_eq!(stored.created_at, photo.created_at);
     assert!(stored.updated_at > photo.updated_at);
     assert_eq!(session.get(stored.id()).unwrap(), Some(stored.clone()));

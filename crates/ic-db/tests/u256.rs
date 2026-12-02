@@ -101,7 +101,7 @@ fn exact_bytes_and_schema_do_not_narrow_large_integers() {
     // Independently framed schema bytes, hashed with Node SHA-256.
     fingerprint::check(
         Schema::new(&[BigNumbers::SCHEMA]).unwrap().fingerprint(),
-        "6138d70283ee50b0d3f7c2f7ce25fab7ca62557cd4280c6518c7a499b5720aba",
+        "e63e326fe9355bc73ef89321bdb41ac88040913d40e3f7ce17f78e5c170ee224",
     );
     for value in values() {
         let row = BigNumbers {
@@ -347,6 +347,7 @@ fn collections_keep_high_bits_and_validate_unindexed_payloads() {
 
 #[entity(
     store = ic_db::testing::FixtureStore,
+    max_row_bytes = 4096,
     pk(field = "id"),
     fields(
         field(name = "id", value(item(prim = "Nat64"))),

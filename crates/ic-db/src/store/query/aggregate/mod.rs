@@ -1079,7 +1079,7 @@ impl Accumulator<'_> {
         entity: &EntitySchema,
         values: &[IndexValue<'_>],
         bytes: &[u8],
-        spans: &[(u16, u16)],
+        spans: &[(u32, u32)],
         scratch: &mut Vec<u8>,
     ) -> Result<(), Error> {
         match self {
@@ -1185,7 +1185,7 @@ impl Reducer {
         entity: &EntitySchema,
         values: &[IndexValue<'_>],
         bytes: &[u8],
-        spans: &[(u16, u16)],
+        spans: &[(u32, u32)],
         scratch: &mut Vec<u8>,
         allowance: usize,
     ) -> Result<(), Error> {
@@ -1210,7 +1210,7 @@ impl Reducer {
                 }
             }
             Self::Count { presence, total } => {
-                *total += u64::from(presence.is_none_or(|i| bytes[usize::from(spans[i].0)] != 0));
+                *total += u64::from(presence.is_none_or(|i| bytes[spans[i].0 as usize] != 0));
             }
             Self::Extremum {
                 position,
@@ -1395,7 +1395,7 @@ impl Groups {
         entity: &EntitySchema,
         values: &[IndexValue<'_>],
         bytes: &[u8],
-        spans: &[(u16, u16)],
+        spans: &[(u32, u32)],
         scratch: &mut Vec<u8>,
     ) -> Result<(), Error> {
         comparison_key(entity, self.mask, values, scratch)?;

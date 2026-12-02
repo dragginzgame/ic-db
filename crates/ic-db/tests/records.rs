@@ -103,6 +103,7 @@ struct Document {}
 
 #[entity(
     store = ic_db::testing::FixtureStore,
+    max_row_bytes = 4096,
     pk(field = "id"),
     fields(
         field(name = "id", value(item(prim = "Nat64"))),
@@ -203,7 +204,7 @@ struct EmptyText {}
     pk(field = "id"),
     fields(
         field(name = "id", value(item(prim = "Nat64"))),
-        field(name = "payload", value(item(prim = "Blob", max_bytes = 4096)))
+        field(name = "payload", value(item(prim = "Blob", max_bytes = 16384)))
     )
 )]
 struct WideBlob {}
@@ -432,14 +433,14 @@ fn owned_codec_refuses_incomplete_rows_and_unbounded_lengths() {
     }
     let full = WideBlob {
         id: 1,
-        payload: vec![255; 4084],
+        payload: vec![255; 16372],
     };
     let bytes = full.encode().unwrap();
-    assert_eq!(bytes.len(), 4096); // eight-byte key plus four-byte length
+    assert_eq!(bytes.len(), 16384); // eight-byte key plus four-byte length
     assert_eq!(WideBlob::decode(&bytes).unwrap(), full);
     let over = WideBlob {
         id: 1,
-        payload: vec![255; 4085],
+        payload: vec![255; 16373],
     };
     assert!(matches!(over.encode(), Err(Error::Limit)));
 }
@@ -512,7 +513,7 @@ fn generated_codec_and_identity_ignore_declaration_order_but_not_names() {
     // digest verified independently, not the product's schema serializer.
     fingerprint::check(
         one.fingerprint(),
-        "c4b6dae8a84133f49e9dd028c12519dfe92e60b9f5ad06de8e901d4799fe9520",
+        "775e7a54b3c83d6a98eac06f3f1c6f3778b1cb886dcd1796e923a88d92684ca1",
     );
     assert_eq!(
         one.fingerprint(),
@@ -588,7 +589,7 @@ fn signed_values_preserve_exact_boundaries_and_absence_across_reopen() {
     // Independent Node byte framing and SHA-256 schema vector.
     fingerprint::check(
         contract().fingerprint(),
-        "06603f33c6ad24e3b5ac8dfd4492d1d76187327a96d6f973ebaa4247ab8511da",
+        "a0f61a4705e74d94d8dc81f28a96bfd8885a1f709993a515c0f2b725952a79d9",
     );
     let backing = VectorMemory::default();
     let runtime = host(backing.clone());
@@ -707,7 +708,7 @@ fn wide_integers_preserve_all_bits_and_require_exact_widths() {
     // Independent Node byte framing + SHA-256 contract vector.
     fingerprint::check(
         contract().fingerprint(),
-        "610fb02c9ef0aafd6df4080034467dffb063a9adfe33bdf3e7f8d7fb6fdd8e4e",
+        "0ec0d982affefb4beafd6a21500d63d5d7f01aea3835a1cd7bde7cac79bf6ff4",
     );
     let values = [
         (i128::MIN, u128::MAX),
@@ -851,7 +852,7 @@ fn mixed_values_preserve_absence_and_enforce_bytes_on_write_and_reopen() {
     // name lengths and OpenSSL SHA-256, alongside the unchanged Nat64 vector.
     fingerprint::check(
         fingerprint,
-        "8b9e1a75cda7c51a060817e6f2df8bb8a96081bc325d9ca86e2185f1383eb3b8",
+        "6cb28b3069ceb3b88f16bd57ea15e936e4e70207ffdcb11bb62ba996e8ddd758",
     );
     for variant in 0..3 {
         let mut fields = Document::SCHEMA.fields.to_vec();
@@ -1137,7 +1138,7 @@ fn references_use_final_batch_state_and_restricted_indexed_deletion() {
         Schema::new(&[Parent::SCHEMA, Child::SCHEMA])
             .unwrap()
             .fingerprint(),
-        "c54c71bcfd4c630b2c0f0b54d3deabff92447d00207063a57cbbebc86a07d005",
+        "4f5f3113aec7f54352f9d7d29b40545a0c96aaca75ac3e115c91150a6e3a3cdc",
     );
     assert!(matches!(
         Schema::new(&[Child::SCHEMA]),
@@ -1547,7 +1548,7 @@ fn narrow_integers_preserve_width_signedness_and_absence_across_reopen() {
     // Independent Node byte framing + SHA-256 contract vector.
     fingerprint::check(
         contract().fingerprint(),
-        "9a86bbe0bbe2bc7b54fa1607c6d3fe899401124d2030bbb765dc03756fbec7d2",
+        "563688d322a40d037e4b481f055681cac6f3a5a118f0e65d6d80ef8155c1a4a4",
     );
     let backing = VectorMemory::default();
     let runtime = host(backing.clone());
@@ -1764,7 +1765,7 @@ fn binary_values_keep_framing_bounds_and_absence_without_text_conversion() {
     ));
     let wide = WideBlob {
         id: 1,
-        payload: vec![0; 4096],
+        payload: vec![0; 16384],
     };
     assert!(wide.validate().is_ok());
     assert!(matches!(wide.encode(), Err(Error::Limit))); // framing exceeds whole-row envelope
@@ -1773,7 +1774,7 @@ fn binary_values_keep_framing_bounds_and_absence_without_text_conversion() {
     // Independent Node byte framing + SHA-256 schema vector.
     fingerprint::check(
         contract().fingerprint(),
-        "7cc141a9049c55262725a1a260547c13490ed7d20c6dce3eba3d628928e5001f",
+        "941fff199d756102fbb651ffce31bbca74d7519d6b7597c413bd49d31abc74de",
     );
     let backing = VectorMemory::default();
     let runtime = host(backing.clone());
@@ -1849,7 +1850,7 @@ fn principals_preserve_raw_identity_absence_and_reject_corrupt_storage() {
     // Independent Node byte framing and SHA-256 contract vector.
     fingerprint::check(
         contract().fingerprint(),
-        "5a80ef53fd6eac6f05cb8d7f05b3e7940be781ba4af0d78f9a342905a8e942c3",
+        "07ec7d22b11d582348d2c7ddc061a9688f1d41d701c51eeba5f1ceb45240a697",
     );
 
     let backing = VectorMemory::default();
@@ -2615,6 +2616,7 @@ fn text_indexes_preserve_exact_order_and_component_boundaries() {
 
 #[entity(
     store = ic_db::testing::FixtureStore,
+    max_row_bytes = 4096,
     pk(field = "id"),
     index(field = "text", unique),
     fields(
@@ -3137,7 +3139,7 @@ fn optional_reference_keys_and_corruption_are_checked_without_mutation() {
     // Independently assembled with Node byte framing and SHA-256.
     fingerprint::check(
         contract().fingerprint(),
-        "4c715d6d0e59fd2f9446d0f926f2b5091ddd32c090a6044c3deb66ac812528d4",
+        "728577034d88b09f9015a3d0fb8049de58e506187a24a9ddff7333319e5bb6ed",
     );
     let backing = VectorMemory::default();
     let runtime = host(backing.clone());
@@ -3503,7 +3505,7 @@ fn named_enums_use_canonical_ordinals_and_exact_admission() {
     // Independent literal framing and Node SHA-256; shared enum definition occurs once.
     fingerprint::check(
         contract().fingerprint(),
-        "e038700228ea1a2b25800eaa0d12e5004b7fae6223a48c7b23efa6dd163ecb49",
+        "bb39e749bfa10610035c354af4ec1e468237bd3b5981d2ecf38f06e4783e3426",
     );
     assert_eq!(
         contract().fingerprint(),
@@ -3813,4 +3815,31 @@ fn embedded_reference_uses_final_batch_state_and_survives_reopen() {
             .len(),
         1
     );
+}
+
+#[test]
+fn reopening_a_former_default_requires_the_same_row_budget() {
+    static LEGACY: ic_db::EntitySchema = ic_db::EntitySchema {
+        max_row_bytes: 4096,
+        ..*Entry::SCHEMA
+    };
+    let old = Schema::new(&[&LEGACY]).unwrap();
+    fingerprint::check(
+        old.fingerprint(),
+        "c4b6dae8a84133f49e9dd028c12519dfe92e60b9f5ad06de8e901d4799fe9520",
+    );
+    assert_eq!(Entry::SCHEMA.max_row_bytes, 16384);
+    let current = Schema::new(&[Entry::SCHEMA]).unwrap();
+    let backing = VectorMemory::default();
+    let runtime = host(backing.clone());
+    let key = StableKey::parse("test.db.v1").unwrap();
+    let memory = || runtime.open_memory(&key).unwrap();
+    drop(Database::create(memory(), old.clone(), [7; 16]).unwrap());
+    let before = backing.borrow().clone();
+    assert!(matches!(
+        Database::open(memory(), current),
+        Err(Error::IncompatibleSchema)
+    ));
+    assert_eq!(*backing.borrow(), before);
+    Database::open(memory(), old).unwrap();
 }

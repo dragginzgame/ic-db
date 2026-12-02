@@ -141,7 +141,7 @@ fn calendar_and_epoch_days_agree_with_an_independent_day_counter() {
 fn exact_date_bytes_and_invalid_stored_domains() {
     fingerprint::check(
         Schema::new(&[DateRow::SCHEMA]).unwrap().fingerprint(),
-        "8df7f1d6f0f6a378929fb2cebdd02d336e50181da43640f593e0aceddef80214",
+        "5907256d4739ec336c5ee00e2669ce4c951753cbada3a97581db7d25764a2cf7",
     );
     for value in values() {
         let row = DateRow {

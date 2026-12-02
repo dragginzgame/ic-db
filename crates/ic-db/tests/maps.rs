@@ -149,6 +149,7 @@ struct Blobs {}
 
 #[entity(
     store = ic_db::testing::FixtureStore,
+    max_row_bytes = 4096,
     pk(field = "id"),
     fields(
         field(name = "id", value(item(prim = "Nat64"))),
@@ -197,7 +198,7 @@ fn canonical_map_bytes_distinguish_missing_absent_and_empty() {
     // Independent Node contract framing and SHA-256.
     fingerprint::check(
         Schema::new(&[MapRow::SCHEMA]).unwrap().fingerprint(),
-        "5ea2e142b29a847beeccd58da2633de03e67545dd8b97878b8aafe6496bcc452",
+        "c5abcd25c20f8741c5398bfe436560dd7436eb7b2e041d6e78d4c1e713b72e33",
     );
     let golden = [
         7, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 255, 255, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 2, 0, 0, 0,

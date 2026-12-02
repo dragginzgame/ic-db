@@ -6399,3 +6399,49 @@ fn metrics_job_calls_keep_lifecycle_separate_from_synchronous_queries() {
     assert_eq!(totals.job_failures.total(), 1);
     assert_eq!(totals.queries.total(), 0);
 }
+
+/// A row whose encoded size can exceed the retained aggregate step budget.
+#[entity(
+    store = ic_db::testing::FixtureStore,
+    pk(field = "id"),
+    max_row_bytes = 131072,
+    fields(
+        field(name = "id", value(item(prim = "Nat64"))),
+        field(name = "payload", value(item(prim = "Blob", max_bytes = 131060)))
+    )
+)]
+struct LargeRow {}
+
+#[test]
+fn retained_count_advances_once_per_maximum_size_row() {
+    let runtime = host(VectorMemory::default());
+    let (mut db, mut jobs) = create_stores(&runtime, Schema::new(&[LargeRow::SCHEMA]).unwrap());
+    for id in 1..=2 {
+        let mut batch = Batch::new();
+        batch
+            .insert(&LargeRow {
+                id,
+                payload: vec![7; 131060],
+            })
+            .unwrap();
+        db.commit(batch).unwrap();
+    }
+    let query = || db.query::<LargeRow>().work_limit(512);
+    let handle = query().start_count(&mut jobs, time(0), time(100)).unwrap();
+    let mut sequence = 0;
+    let mut bytes = 0;
+    for examined in 1..=2 {
+        let step = query()
+            .resume_count(&mut jobs, &handle, sequence, time(1))
+            .unwrap();
+        assert_eq!(step.examined, examined);
+        assert!((131072..=132096).contains(&(step.input_bytes - bytes)));
+        if examined == 1 {
+            assert_eq!(step.outcome, JobOutcome::Running);
+        } else {
+            assert_eq!(step.outcome, JobOutcome::Complete(2));
+        }
+        bytes = step.input_bytes;
+        sequence = step.sequence;
+    }
+}

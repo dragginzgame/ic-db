@@ -232,8 +232,8 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         Ok((reducer, expected))
     }
 
-    /// Advance count within `work_limit` (1..=512) and 64 KiB of source row/key
-    /// bytes. Each job admits at most one million examined candidates. A budget
+    /// Advance count within `work_limit` (1..=512) and a 64 KiB source row/key budget.
+    /// A single larger candidate gets one advance to itself. Each job admits at most one million examined candidates. A budget
     /// boundary returns Running if candidates remain. Exhausting the range can
     /// complete the count on the last work unit. Index scans read each visited
     /// owner and check that the stored row agrees with the index entry.

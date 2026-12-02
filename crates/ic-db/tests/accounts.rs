@@ -102,7 +102,7 @@ fn default_identity_and_exact_fixed_bytes_share_one_canonical_representation() {
     // Independent byte framing and SHA-256.
     fingerprint::check(
         Schema::new(&[AccountRow::SCHEMA]).unwrap().fingerprint(),
-        "92b4037b7468af7ccf5ab9554e5987d617dabdd0b4db2a8aa53558924afb58bc",
+        "51af89c6fde65e47beef8bed777c0b77c5d1f2f1158ed7742676e17529f4bcb5",
     );
     for len in 0..=29 {
         let owner = vec![0xa5; len];
@@ -365,6 +365,7 @@ fn collections_cannot_hide_duplicate_default_accounts_or_malformed_owners() {
 
 #[entity(
     store = ic_db::testing::FixtureStore,
+    max_row_bytes = 4096,
     pk(field = "id"),
     fields(
         field(name = "id", value(item(prim = "Nat64"))),

@@ -63,7 +63,7 @@ impl ResolvedField {
         entity: &crate::EntitySchema,
         bytes: &'a [u8],
         values: &[IndexValue<'a>],
-        spans: &[(u16, u16)],
+        spans: &[(u32, u32)],
     ) -> Result<IndexValue<'a>, Error> {
         self.with_value(entity, bytes, values, spans, |value, _| value)
     }
@@ -74,7 +74,7 @@ impl ResolvedField {
         entity: &crate::EntitySchema,
         bytes: &'a [u8],
         values: &[IndexValue<'a>],
-        spans: &[(u16, u16)],
+        spans: &[(u32, u32)],
         apply: impl FnOnce(IndexValue<'a>, bool) -> R,
     ) -> Result<R, Error> {
         let optional = entity.fields[self.position].optional;

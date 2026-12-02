@@ -7,7 +7,7 @@ pub(super) struct PredicateRow<'a> {
     pub entity: &'a EntitySchema,
     pub bytes: &'a [u8],
     pub values: &'a [IndexValue<'a>],
-    pub spans: &'a [(u16, u16)],
+    pub spans: &'a [(u32, u32)],
     pub span_fields: u32,
 }
 impl<'a> PredicateRow<'a> {

@@ -18,6 +18,9 @@ mod link_identity;
 #[cfg(feature = "primary-reference")]
 mod primary_reference;
 
+#[cfg(feature = "row-width")]
+mod row_width;
+
 use ic_db_qualification_transport as transport;
 
 use ic_db::design::prelude::*;
@@ -444,6 +447,8 @@ type Row = (u64, u64, u64);
 fn compiled() -> Schema {
     Schema::new(&[
         Entry::SCHEMA,
+        #[cfg(feature = "row-width")]
+        row_width::Profile::SCHEMA,
         #[cfg(feature = "primary-reference")]
         primary_reference::Parent::SCHEMA,
         #[cfg(feature = "primary-reference")]

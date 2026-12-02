@@ -7890,3 +7890,35 @@ for the complete 256-row read (+2,571) and 6,646,331 across its pages (−2,662)
 Across the six merged-prefix cases, differences ranged from +13 to +1,993
 instructions. The uncompressed fixture grew from 1,019,054 to 1,019,995 bytes.
 These figures measure the complete fixture at a fixed schema size.
+
+### Encoded row width
+
+PocketIC, 2026-12-02. Each size starts on a freshly installed release Wasm.
+A profile has a Nat64 primary key, a blob, and a trailing Nat64 revision.
+The insert constructs the blob inside the measurement. Replace changes the
+revision. Each call opens the database. The full point read checks the last
+blob byte, and the one-row scan projects the trailing revision. Both return
+only scalars to the driver. This isolates engine work from image transport.
+
+| Encoded KiB | Insert instructions | Replace instructions | Full point read instructions | Project revision instructions | Insert cycles | Replace cycles |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 637,288 | 699,287 | 466,908 | 497,615 | 7,637,560 | 7,699,597 |
+| 4 | 714,010 | 997,271 | 540,636 | 568,271 | 7,714,282 | 7,997,581 |
+| 16 | 1,181,611 | 2,349,207 | 835,548 | 850,895 | 8,183,902 | 9,351,608 |
+| 30 | 1,733,596 | 3,899,799 | 1,179,612 | 1,180,623 | 8,735,887 | 10,902,200 |
+| 32 | 2,057,962 | 4,098,512 | 1,308,821 | 1,227,784 | 9,060,253 | 11,100,913 |
+| 64 | 3,585,374 | 7,917,008 | 2,255,253 | 2,141,448 | 10,587,746 | 14,919,409 |
+| 128 | 5,795,963 | 15,234,479 | 4,068,117 | 3,808,776 | 12,798,335 | 22,236,880 |
+
+The baseline at `f624ffd` used the same fixture with its row and blob limits
+set to 32768. At every shared size the revised build used 218 additional
+instructions for insert, replace and full read, and 216 for projection.
+Write cycles are the canister balance delta over the update. The uncompressed
+fixture Wasm measured 379,169 bytes before and 379,120 after.
+
+To reproduce the current measurements from the repository root:
+
+```sh
+cargo build --locked --manifest-path qualification/Cargo.toml -p ic-db-records-benchmark-canister --release --target wasm32-unknown-unknown --features row-width
+IC_DB_ROW_WIDTH_WASM="$PWD/qualification/target/wasm32-unknown-unknown/release/ic_db_records_benchmark_canister.wasm" IC_DB_ROW_WIDTH_MAX=131072 bash scripts/with-pocketic.sh cargo test --locked --manifest-path qualification/Cargo.toml -p ic-db-m0-rollback-driver --test row_width -- --ignored --nocapture
+```

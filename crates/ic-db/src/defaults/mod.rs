@@ -23,7 +23,8 @@ pub enum LiteralDefault {
 
 impl LiteralDefault {
     pub(crate) fn encode(&self, value: FieldType) -> Result<Vec<u8>, Error> {
-        let mut writer = Encoder::new();
+        // This encodes one schema literal. The entity encoder bounds the complete row.
+        let mut writer = Encoder::with_byte_limit(crate::codec::MAX_ROW_BYTES);
         let invalid = |_| Error::InvalidSchema;
         match (self, value) {
             (Self::Nat(n), FieldType::Nat8) => writer.nat8((*n).try_into().map_err(invalid)?)?,

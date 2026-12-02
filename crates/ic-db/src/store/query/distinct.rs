@@ -222,7 +222,7 @@ impl Collection {
         request: &Request<'_>,
         values: &[IndexValue<'_>],
         bytes: &[u8],
-        spans: &[(u16, u16)],
+        spans: &[(u32, u32)],
         scratch: &mut Vec<u8>,
     ) -> Result<(), Error> {
         comparison_key(entity, self.key_fields, values, scratch)?;

@@ -1,5 +1,11 @@
 # IC DB changelog
 
+## [0.52.0] - Unreleased
+
+### 🔄 Changed
+
+- The default encoded row limit is 16 KiB. Entities can declare up to 128 KiB. To reopen backing created with the former default, explicitly declare `max_row_bytes = 4096` on those entities or migrate to the wider schema. A single large row can use a retained aggregate advance. Atomic batches still admit 128 KiB of encoded writes.
+
 ## [0.51.3] - 2026-12-02
 
 ### 🔄 Changed
