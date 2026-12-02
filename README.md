@@ -851,7 +851,7 @@ Records use `#[record(fields(...))]` and enums use
 Both retain the empty-struct authoring style. Fields use `value(item(is = "Type"))`;
 optional values add `opt`. Recursive values can use `item(indirect, is = "Self")`
 and need a finite base case. Encoding, decoding and stored-row inspection share
-32-level, 256-structured-value and a default 16 KiB encoded-row bound. For larger rows, set the entity’s `max_row_bytes` (up to 131072) and the blob or text field’s `max_bytes`. Allow room for all fields and framing. A maximum-size row consumes the full 128 KiB write payload budget.
+32-level, 256-structured-value and a default 16 KiB encoded-row bound. For larger rows, set the entity’s `max_row_bytes` (up to 131072) and the blob or text field’s `max_bytes`. Use integer bytes or a quoted whole number with units. For example, `max_row_bytes = "64 KiB"` allows 65,536 encoded bytes, and `max_bytes = "30 KB"` allows 30,000 payload bytes. Equivalent sizes have the same schema fingerprint. Allow room for all fields and framing. A maximum-size row consumes the full 128 KiB write payload budget.
 
 The row bound participates in schema identity. To reopen a store created with the former implicit 4 KiB limit, declare `max_row_bytes = 4096` on each entity that used that default. Widen existing stores through a schema transition.
 

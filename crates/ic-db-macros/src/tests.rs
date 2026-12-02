@@ -1253,3 +1253,36 @@ fn namespaces_have_one_explicit_component_and_share_the_entity_name_budget() {
         assert!(result.is_err());
     }
 }
+
+#[test]
+fn byte_units_emit_the_same_contract_as_integer_bytes() {
+    let schema = |row, blob| {
+        expand(
+            quote!(pk(field="id"), max_row_bytes=#row, fields(
+                field(name="id", value(item(prim="Nat64"))),
+                field(name="picture", value(item(prim="Blob", max_bytes=#blob)))
+            )),
+            quote!(
+                struct Picture {}
+            ),
+        )
+    };
+    assert_eq!(
+        schema(quote!("64 KiB"), quote!("30 KB"))
+            .unwrap()
+            .to_string(),
+        schema(quote!(65536), quote!(30000)).unwrap().to_string()
+    );
+    for row in [
+        quote!("0 KiB"),
+        quote!("129 KiB"),
+        quote!("64 MB"),
+        quote!("0.5 KiB"),
+        quote!("4294967295 KB"),
+        quote!(64KiB),
+    ] {
+        assert!(schema(row, quote!(0)).is_err());
+    }
+    assert!(schema(quote!("128 KiB"), quote!("0 KB")).is_ok());
+    assert!(schema(quote!("128 KiB"), quote!("132 KB")).is_err());
+}

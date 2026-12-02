@@ -13,10 +13,10 @@ use ic_db::{
 #[entity(
     store = FixtureStore,
     pk(field = "id"),
-    max_row_bytes = 131072,
+    max_row_bytes = "128 KiB",
     fields(
         field(name = "id", value(item(prim = "Nat64"))),
-        field(name = "payload", value(item(prim = "Blob", max_bytes = 131072)))
+        field(name = "payload", value(item(prim = "Blob", max_bytes = "128 KiB")))
     ),
     timestamps
 )]

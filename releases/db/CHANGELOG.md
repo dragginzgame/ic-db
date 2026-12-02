@@ -1,5 +1,11 @@
 # IC DB changelog
 
+## [0.52.1] - Unreleased
+
+### ✨ Added
+
+- Row and field size limits accept quoted units such as `max_row_bytes = "64 KiB"` and `max_bytes = "30 KB"`. Equivalent integer byte counts produce the same schema fingerprint.
+
 ## [0.52.0] - 2026-12-02
 
 ### 🔄 Changed

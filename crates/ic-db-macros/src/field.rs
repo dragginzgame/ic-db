@@ -1,6 +1,6 @@
 //! Parse and project stored field types at the macro boundary.
 
-use super::{literal, meta_items, once, text};
+use super::{byte_limit, literal, meta_items, once, text};
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Lit, Meta};
@@ -611,16 +611,7 @@ pub(super) fn parse_item(meta: &Meta) -> syn::Result<Kind> {
             }
             once(&mut scale, value, &part)?;
         } else if part.path().is_ident("max_bytes") {
-            let Lit::Int(value) = literal(&part)? else {
-                return Err(syn::Error::new_spanned(part, "expected byte limit"));
-            };
-            let value: u32 = value.base10_parse()?;
-            if value > 131072 {
-                return Err(syn::Error::new_spanned(
-                    part,
-                    "max_bytes must not exceed 131072",
-                ));
-            }
+            let value = byte_limit(&part, 0)?;
             once(&mut max, value, &part)?;
         } else {
             return Err(syn::Error::new_spanned(

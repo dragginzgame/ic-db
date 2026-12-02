@@ -52,7 +52,8 @@ use field::Field;
 /// or another store belonging to the same canister. Weak references accept an absent target
 /// and require no index. A weak member may also live in each item of a bounded record list.
 /// Strong list references maintain their own reverse entries and accept a combined bound of 32 items
-/// per entity. Use `max_row_bytes` to set this entity’s encoded row budget (default 16384, maximum 131072).
+/// per entity. Use `max_row_bytes` to set this entity’s encoded row budget (default 16 KiB, maximum 128 KiB).
+/// Both `max_row_bytes` and `max_bytes` accept integer bytes or strings such as `"64 KiB"` and `"30 KB"`.
 /// `None` has no target; every `Some(id)` requires that target in the final batch state.
 /// `entity = "path::Target"` lets Rust resolve an entity type (including imports
 /// and `Self`) to its logical identity. Numeric authoring IDs are unsupported.
@@ -295,6 +296,61 @@ fn literal(meta: &Meta) -> syn::Result<&Lit> {
     Err(syn::Error::new_spanned(meta, "expected literal value"))
 }
 
+// Normalize authored sizes before emitting schema metadata or codec limits.
+fn byte_limit(meta: &Meta, minimum: u32) -> syn::Result<u32> {
+    let invalid = || {
+        syn::Error::new_spanned(
+            meta,
+            "expected integer bytes or a size such as \"30 KB\" or \"64 KiB\"",
+        )
+    };
+    let bytes = match literal(meta)? {
+        Lit::Int(n)
+            if matches!(
+                n.suffix(),
+                "" | "usize"
+                    | "u8"
+                    | "u16"
+                    | "u32"
+                    | "u64"
+                    | "u128"
+                    | "isize"
+                    | "i8"
+                    | "i16"
+                    | "i32"
+                    | "i64"
+                    | "i128"
+            ) =>
+        {
+            n.base10_parse::<u32>()?
+        }
+        Lit::Str(s) => {
+            let size = s.value();
+            let (amount, multiplier) = if let Some(amount) = size.trim().strip_suffix("KiB") {
+                (amount, 1024)
+            } else if let Some(amount) = size.trim().strip_suffix("KB") {
+                (amount, 1000)
+            } else {
+                return Err(invalid());
+            };
+            amount
+                .trim_end()
+                .parse::<u32>()
+                .ok()
+                .and_then(|n| n.checked_mul(multiplier))
+                .ok_or_else(invalid)?
+        }
+        _ => return Err(invalid()),
+    };
+    if !(minimum..=131072).contains(&bytes) {
+        return Err(syn::Error::new_spanned(
+            meta,
+            format!("byte limit must be {minimum}..=131072 bytes"),
+        ));
+    }
+    Ok(bytes)
+}
+
 fn text(meta: &Meta) -> syn::Result<String> {
     if let Lit::Str(value) = literal(meta)? {
         return Ok(value.value());
@@ -432,19 +488,7 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
         } else if matches!(&meta, Meta::Path(path) if path.is_ident("timestamps")) {
             once(&mut timestamps, (), &meta)?;
         } else if meta.path().is_ident("max_row_bytes") {
-            let Lit::Int(value) = literal(&meta)? else {
-                return Err(syn::Error::new_spanned(
-                    meta,
-                    "max_row_bytes requires an integer",
-                ));
-            };
-            let limit = value.base10_parse::<usize>()?;
-            if !(1..=131072).contains(&limit) {
-                return Err(syn::Error::new_spanned(
-                    meta,
-                    "max_row_bytes must be 1..=131072",
-                ));
-            }
+            let limit = byte_limit(&meta, 1)? as usize;
             once(&mut max_row_bytes, limit, &meta)?;
         } else if meta.path().is_ident("pk") {
             let mut key = None;
