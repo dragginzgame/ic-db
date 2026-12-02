@@ -1,6 +1,6 @@
 # IC DB changelog
 
-## [0.51.2] - Unreleased
+## [0.51.2] - 2026-12-02
 
 ### ✨ Added
 
