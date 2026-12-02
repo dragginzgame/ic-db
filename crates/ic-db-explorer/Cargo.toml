@@ -1,6 +1,6 @@
 [package]
 name = "ic-db-explorer"
-version = "0.7.2"
+version = "0.7.3"
 edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
