@@ -17,7 +17,7 @@ case "$group" in
         ;;
     explorer)
         primary=ic-db-explorer
-        release_files=(Cargo.toml Cargo.lock "$ledger" crates/ic-db-explorer/Cargo.toml)
+        release_files=(Cargo.toml Cargo.lock "$ledger" crates/ic-db-explorer/Cargo.toml crates/ic-db-explorer-desktop/Cargo.toml qualification/Cargo.toml qualification/Cargo.lock)
         ;;
     *) echo "Unknown release group: $group" >&2; exit 2 ;;
 esac

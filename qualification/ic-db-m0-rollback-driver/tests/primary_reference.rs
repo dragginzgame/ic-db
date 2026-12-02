@@ -1,7 +1,8 @@
 //! Compare primary-key-backed references with and without a secondary query index.
 mod wire_call;
+mod wire_frame;
 use ic_db_m0_rollback_driver::{instance, upgrade_stopped};
-use wire_call::{call, wire_frame};
+use wire_call::call;
 
 #[tokio::test]
 #[ignore = "requires matched primary-reference and secondary-reference-control Wasms"]

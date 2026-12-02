@@ -1,5 +1,6 @@
 //! Exact finite float aggregates using the product scanner, retained job codec and stable store.
 mod wire_call;
+mod wire_frame;
 use ic_db_m0_rollback_driver::{instance, upgrade_stopped};
 type Reply = Result<(u64, u64, Option<Vec<(String, u64)>>), String>;
 #[tokio::test]

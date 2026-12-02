@@ -103,8 +103,9 @@ fn identity_insert((kind, ordinal, trap): (u8, u32, bool)) -> (u128, u64, (u64, 
     encode = transport::encode::<_,223>, max_bytes=65_536,on_error=transport::endpoint_error)]
 fn identity_key_sizes((): ()) -> (u32, u32) {
     let host = super::runtime();
-    let raw =
-        crate::raw_map::RawMap::load(host.open_memory(&StableKey::parse(KEY).unwrap()).unwrap());
+    let raw = ic_db::testing::raw_map::RawMap::load(
+        host.open_memory(&StableKey::parse(KEY).unwrap()).unwrap(),
+    );
     let size = |tag| {
         raw.range(vec![tag]..vec![tag + 1])
             .next()

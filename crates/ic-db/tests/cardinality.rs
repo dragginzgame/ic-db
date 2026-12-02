@@ -1,11 +1,9 @@
 //! Maintained counts share the batch rollback and copy-publication boundaries.
 
-#[path = "support/allocations.rs"]
-mod allocations;
-#[path = "support/raw_map.rs"]
-pub mod raw_map;
-use crate::raw_map::RawMap;
+pub mod support;
+use crate::support::host_with;
 use ic_db::design::prelude::*;
+use ic_db::testing::raw_map::RawMap;
 use ic_db::{Batch, Database, Error, SchemaCopy, SchemaTransition};
 use ic_storage::{MemoryRuntime, StableKey, VectorMemory};
 
@@ -61,7 +59,7 @@ fn key(name: &str) -> StableKey {
 }
 
 fn host(memory: VectorMemory) -> MemoryRuntime<VectorMemory> {
-    allocations::host_with(memory, &["test.source.v1", "test.target.v1"])
+    host_with(memory, &["test.source.v1", "test.target.v1"])
 }
 
 fn create(h: &MemoryRuntime<VectorMemory>) -> Database {

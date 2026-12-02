@@ -1,6 +1,6 @@
 //! Hold host/transport fixed while varying reachable fluent shapes and mapping sites.
 
-#[path = "artifact/growth.rs"]
+mod artifact;
 mod growth;
 
 mod wire_frame;

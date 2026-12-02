@@ -1,5 +1,11 @@
 # IC DB Explorer changelog
 
+## [0.7.4] - Unreleased
+
+### 🔄 Changed
+
+- The private desktop launcher builds in the product workspace and opens the port selected by the fixture server. Schema-browser fixtures now build in the qualification workspace. [#57](https://github.com/dragginzgame/ic-db/issues/57)
+
 ## [0.7.3] - 2026-12-02
 
 ### 🔄 Changed

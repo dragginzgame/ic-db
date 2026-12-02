@@ -1,7 +1,6 @@
 //! Exercise the installed-layout CLI through a controlling terminal and its real launcher.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
-#[path = "support/installed.rs"]
 mod installed;
 use std::{
     io::{Read, Write},

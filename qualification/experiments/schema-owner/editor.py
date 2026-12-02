@@ -76,8 +76,8 @@ def run(binary):
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target, prefix="schema-editor-") as directory:
         root = Path(directory)
-        shutil.copytree(HERE / "producer/src", root / "src")
-        shutil.copy(HERE / "producer/build.rs", root)
+        shutil.copytree(HERE.parents[1] / "ic-db-schema-owner-producer/src", root / "src")
+        shutil.copy(HERE.parents[1] / "ic-db-schema-owner-producer/build.rs", root)
         (root / "Cargo.toml").write_text(f'''[package]
 name = "schema-editor-check"
 version = "0.0.0"

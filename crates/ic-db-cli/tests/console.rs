@@ -1,6 +1,5 @@
 //! Installed command admission, output and interactive queries against the local fixture.
 
-#[path = "support/installed.rs"]
 mod installed;
 use std::{
     io::Write,

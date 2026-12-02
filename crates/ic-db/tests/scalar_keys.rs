@@ -1,17 +1,13 @@
 //! Scalar primary keys share ordering, references and corruption checks.
 
-#[path = "support/fingerprint.rs"]
-mod fingerprint;
-#[path = "support/raw_map.rs"]
-pub mod raw_map;
-#[path = "support/host.rs"]
-mod test_host;
-use crate::raw_map::RawMap;
+pub mod support;
+use crate::support::fingerprint;
+use crate::support::host;
 use ic_db::design::prelude::*;
+use ic_db::testing::raw_map::RawMap;
 use ic_db::{Batch, Database, Error};
 use ic_storage::{StableKey, VectorMemory};
 use std::fmt::Debug;
-use test_host::host;
 
 // Keep the independent oracle outside the generated declarations: raw literal
 // vectors below specify byte order; this helper never calls a product key encoder.

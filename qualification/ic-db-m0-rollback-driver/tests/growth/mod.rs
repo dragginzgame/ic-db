@@ -1,5 +1,5 @@
-#[path = "mod.rs"]
-mod artifact;
+//! Admission and size reporting for growth benchmark modules.
+use crate::artifact;
 
 pub fn read(path: &std::path::Path, label: std::fmt::Arguments<'_>) -> Vec<u8> {
     let (wasm, facts) = artifact::read(std::fs::File::open(path).unwrap()).unwrap();

@@ -1,10 +1,10 @@
 # Producer-owned schema tree
 
-The [producer build script](producer/build.rs) uses `ic_db::build_schema!(model => build_db_schema)` and calls the generated function from `main`.
-Rust compiles [the declarations](producer/src/model/mod.rs) for host collection.
+The [producer build script](../../ic-db-schema-owner-producer/build.rs) uses `ic_db::build_schema!(model => build_db_schema)` and calls the generated function from `main`.
+Rust compiles [the declarations](../../ic-db-schema-owner-producer/src/model/mod.rs) for host collection.
 The generator validates each store and writes a roster per declared canister. Only
-the [producer library](producer/src/lib.rs) includes that output with `ic_db::include_schema!()`. The
-[canister](consumer/src/lib.rs) selects the hub roster through a renamed Cargo dependency. The hub has two
+the [producer library](../../ic-db-schema-owner-producer/src/lib.rs) includes that output with `ic_db::include_schema!()`. The
+[canister](../../ic-db-schema-owner-consumer/src/lib.rs) selects the hub roster through a renamed Cargo dependency. The hub has two
 stores and the shard has one. The native host test installs and reopens both hub
 stores on a shared stable-memory backing, and checks single-store shard reopen through the same session API. It has no schema build step.
 

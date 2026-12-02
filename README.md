@@ -1126,7 +1126,7 @@ fields there and convert to database types in the handler. For example, a
 ULID-backed ID uses a 16-byte array, and a continuation uses
 `canic::method::Bytes<{ ic_db::QueryCursor::MAX_ENCODED_BYTES }>`. Use
 `Id::from_key` with the admitted key and `QueryCursor::from_bytes` on input.
-The [pagination fixture](qualification/experiments/wire-schema/src/main.rs)
+The [pagination fixture](qualification/ic-db-wire-schema-probe/src/main.rs)
 checks the binary contract and exercises the generated TypeScript client.
 
 When upgrading, remove the `ic-db/wire` Cargo feature and the `wire` option on
@@ -1270,7 +1270,7 @@ synchronous reads and writes. Drop that handle, then call `fixture.open(schema)?
 to check that a fresh runtime can open the same bytes. Both calls return the
 original IC DB errors. For a test of your own IC Storage allocation setup, pass
 its lease-opening function to `Fixture::with_allocation`.
-[Runnable example](crates/ic-db/src/testing.rs)
+[Runnable example](crates/ic-db/src/testing/fixture.rs)
 
 ## Schema authoring rules
 
@@ -1305,7 +1305,7 @@ declare `namespace = "Generator"`. Moving files preserves identity when the
 declared names stay the same. Use the qualified name in Explorer and other
 name-based lookups. Typed queries and relations continue to use the Rust type.
 Adding or changing a namespace on an existing entity requires the same explicit
-transition as renaming it. The [schema-owner fixture](qualification/experiments/schema-owner/producer/src/model/mod.rs)
+transition as renaming it. The [schema-owner fixture](qualification/ic-db-schema-owner-producer/src/model/mod.rs)
 declares a relation between two namespaces in one store.
 
 A strong `references(entity = "Holding")` requires both entities to belong
@@ -1399,9 +1399,9 @@ Wrap each admitted database in `DatabaseSession::new` and retain the returned ca
 only after the full roster succeeds. Propagate a missing lease or schema refusal. A lifecycle
 trap rolls back earlier creates in the same IC message.
 
-Run the [application mount example](qualification/experiments/schema-owner/consumer/examples/application_mount/main.rs)
+Run the [application mount example](qualification/ic-db-schema-owner-consumer/examples/application_mount/main.rs)
 from the repository root. It inserts an audit event, drops the session, and reads it back by
-both primary key and unique revision index after reopening. The [fixture host](qualification/experiments/schema-owner/consumer/examples/application_mount/host.rs)
+both primary key and unique revision index after reopening. The [fixture host](qualification/ic-db-schema-owner-consumer/examples/application_mount/host.rs)
 uses IC Storage directly.
 
 ```sh

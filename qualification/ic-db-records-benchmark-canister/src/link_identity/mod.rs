@@ -4,20 +4,12 @@ use super::{database, measure, transport};
 use ic_db::design::prelude::*;
 use ic_db::{Batch, QueryCursor};
 
-#[cfg_attr(feature = "quad-link", path = "link_identity/quad.rs")]
-#[cfg_attr(
-    all(feature = "native-link", not(feature = "quad-link")),
-    path = "link_identity/pair.rs"
-)]
-#[cfg_attr(
-    all(feature = "packed-link", not(feature = "native-link")),
-    path = "link_identity/packed.rs"
-)]
-#[cfg_attr(
-    not(any(feature = "packed-link", feature = "native-link")),
-    path = "link_identity/surrogate.rs"
-)]
-mod layout;
+cfg_select! {
+    feature = "quad-link" => { mod quad; use quad as layout; }
+    feature = "native-link" => { mod pair; use pair as layout; }
+    feature = "packed-link" => { mod packed; use packed as layout; }
+    _ => { mod surrogate; use surrogate as layout; }
+}
 
 pub(crate) use layout::Link;
 #[cfg(feature = "native-link")]
@@ -83,7 +75,7 @@ fn link_page((owner, after): (u32, Option<Vec<u8>>)) -> (LinkPage, u64) {
 #[ic_platform_runtime::query(runtime=ic_platform_runtime,name="link_storage",guard=transport::admit::<231>,decode=transport::decode::<_,231>,encode=transport::encode::<_,231>,max_bytes=65_536,on_error=transport::endpoint_error)]
 fn link_storage((): ()) -> [(u64, u64); 2] {
     let host = super::runtime();
-    let db = crate::raw_map::RawMap::load(
+    let db = ic_db::testing::raw_map::RawMap::load(
         host.open_memory(&ic_storage::StableKey::parse(super::KEY).unwrap())
             .unwrap(),
     );

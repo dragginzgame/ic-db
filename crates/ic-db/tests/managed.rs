@@ -1,12 +1,10 @@
 //! Frozen IcyDB time-policy regressions on the single typed commit path.
 
-#[path = "support/host.rs"]
-mod test_host;
-use test_host::host as runtime;
-#[path = "support/raw_map.rs"]
-pub mod raw_map;
-use crate::raw_map::RawMap;
+pub mod support;
+
+use crate::support::host as runtime;
 use ic_db::design::prelude::*;
+use ic_db::testing::raw_map::RawMap;
 use ic_db::{Batch, Database, Error};
 use ic_storage::{StableKey, VectorMemory};
 

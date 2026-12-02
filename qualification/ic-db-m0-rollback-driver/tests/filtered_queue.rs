@@ -1,8 +1,9 @@
 //! Installed sparse queue comparison with an independent ordered ID oracle.
 mod wire_call;
+mod wire_frame;
 use ic_db_m0_rollback_driver::{instance, upgrade_stopped};
 use ic_testkit::pocket_ic::{CanisterId, nonblocking::PocketIc};
-use wire_call::{call, wire_frame};
+use wire_call::call;
 
 async fn pages(pic: &PocketIc, canister: CanisterId, sparse: bool) -> Vec<u64> {
     let mut cursor: Option<Vec<u8>> = None;

@@ -2,12 +2,12 @@
 
 mod artifact;
 mod wire_call;
+mod wire_frame;
 
 use ic_db_m0_rollback_driver::{instance, upgrade_stopped};
 use ic_testkit::pocket_ic::{CanisterId, nonblocking::PocketIc};
 use std::collections::BTreeMap;
 use wire_call::call;
-use wire_call::wire_frame;
 
 mod job_step;
 use job_step::Step;

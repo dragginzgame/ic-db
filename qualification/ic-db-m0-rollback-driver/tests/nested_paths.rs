@@ -1,6 +1,7 @@
 //! Compare reachable nested paths with a fixed installed schema and result oracle.
 mod artifact;
 mod wire_call;
+mod wire_frame;
 
 #[tokio::test]
 #[ignore = "run make m2-nested-path-costs"]

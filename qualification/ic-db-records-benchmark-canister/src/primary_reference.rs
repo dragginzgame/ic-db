@@ -71,7 +71,7 @@ fn reverse_write((pages, op): (bool, u8)) -> (bool, u64) {
 #[ic_platform_runtime::query(runtime=ic_platform_runtime,name="reverse_storage",guard=transport::admit::<234>,decode=transport::decode::<_,234>,encode=transport::encode::<_,234>,max_bytes=65_536,on_error=transport::endpoint_error)]
 fn reverse_storage((): ()) -> (u64, u64) {
     let host = super::runtime();
-    let map = crate::raw_map::RawMap::load(
+    let map = ic_db::testing::raw_map::RawMap::load(
         host.open_memory(&ic_storage::StableKey::parse(super::KEY).unwrap())
             .unwrap(),
     );

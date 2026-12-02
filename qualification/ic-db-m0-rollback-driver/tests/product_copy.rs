@@ -1,9 +1,9 @@
 //! Copy/checkpoint and cancellation must share the real IC rollback boundary.
 
 mod wire_call;
+mod wire_frame;
 
 use ic_db_m0_rollback_driver::instance;
-use wire_call::wire_frame;
 
 type Entries = (bool, Vec<(Vec<u8>, Vec<u8>)>);
 

@@ -1,13 +1,10 @@
 //! Exact millisecond values across storage, indexes, collections and reopen.
 
-#[path = "support/allocations.rs"]
-mod allocations;
-#[path = "support/fingerprint.rs"]
-mod fingerprint;
-#[path = "support/raw_map.rs"]
-pub mod raw_map;
-use crate::raw_map::RawMap;
+pub mod support;
+use crate::support::fingerprint;
+use crate::support::host_with;
 use ic_db::design::prelude::*;
+use ic_db::testing::raw_map::RawMap;
 use ic_db::{AggregateJobs, Batch, Database, Error, IndexValue, JobOutcome};
 use ic_storage::{MemoryRuntime, StableKey, VectorMemory};
 use std::collections::{BTreeMap, BTreeSet};
@@ -73,7 +70,7 @@ struct Deadlines {}
 )]
 struct Collections {}
 fn host(backing: VectorMemory) -> MemoryRuntime<VectorMemory> {
-    allocations::host_with(backing, &["test.db.v1", "test.jobs.v1"])
+    host_with(backing, &["test.db.v1", "test.jobs.v1"])
 }
 
 fn rows() -> Vec<TimeRow> {

@@ -2,8 +2,8 @@
 //! Raw inspection is private qualification transport, never a product query lane.
 
 use super::{Batch, Entity, KEY, open, runtime};
-use crate::raw_map::RawMap;
 use ic_db::Error;
+use ic_db::testing::raw_map::RawMap;
 use ic_db_qualification_transport::ByteBuf;
 use ic_storage::StableKey;
 use records_schema::EnvelopeRow;

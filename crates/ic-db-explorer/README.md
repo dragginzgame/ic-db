@@ -12,7 +12,7 @@ Use the repository’s Rust toolchain, Wasm target, Node.js 22.12 or later, and 
 
 ## Browse an application's compiled schemas
 
-From the application's Cargo workspace, run `db explorer -p my-schema`. From the schema package itself, run `db explorer`. A browser opens on a loopback URL and the store selector lists each canister and stable store key. The server reads compiled declarations only. Use `--no-open` to print the URL or `--json` to write the catalog to standard output and exit.
+From the application's Cargo workspace, run `db explorer -p my-schema`. From the schema package itself, run `db explorer`. A browser opens on a loopback URL and the store selector lists each canister and stable store key. The server reads compiled declarations only. Use `--no-open` to print the URL or `--json` to write the catalog to standard output and exit. To try the three-store fixture from this checkout, run `db explorer -p schema-browser-example` from `qualification/`.
 
 Select an entity to give it a URL you can reopen while the local server is running. In its schema, select a reference such as `Entry.id` to open the target entity. The **Relations** table lists references declared by the selected entity. **Referenced by** lists references from other entities below it. Each row shows the referencing field, target key and lookup index. Select a linked entity to follow the relation in either direction. In the seeded records fixture, selecting an Entry in a Document row opens that record by primary key. Browser Back and Forward retrace entity and store selections.
 
@@ -84,7 +84,7 @@ The Explorer release group owns the browser package. Before releasing changed UI
 
 ## Source layout
 
-The `ic-db-explorer` workspace crate serves the browser app. Its Rust entry point is [src/main.rs](src/main.rs), the React frontend lives in [frontend/src](frontend/src), and the optional [desktop crate](src-tauri/Cargo.toml) opens the same app in a Tauri window. The records canister and RPG schema live in the qualification workspace.
+The `ic-db-explorer` workspace crate serves the browser app. Its Rust entry point is [src/main.rs](src/main.rs), the React frontend lives in [frontend/src](frontend/src), and the optional [desktop crate](../ic-db-explorer-desktop/Cargo.toml) opens the same app in a Tauri window. The records canister and RPG schema live in the qualification workspace.
 
 ## Browse the fixture
 
@@ -118,7 +118,7 @@ The fixture recreates the original deterministic profiles, portraits, mentors, i
 
 ## Desktop
 
-Run `make explorer-desktop` instead of `make explorer` to open the same frontend in a Tauri window. Close the desktop window to end that session. Both modes use port 4175, so stop an existing session before switching launchers. Desktop builds need the native Tauri development prerequisites, including GTK 3 and WebKitGTK 4.1 development files on Linux. [Tauri system setup](https://v2.tauri.app/start/prerequisites/)
+Run `make explorer-desktop` instead of `make explorer` to open the same frontend in a Tauri window. Close the desktop window to end that session. Both modes default to port 4175. Set `IC_DB_EXPLORER_PORT=0` to use an available loopback port. Desktop builds need the native Tauri development prerequisites, including GTK 3 and WebKitGTK 4.1 development files on Linux. [Tauri system setup](https://v2.tauri.app/start/prerequisites/)
 
 ## Check the browser flow
 

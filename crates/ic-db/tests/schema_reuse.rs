@@ -1,11 +1,9 @@
 //! Reused executable metadata never stands in for current durable admission.
 
-#[path = "support/allocations.rs"]
-mod allocations;
-#[path = "support/raw_map.rs"]
-pub mod raw_map;
-use crate::raw_map::RawMap;
+pub mod support;
+use crate::support::host_with;
 use ic_db::design::prelude::*;
+use ic_db::testing::raw_map::RawMap;
 use ic_db::{Batch, Database, Error};
 use ic_storage::{StableKey, VectorMemory};
 
@@ -48,7 +46,7 @@ struct Other {}
 fn retained_schema_rechecks_each_allocation_and_each_open() {
     let backing = VectorMemory::default();
     let names = ["test.first.v1", "test.second.v1"];
-    let runtime = allocations::host_with(backing.clone(), &names);
+    let runtime = host_with(backing.clone(), &names);
     let schema = Schema::new(&[Entry::SCHEMA, Other::SCHEMA]).unwrap();
     for (name, identity) in names.iter().zip([1_u8, 2]) {
         let key = StableKey::parse(name).unwrap();

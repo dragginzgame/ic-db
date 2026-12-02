@@ -1,8 +1,6 @@
 //! Fluent reads: independent result expectations, cursor bindings and bounded progress.
 
-#[path = "../support/host.rs"]
-mod test_host;
-use test_host::host;
+use crate::support::host;
 mod aggregate_paths;
 mod blobs;
 mod bounded_reads;
@@ -13,10 +11,8 @@ mod logging;
 mod metrics;
 mod sorting;
 
-#[path = "../support/raw_map.rs"]
-pub mod raw_map;
-use crate::raw_map::RawMap;
 use ic_db::design::prelude::*;
+use ic_db::testing::raw_map::RawMap;
 use ic_db::{Batch, Comparison as C, Database, Error, IndexValue, QueryCursor};
 use ic_storage::{MemoryRuntime, StableKey, VectorMemory};
 

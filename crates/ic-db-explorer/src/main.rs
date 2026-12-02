@@ -1,5 +1,5 @@
 //! Read-only HTTP view of one command-scoped IC DB qualification fixture.
-mod relations;
+use ic_db_cli::relations;
 mod server;
 use axum::{
     Json, Router,

@@ -6,7 +6,11 @@ fn fixture_initialization_and_category_query_run_without_ic_calls() {
 
 #[test]
 fn envelope_batch_can_be_exercised_without_a_meter() {
-    super::initialize(());
+    use super::{Database, KEY, RecordsStore, StableKey};
+    let memory = super::runtime()
+        .open_memory(&StableKey::parse(KEY).unwrap())
+        .unwrap();
+    drop(Database::create(memory, RecordsStore::compiled(), [1; 16]).unwrap());
     super::envelope::write(0, 2, 0, false, 48).unwrap();
     let host = super::runtime();
     let db = super::open(&host);

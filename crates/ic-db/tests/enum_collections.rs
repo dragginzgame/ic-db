@@ -1,15 +1,13 @@
 //! Enum order agrees across collections, row bytes and secondary keys.
 
-#[path = "support/raw_map.rs"]
-pub mod raw_map;
-#[path = "support/host.rs"]
-mod test_host;
-use crate::raw_map::RawMap;
+pub mod support;
+
+use crate::support::host;
 use ic_db::design::prelude::*;
+use ic_db::testing::raw_map::RawMap;
 use ic_db::{Batch, Database, Error};
 use ic_storage::{StableKey, VectorMemory};
 use std::collections::{BTreeMap, BTreeSet};
-use test_host::host;
 
 ///
 /// State

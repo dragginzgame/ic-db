@@ -1,5 +1,11 @@
 # IC DB changelog
 
+## [0.51.3] - Unreleased
+
+### 🔄 Changed
+
+- IC DB exposes the raw storage oracle through its test-support feature. The CLI shares schema inspection and relation types with Explorer. Database and qualification tests use ordinary Rust modules. [#58](https://github.com/dragginzgame/ic-db/issues/58)
+
 ## [0.51.2] - 2026-12-02
 
 ### ✨ Added

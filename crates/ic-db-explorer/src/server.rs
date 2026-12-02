@@ -78,9 +78,11 @@ pub(crate) async fn serve(
         }
         "desktop" => {
             desktop = Some(
-                tokio::process::Command::new(
-                    "crates/ic-db-explorer/src-tauri/target/debug/ic-db-explorer-desktop",
-                )
+                tokio::process::Command::new(std::env::current_exe()?.with_file_name(format!(
+                    "ic-db-explorer-desktop{}",
+                    std::env::consts::EXE_SUFFIX
+                )))
+                .arg(listener.local_addr()?.port().to_string())
                 .kill_on_drop(true)
                 .spawn()?,
             )

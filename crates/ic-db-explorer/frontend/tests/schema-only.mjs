@@ -1,4 +1,4 @@
-// Run against db explorer --no-open from tests/schema-owner.
+// Run against db explorer --no-open from qualification/schema-browser-example.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 

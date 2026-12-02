@@ -2,10 +2,10 @@
 
 use ic_db_qualification_transport::ByteBuf;
 mod wire_call;
+mod wire_frame;
 
 use ic_db_m0_rollback_driver::instance;
 use wire_call::call;
-use wire_call::wire_frame;
 
 #[tokio::test]
 #[ignore = "requires the query-measurements Wasm; run make m2-listing-costs"]

@@ -1,10 +1,7 @@
 [workspace]
 members = [
-    "experiments/schema-owner/consumer",
-    "experiments/schema-owner/local",
-    "experiments/schema-owner/producer",
-    "experiments/wire-schema",
     "ic-db-entity-growth-canister",
+    "ic-db-local-schema-test",
     "ic-db-m0-aggregation-canister",
     "ic-db-m0-maintenance-canister",
     "ic-db-m0-rollback-canister",
@@ -14,7 +11,11 @@ members = [
     "ic-db-qualification-transport",
     "ic-db-records-benchmark-canister",
     "ic-db-rpg-schema",
+    "ic-db-schema-owner-consumer",
+    "ic-db-schema-owner-producer",
     "ic-db-sqlite-reference",
+    "ic-db-wire-schema-probe",
+    "schema-browser-example",
 ]
 resolver = "3"
 
@@ -25,10 +26,11 @@ license-file = "../LICENSE.md"
 publish = false
 
 [workspace.dependencies]
-accounts = { package = "ic-db-schema-owner-producer", path = "experiments/schema-owner/producer" }
-canic = { version = "0.293.0", default-features = false }
+accounts = { package = "ic-db-schema-owner-producer", path = "ic-db-schema-owner-producer" }
+canic = { version = "0.296.1", default-features = false }
 ic-db = { path = "../crates/ic-db" }
 ic-db-cli = { path = "../crates/ic-db-cli", default-features = false }
+ic-db-explorer = { path = "../crates/ic-db-explorer", default-features = false }
 ic-db-qualification-transport = { path = "ic-db-qualification-transport" }
 ic-host-artifacts = "0.80.6"
 ic-platform-runtime = { version = "0.23.30", default-features = false }

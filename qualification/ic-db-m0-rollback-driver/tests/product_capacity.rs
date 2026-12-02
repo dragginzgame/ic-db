@@ -3,10 +3,10 @@
 use ic_db_qualification_transport::ByteBuf;
 mod envelope_support;
 mod wire_call;
+mod wire_frame;
 
 use ic_db_m0_rollback_driver::instance;
 use std::collections::BTreeMap;
-use wire_call::wire_frame;
 
 type Reply = (Result<(u64, bool), u8>, u64, u64, u64);
 type RawPage = (Vec<(Vec<u8>, ByteBuf)>, Option<Vec<u8>>);

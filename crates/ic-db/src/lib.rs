@@ -104,7 +104,7 @@ mod ulid;
 #[cfg(all(feature = "build", not(target_arch = "wasm32")))]
 mod build;
 
-#[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+#[cfg(feature = "test-support")]
 pub mod testing;
 
 pub use canister_session::{BrowseStore, CanisterSession, MountedStore, StoreBatch};

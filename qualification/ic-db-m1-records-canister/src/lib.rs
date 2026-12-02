@@ -12,8 +12,6 @@
 
 use ic_db_qualification_transport::ByteBuf;
 
-#[path = "../../../crates/ic-db/tests/support/raw_map.rs"]
-pub mod raw_map;
 #[cfg(test)]
 mod tests;
 
@@ -37,8 +35,7 @@ mod faults;
 mod generation;
 #[cfg(feature = "fault-injection")]
 mod handles;
-#[path = "../../../crates/ic-db-explorer/src/inspection.rs"]
-mod inspection;
+use ic_db_cli::inspection;
 #[cfg(feature = "aggregate-jobs")]
 mod jobs;
 #[cfg(feature = "query-measurements")]

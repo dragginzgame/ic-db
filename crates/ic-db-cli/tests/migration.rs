@@ -1,6 +1,5 @@
 //! Installed migration demo and subsequent console queries.
 
-#[path = "support/installed.rs"]
 mod installed;
 use std::{
     io::Write,

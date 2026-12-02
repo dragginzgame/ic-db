@@ -1,6 +1,7 @@
 //! Installed open, scan and arithmetic costs for grouped Duration summaries.
 
 mod wire_call;
+mod wire_frame;
 
 type Sample = (u64, u64, u64, u32, u32, u64, u64);
 

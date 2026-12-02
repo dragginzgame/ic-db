@@ -33,7 +33,7 @@ fixture = ["dep:ic-testkit", "ic-db-cli/fixture-codec", "ic-db-cli/host"]
 [dependencies]
 axum = { workspace = true, features = ["http1", "json", "query", "tokio"] }
 ic-db.workspace = true
-ic-db-cli.workspace = true
+ic-db-cli = { workspace = true, features = ["schema-inspection"] }
 ic-testkit = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

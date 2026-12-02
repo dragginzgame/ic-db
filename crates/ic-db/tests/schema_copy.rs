@@ -1,9 +1,9 @@
 //! Independent target rows/indexes, resumable progress and bounded cancellation.
 
-#[path = "support/raw_map.rs"]
-pub mod raw_map;
-use crate::raw_map::RawMap;
+pub mod support;
+
 use ic_db::design::prelude::*;
+use ic_db::testing::raw_map::RawMap;
 use ic_db::{
     AggregateJobs, Batch, CopyStatus, Database, Error, JobOutcome, Maintenance, RetiredSource,
     SchemaCopy, SchemaTransition,

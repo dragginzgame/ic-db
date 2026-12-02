@@ -1,7 +1,7 @@
 //! Schema-only Explorer for host-side application examples.
 #![forbid(unsafe_code)]
 
-mod inspection;
+use ic_db_cli::inspection;
 mod server;
 
 use axum::{

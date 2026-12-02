@@ -1,7 +1,7 @@
 //! Read-only cost decomposition for this fixed fixture, never an alternate executor.
 
 use super::{Entry, KEY, database, runtime, transport};
-use crate::raw_map::RawKey;
+use ic_db::testing::raw_map::RawKey;
 use ic_db::{Comparison, Entity, Error};
 use ic_storage::{StableKey, adapter::StableBTreeMap};
 use std::ops::Bound;

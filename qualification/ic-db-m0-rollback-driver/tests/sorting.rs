@@ -2,10 +2,10 @@
 
 mod artifact;
 mod wire_call;
+mod wire_frame;
 
 use ic_db_m0_rollback_driver::instance;
 use ic_db_qualification_transport::{ConsolePage, RowFilters};
-use wire_call::wire_frame;
 
 #[tokio::test]
 async fn decimal_sorting_and_distinct_preserve_exact_values_across_upgrade() {

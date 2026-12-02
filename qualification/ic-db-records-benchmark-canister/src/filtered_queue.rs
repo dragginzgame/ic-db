@@ -84,7 +84,7 @@ fn queue_page((sparse, after): (bool, Option<Vec<u8>>)) -> ((Vec<u64>, Option<Ve
 #[ic_platform_runtime::query(runtime=ic_platform_runtime, name="queue_size", guard=transport::admit::<226>, decode=transport::decode::<_,226>, encode=transport::encode::<_,226>, max_bytes=65_536,on_error=transport::endpoint_error)]
 fn queue_size((): ()) -> (u64, u64) {
     let host = super::runtime();
-    let map = crate::raw_map::RawMap::load(
+    let map = ic_db::testing::raw_map::RawMap::load(
         host.open_memory(&ic_storage::StableKey::parse(super::KEY).unwrap())
             .unwrap(),
     );

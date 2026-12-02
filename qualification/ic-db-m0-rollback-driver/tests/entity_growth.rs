@@ -1,6 +1,6 @@
 //! Entity growth with independently checked reachability, isolation and upgrade.
 
-#[path = "artifact/growth.rs"]
+mod artifact;
 mod growth;
 
 mod wire_frame;

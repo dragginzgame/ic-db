@@ -80,6 +80,56 @@ dependencies = [
 ]
 
 [[package]]
+name = "axum"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "31b698c5f9a010f6573133b09e0de5408834d0c82f8d7475a89fc1867a71cd90"
+dependencies = [
+ "axum-core",
+ "bytes",
+ "form_urlencoded",
+ "futures-util",
+ "http",
+ "http-body",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "itoa",
+ "matchit",
+ "memchr",
+ "mime",
+ "percent-encoding",
+ "pin-project-lite",
+ "serde_core",
+ "serde_json",
+ "serde_path_to_error",
+ "serde_urlencoded",
+ "sync_wrapper",
+ "tokio",
+ "tower",
+ "tower-layer",
+ "tower-service",
+]
+
+[[package]]
+name = "axum-core"
+version = "0.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08c78f31d7b1291f7ee735c1c6780ccde7785daae9a9206026862dab7d8792d1"
+dependencies = [
+ "bytes",
+ "futures-core",
+ "http",
+ "http-body",
+ "http-body-util",
+ "mime",
+ "pin-project-lite",
+ "sync_wrapper",
+ "tower-layer",
+ "tower-service",
+]
+
+[[package]]
 name = "backon"
 version = "1.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -208,9 +258,9 @@ dependencies = [
 
 [[package]]
 name = "canic"
-version = "0.293.1"
+version = "0.296.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2477f5890a5b214c935de0106d23d038b5bed0ae9121ad17884185683d6d017d"
+checksum = "c694491a851d9d0f08b00b5da46f0bb782fbd55d21b7acd1af1bbd38b6994d64"
 dependencies = [
  "canic-macros",
  "ic-auth-wire",
@@ -232,9 +282,9 @@ dependencies = [
 
 [[package]]
 name = "canic-macros"
-version = "0.293.1"
+version = "0.296.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42cf1b5c649ef9041a03740ca2e1ddcaa915d5131c59edac86aa3e0b40f9a0ab"
+checksum = "e53d758f15abbf016fe7583e5b847296d3cbf7246fb5c371e1f6e4b1b0550f95"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -748,10 +798,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "http-range-header"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9171a2ea8a68358193d15dd5d70c1c10a2afc3e7e4c5bc92bc9f025cebd7359c"
+
+[[package]]
 name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
+
+[[package]]
+name = "httpdate"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 
 [[package]]
 name = "hybrid-array"
@@ -776,6 +838,7 @@ dependencies = [
  "http",
  "http-body",
  "httparse",
+ "httpdate",
  "itoa",
  "pin-project-lite",
  "smallvec",
@@ -824,18 +887,18 @@ dependencies = [
 
 [[package]]
 name = "ic-auth-protocol-types"
-version = "0.44.3"
+version = "0.45.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "758a258a078024372d1addef980dc861beb3c0484e98840c17812a1ad69cee30"
+checksum = "b6cbb0bf6b922330e322ef1562b6b2287d6106ac44453612260652e19fdad381"
 dependencies = [
  "ic-platform-types",
 ]
 
 [[package]]
 name = "ic-auth-wire"
-version = "0.53.2"
+version = "0.54.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0770027db590c4b0917c210edf0de97ef7b0e469da71db0065a3d5ffa60ebd2"
+checksum = "45c24d8515cbb4dd7dbb9569929a3ae250c901ed3bdb1601a6c389e9262ed79e"
 dependencies = [
  "ic-auth-protocol-types",
  "ic-wire",
@@ -844,9 +907,9 @@ dependencies = [
 
 [[package]]
 name = "ic-blob-storage"
-version = "0.117.0"
+version = "0.118.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1e986ca1c8940b6d274baaea0930f57e13d8ddd0360d43a06add0a503a4626d"
+checksum = "b455f58a5293547ac9e28c9cc5c4cf0cd7b46c699c3ceef7b4560d2c38fb41e0"
 dependencies = [
  "ic-logging",
  "ic-metrics",
@@ -859,9 +922,9 @@ dependencies = [
 
 [[package]]
 name = "ic-blob-storage-wire"
-version = "0.117.0"
+version = "0.118.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2431302b67b448529d9ed652356029da380a91e92df07be31b722fb9031b0dbd"
+checksum = "78d06868d0c1ec027d1daf53bef0eead085c1c424991572c7a1d5ae6c5923de4"
 dependencies = [
  "ic-blob-storage",
  "ic-platform-types",
@@ -903,6 +966,7 @@ dependencies = [
 name = "ic-db-cli"
 version = "0.51.2"
 dependencies = [
+ "ic-db",
  "ic-testkit",
  "postcard",
  "serde",
@@ -918,6 +982,19 @@ dependencies = [
  "ic-platform-runtime",
  "ic-storage",
  "toko-tooling",
+]
+
+[[package]]
+name = "ic-db-explorer"
+version = "0.7.3"
+dependencies = [
+ "axum",
+ "ic-db",
+ "ic-db-cli",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower-http",
 ]
 
 [[package]]
@@ -983,6 +1060,7 @@ version = "0.0.0"
 dependencies = [
  "canic",
  "ic-db",
+ "ic-db-cli",
  "ic-db-m1-records-schema",
  "ic-db-qualification-transport",
  "ic-db-rpg-schema",
@@ -1084,9 +1162,9 @@ dependencies = [
 
 [[package]]
 name = "ic-entropy"
-version = "0.7.3"
+version = "0.7.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dfca6c40243ce5dbe8a12bd8e9ce3c2f5a43e4bc6c098950cfe7b357d3f5ae88"
+checksum = "c2e1fa024e2c840c96028c853ea1fb2df84bdad6c4bbeb4b00ef8b7a6323baa9"
 dependencies = [
  "ic-logging",
  "ic-metrics",
@@ -1119,9 +1197,9 @@ dependencies = [
 
 [[package]]
 name = "ic-logging"
-version = "0.26.3"
+version = "0.26.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b10c61855f79d3d42558cccb1b5b08c10344d0719d875fa1fb2e7d8bb9c1e797"
+checksum = "6897206b0d331745f1373c0f9ebbce4c34dcf8298beeda9159e17a5bf1a18a95"
 
 [[package]]
 name = "ic-management-canister-types"
@@ -1136,9 +1214,9 @@ dependencies = [
 
 [[package]]
 name = "ic-metrics"
-version = "0.30.26"
+version = "0.30.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c36d10932540ec716c22ab62edb235e5017d4586ad57c6fecf71160ea950da7"
+checksum = "a6cc3d8db6625bfe90c063d3c5d0a88d65a905fa36f6dbaeca586fe9b4ca8e57"
 
 [[package]]
 name = "ic-platform-macros"
@@ -1189,9 +1267,9 @@ dependencies = [
 
 [[package]]
 name = "ic-storage"
-version = "0.80.7"
+version = "0.80.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c05304659ee51ef353c5a8d2c76df8a513d6cbc93a10a5e2b2a9935d620ad60d"
+checksum = "df3df3d6faf418be51847db149a0643c92bb5f78aa1472b4e7a1ea32ab1df186"
 dependencies = [
  "ic-platform-runtime",
  "serde",
@@ -1200,9 +1278,9 @@ dependencies = [
 
 [[package]]
 name = "ic-testkit"
-version = "0.111.0"
+version = "0.111.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ff89efd9284a1408db549e53ae1068c5dbc6a79f753d953ea20c670508f6176"
+checksum = "5136072e13e97e9a2f0e8625bbb4d7c7974c809c7f3e70ec765c4bffb05638c9"
 dependencies = [
  "pocket-ic",
 ]
@@ -1237,9 +1315,9 @@ dependencies = [
 
 [[package]]
 name = "ic-wire"
-version = "0.34.4"
+version = "0.34.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a73bcc4b4b7c58ca2f8a6c7def04e7ec092104d66ea00aed57e83530be10151c"
+checksum = "da4ad4e66313bdf6866f8378320a8b385e95a66d04ac799d653b84463a6656e2"
 dependencies = [
  "bytemuck",
  "ic-platform-types",
@@ -1252,9 +1330,9 @@ dependencies = [
 
 [[package]]
 name = "ic-wire-derive"
-version = "0.34.4"
+version = "0.34.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2fcb514992dad7c50823e33c3d79e6fefda0b4f8dbbd3252a77cc871cfcf8bfa"
+checksum = "69b9f734f33c4b741b3c9cc86e556bba62ae2c57ce5ea4d12db3d7ecd45c0ccf"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1561,6 +1639,12 @@ checksum = "d1525a2a28c7f4fa0fc98bb91ae755d1e2d1505079e05539e35bc876b5d65ae9"
 dependencies = [
  "regex-automata",
 ]
+
+[[package]]
+name = "matchit"
+version = "0.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
 name = "memchr"
@@ -2059,9 +2143,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.46"
+version = "0.23.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+checksum = "4ac0e747c10d93d873fd4c50b26ef47ad92d1bfb48f6922003bb514070f6e88c"
 dependencies = [
  "aws-lc-rs",
  "once_cell",
@@ -2139,6 +2223,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "ryu"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+
+[[package]]
 name = "saffron"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2164,6 +2254,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9cb23c424d8ee841bb4d813677ca237e2a610067d594fec130f87d6093495ab5"
 dependencies = [
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "schema-browser-example"
+version = "0.0.0"
+dependencies = [
+ "ic-db",
+ "ic-db-explorer",
+ "ic-db-schema-owner-producer",
+ "toko-tooling",
 ]
 
 [[package]]
@@ -2304,6 +2404,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_path_to_error"
+version = "0.1.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10a9ff822e371bb5403e391ecd83e182e0e77ba7f6fe0160b795797109d1b457"
+dependencies = [
+ "itoa",
+ "serde",
+ "serde_core",
+]
+
+[[package]]
 name = "serde_repr"
 version = "0.1.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2321,6 +2432,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "serde_urlencoded"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3491c14715ca2294c4d6a88f15e84739788c1d030eed8c110436aafdaa2f3fd"
+dependencies = [
+ "form_urlencoded",
+ "itoa",
+ "ryu",
+ "serde",
 ]
 
 [[package]]
@@ -2749,10 +2872,19 @@ checksum = "4cfcf7e2740e6fc6d4d688b4ef00650406bb94adf4731e43c096c3a19fe40840"
 dependencies = [
  "bitflags",
  "bytes",
+ "futures-core",
  "futures-util",
  "http",
  "http-body",
+ "http-body-util",
+ "http-range-header",
+ "httpdate",
+ "mime",
+ "mime_guess",
+ "percent-encoding",
  "pin-project-lite",
+ "tokio",
+ "tokio-util",
  "tower",
  "tower-layer",
  "tower-service",

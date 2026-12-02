@@ -1,17 +1,13 @@
 //! Bounded one-hop reads for the local RecordsStore explorer.
 use crate::{Document, Entry, console::message, open, queries::decode_cursor, runtime};
 
-#[path = "../../../crates/ic-db-explorer/src/relations.rs"]
-mod contract;
-use contract::{DocumentPage, DocumentRow, Documents, EntryRow};
+use ic_db_cli::relations::{DocumentPage, DocumentRow, Documents, EntryRow};
 
-impl From<Entry> for EntryRow {
-    fn from(row: Entry) -> Self {
-        Self {
-            id: row.id.to_string(),
-            category: row.category.to_string(),
-            amount: row.amount.to_string(),
-        }
+fn entry_row(row: Entry) -> EntryRow {
+    EntryRow {
+        id: row.id.to_string(),
+        category: row.category.to_string(),
+        amount: row.amount.to_string(),
     }
 }
 
@@ -25,7 +21,7 @@ impl From<Entry> for EntryRow {
 fn explorer_entry(id: u64) -> Result<Option<EntryRow>, String> {
     open(&runtime())
         .get::<Entry>(id)
-        .map(|row| row.map(Into::into))
+        .map(|row| row.map(entry_row))
         .map_err(message)
 }
 
@@ -71,13 +67,9 @@ fn explorer_documents(
     let mut rows = Vec::with_capacity(page.rows.len());
     for row in page.rows {
         let entry = if include_entry {
-            Some(
-                entries
-                    .next()
-                    .flatten()
-                    .ok_or("Missing referenced entry")?
-                    .into(),
-            )
+            Some(entry_row(
+                entries.next().flatten().ok_or("Missing referenced entry")?,
+            ))
         } else {
             None
         };

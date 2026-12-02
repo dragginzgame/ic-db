@@ -467,7 +467,7 @@ code stayed at 352 lines.
 
 ## Application Wire schemas
 
-The [adapter probe](experiments/wire-schema/src/main.rs) checks the Serde bytes
+The [adapter probe](ic-db-wire-schema-probe/src/main.rs) checks the Serde bytes
 of DB values and Canic inspection of endpoint-owned key and cursor fields.
 `make m0-contracts` also exercises a generated TypeScript method with Node:
 the reply contains a fixed 16-byte key and a bounded cursor. The client
@@ -4976,7 +4976,7 @@ deployed. The original experiments remain in the release history.
 The generated [nested row](../crates/ic-db/tests/nested.rs),
 [map](../crates/ic-db/tests/maps.rs) and [set](../crates/ic-db/tests/sets.rs)
 contracts now exercise stored byte order, truncation, invalid tags, duplicate
-keys and shared traversal limits. The [query](../crates/ic-db/tests/queries/main.rs)
+keys and shared traversal limits. The [query](../crates/ic-db/tests/query_cases/mod.rs)
 and [retained job](../crates/ic-db/tests/jobs.rs) suites exercise projection,
 group selection, empty inputs, absence and bounded accumulation through the engine.
 Wire transport limits remain covered by the downstream probe and installed endpoints.
@@ -6349,7 +6349,7 @@ cargo test --locked -p ic-db --test queries --test key_bounds
 cargo test --locked -p ic-db-macros --lib
 ```
 
-The Blob cases in `crates/ic-db/tests/queries/blobs.rs` compare scans, indexed
+The Blob cases in `crates/ic-db/tests/query_cases/blobs.rs` compare scans, indexed
 ranges/pages, projected DISTINCT, groups and extrema with ordinary Rust byte
 vectors and ordered collections. Values cover duplicate/empty payloads, zero
 escaping, proper prefixes and bytes that are not UTF-8. Optional Blob indexes

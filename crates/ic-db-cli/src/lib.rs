@@ -4,6 +4,10 @@
 pub mod browse;
 #[cfg(feature = "fixture-codec")]
 pub mod fixture_codec;
+#[cfg(feature = "schema-inspection")]
+pub mod inspection;
+#[cfg(feature = "fixture-codec")]
+pub mod relations;
 
 #[cfg(feature = "host")]
 pub mod host;

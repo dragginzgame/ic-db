@@ -6,15 +6,6 @@
 mod count_profile;
 #[cfg(feature = "ranked-listing")]
 mod ranked_listing;
-#[cfg(any(
-    feature = "primary-reference",
-    feature = "link-identity",
-    feature = "count-profile",
-    feature = "integer-identity",
-    feature = "filtered-queue"
-))]
-#[path = "../../../crates/ic-db/tests/support/raw_map.rs"]
-pub mod raw_map;
 
 #[cfg(feature = "embedded-reference")]
 mod embedded_reference;

@@ -1,9 +1,7 @@
 //! Write contracts at the schema and storage boundaries.
 
-#[path = "support/raw_map.rs"]
-pub mod raw_map;
-#[path = "support/host.rs"]
-mod test_host;
+pub mod support;
+use ic_db::testing::raw_map;
 
 use ic_db::design::prelude::*;
 use ic_db::{
@@ -131,7 +129,7 @@ fn list_entry_validation_checks_membership_owner_suffix_and_other_index_bounds()
     struct Album {}
 
     let backing = VectorMemory::default();
-    let runtime = test_host::host(backing.clone());
+    let runtime = crate::support::host(backing.clone());
     let slot = StableKey::parse("test.db.v1").unwrap();
     let allocation = || runtime.open_memory(&slot).unwrap();
     let schema = Schema::new(&[Album::SCHEMA, Thumbnail::SCHEMA]).unwrap();

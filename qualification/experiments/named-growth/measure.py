@@ -60,13 +60,14 @@ def measure(root):
     # Preserve workspace membership, paths, lock and release profile. Only the
     # temporary benchmark crate is edited. Every variant builds at the same path.
     files = subprocess.check_output(
-        ["git", "ls-files", "-z", "--", "Cargo*", "README.md", "LICENSE.md",
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "Cargo*", "README.md", "LICENSE.md",
          "rust-toolchain.toml", "crates", "qualification"], cwd=ROOT)
-    for name in files.decode().split("\0"):
-        if name:
+    for name in filter(None, files.decode().split("\0")):
+        source = ROOT / name
+        if source.is_file():
             dest = root / name
             dest.parent.mkdir(exist_ok=True, parents=True)
-            shutil.copyfile(ROOT / name, dest)
+            shutil.copyfile(source, dest)
     lib = root / "qualification" / PACKAGE / "src/lib.rs"
     original = lib.read_text()
     cases = [(f"{shape}-{n}", n, definition)

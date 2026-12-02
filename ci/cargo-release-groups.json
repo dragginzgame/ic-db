@@ -1,5 +1,6 @@
 {
   "schema": 1,
+  "qualification_workspace": "qualification",
   "groups": [
     {
       "name": "db",
@@ -17,8 +18,7 @@
         "ic-db-cli"
       ],
       "metadata_files": [
-        "ci/dependency-pinning-exceptions.json",
-        "qualification/Cargo.lock"
+        "ci/dependency-pinning-exceptions.json"
       ]
     },
     {
@@ -26,7 +26,8 @@
       "primary": "ic-db-explorer",
       "version": "package",
       "members": [
-        "ic-db-explorer"
+        "ic-db-explorer",
+        "ic-db-explorer-desktop"
       ],
       "changelog": "releases/explorer/CHANGELOG.md",
       "dependencies": []

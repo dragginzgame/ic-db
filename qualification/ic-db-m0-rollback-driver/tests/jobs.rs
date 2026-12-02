@@ -1,9 +1,9 @@
 //! Product retained jobs: real Wasm rollback, retry, upgrade and explicit expiry.
 
 mod wire_call;
+mod wire_frame;
 use ic_db_m0_rollback_driver::instance;
 
-use wire_call::wire_frame;
 mod job_step;
 use job_step::Step as Response;
 

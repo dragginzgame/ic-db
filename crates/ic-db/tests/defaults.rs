@@ -1,11 +1,11 @@
 //! Omission/default semantics on the real typed and persistent write path.
 
-#[path = "support/host.rs"]
-mod test_host;
+pub mod support;
+
+use crate::support::host as runtime;
 use ic_db::design::prelude::*;
 use ic_db::{Batch, Database, Error, FieldSchema, FieldType, InsertInput, LiteralDefault};
 use ic_storage::{StableKey, VectorMemory};
-use test_host::host as runtime;
 
 ///
 /// Entry

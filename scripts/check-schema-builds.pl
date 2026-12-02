@@ -8,6 +8,7 @@ my @consumer_of = (
     ['ic-db-m1-records-canister', 'ic-db-m1-records-schema'],
     ['ic-db-m1-records-canister', 'ic-db-rpg-schema'],
     ['ic-db-schema-owner-consumer', 'ic-db-schema-owner-producer'],
+    ['schema-browser-example', 'ic-db-schema-owner-producer', 'dev'],
 );
 my %packages;
 
@@ -36,11 +37,12 @@ for my $package (values %packages) {
 }
 
 for my $pair (@consumer_of) {
-    my ($name, $owner) = @$pair;
+    my ($name, $owner, $kind) = @$pair;
+    $kind //= 'normal';
     my $consumer = $packages{$name} or die "Missing consumer fixture $name\n";
     die "$owner must generate its shared schema in its own build script\n" unless $owners{$owner};
-    die "$name must import $owner as a normal dependency\n"
-        unless grep { $_->{name} eq $owner && !defined $_->{kind} } @{$consumer->{dependencies}};
+    die "$name must import $owner as a $kind dependency\n"
+        unless grep { $_->{name} eq $owner && ($_->{kind} // 'normal') eq $kind } @{$consumer->{dependencies}};
     die "$name is an import-only fixture; remove the consumer build script and import the typed store roster from $owner\n"
         if has_script($consumer);
 }

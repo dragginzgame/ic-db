@@ -1,16 +1,12 @@
 //! Bounded ordered lists: independent count framing and shared row limits.
 
-#[path = "support/fingerprint.rs"]
-mod fingerprint;
-#[path = "support/raw_map.rs"]
-pub mod raw_map;
-#[path = "support/host.rs"]
-mod test_host;
-use crate::raw_map::RawMap;
+pub mod support;
+use crate::support::fingerprint;
+use crate::support::host;
 use ic_db::design::prelude::*;
+use ic_db::testing::raw_map::RawMap;
 use ic_db::{Batch, Database, Error};
 use ic_storage::{StableKey, VectorMemory};
-use test_host::host;
 
 ///
 /// ListRow

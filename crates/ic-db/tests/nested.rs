@@ -1,12 +1,10 @@
 //! Nested values use a finite compiled graph and one shared bounded row traversal.
 
-#[path = "support/host.rs"]
-mod test_host;
-use test_host::host;
+pub mod support;
 
-#[path = "support/raw_map.rs"]
-pub mod raw_map;
-use crate::raw_map::RawMap;
+use crate::support::host;
+
+use ic_db::testing::raw_map::RawMap;
 
 use ic_db::design::prelude::*;
 use ic_db::{Batch, Database, Error};

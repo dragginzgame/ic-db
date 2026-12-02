@@ -1,9 +1,13 @@
 //! Project admitted schema declarations into local inspection replies.
 
-use crate::transport::{EntityView, FieldView, IndexView, ReferenceView, TypeMemberView, TypeView};
+use crate::{EntityView, FieldView, IndexView, ReferenceView, TypeMemberView, TypeView};
 use ic_db::{EntitySchema, FieldType, Schema, TypeBody, TypeSchema};
 
-pub(super) fn entity_view<'a>(
+/// Describe an entity using the field order selected by the caller.
+///
+/// # Panics
+/// Panics if a referenced target is missing from the supplied schema or has no primary key.
+pub fn entity_view<'a>(
     schema: &Schema,
     entity: &EntitySchema,
     fields: impl Iterator<Item = &'a ic_db::FieldSchema>,
@@ -20,7 +24,7 @@ pub(super) fn entity_view<'a>(
                     ic_db::LiteralDefault::Int(v) => v.to_string(),
                     ic_db::LiteralDefault::Bool(v) => v.to_string(),
                     ic_db::LiteralDefault::Text(v) => format!("{v:?}"),
-                    ic_db::LiteralDefault::Blob(v) => crate::transport::lowercase_hex(v, "0x"),
+                    ic_db::LiteralDefault::Blob(v) => crate::lowercase_hex(v, "0x"),
                 };
                 info = joined_info(info, &format!("default {value}"));
             }
@@ -113,7 +117,9 @@ fn member(name: &str, value: FieldType, optional: bool) -> TypeMemberView {
     }
 }
 
-pub(super) fn named_type_view(definition: &TypeSchema) -> TypeView {
+/// Describe the members and representation of a named schema type.
+#[must_use]
+pub fn named_type_view(definition: &TypeSchema) -> TypeView {
     let (kind, members) = match &definition.body {
         TypeBody::Checked(rule) => {
             let mut value = member("value", rule.primitive(), false);

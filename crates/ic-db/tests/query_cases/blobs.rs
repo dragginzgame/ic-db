@@ -1,8 +1,8 @@
 //! Raw-byte ordering shares one contract across index, filter and aggregate paths.
 
 use super::{C, host};
-use crate::raw_map::RawMap;
 use ic_db::design::prelude::*;
+use ic_db::testing::raw_map::RawMap;
 use ic_db::{Batch, Database, Error, GroupOrder, IndexValue};
 use ic_storage::{StableKey, VectorMemory};
 

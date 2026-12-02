@@ -29,6 +29,7 @@ mixed-lifecycle = ["dep:canic"]
 [dependencies]
 canic = { workspace = true, optional = true, features = ["endpoints"] }
 ic-db = { workspace = true, features = ["test-support"] }
+ic-db-cli = { workspace = true, features = ["schema-inspection", "fixture-codec"] }
 ic-db-qualification-transport.workspace = true
 ic-platform-runtime = { workspace = true, features = ["entrypoint-macros", "system-raw"] }
 ic-storage.workspace = true

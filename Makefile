@@ -187,7 +187,7 @@ NAMED_GROWTH_DIR ?= $(CURDIR)/qualification/target/evidence/named-growth
 .PHONY: m2-named-growth
 m2-named-growth:
 	python3 qualification/experiments/named-growth/measure.py "$(NAMED_GROWTH_DIR)"
-	IC_DB_QUERY_GROWTH_DIR="$(NAMED_GROWTH_DIR)" bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test query_growth named_growth -- --ignored --exact --nocapture
+	IC_DB_QUERY_GROWTH_DIR="$(abspath $(NAMED_GROWTH_DIR))" bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test query_growth named_growth -- --ignored --exact --nocapture
 
 .PHONY: m2-query-growth
 m2-query-growth:
@@ -276,7 +276,7 @@ explorer-package-check:
 	cargo package --locked -p ic-db-explorer
 
 explorer-desktop-bin:
-	cargo build --locked --manifest-path crates/ic-db-explorer/src-tauri/Cargo.toml --target-dir crates/ic-db-explorer/src-tauri/target
+	cargo build --locked -p ic-db-explorer-desktop
 
 .PHONY: explorer-fixture
 explorer-fixture:

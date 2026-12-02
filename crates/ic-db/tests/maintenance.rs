@@ -1,12 +1,10 @@
 //! Durable source freezing, exact identity admission and pre-copy cancellation.
 
-#[path = "support/host.rs"]
-mod test_host;
-use test_host::host;
-#[path = "support/raw_map.rs"]
-pub mod raw_map;
-use crate::raw_map::RawMap;
+pub mod support;
+
+use crate::support::host;
 use ic_db::design::prelude::*;
+use ic_db::testing::raw_map::RawMap;
 use ic_db::{Batch, Database, Error, Maintenance, QueryCursor, SchemaTransition};
 use ic_storage::{MemoryRuntime, StableKey, VectorMemory};
 

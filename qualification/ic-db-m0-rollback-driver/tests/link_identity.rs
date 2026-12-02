@@ -1,8 +1,9 @@
 //! Installed exact reads, bounded pages and storage for scalar and composite link identities.
 mod artifact;
 mod wire_call;
+mod wire_frame;
 use ic_db_m0_rollback_driver::{instance, upgrade_stopped};
-use wire_call::{call, wire_frame};
+use wire_call::call;
 type LinkValue = (u32, u32, u8);
 type LinkPage = (Vec<LinkValue>, Option<Vec<u8>>);
 

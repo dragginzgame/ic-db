@@ -28,9 +28,9 @@ def check_variant(root, args, refusal=None):
 def prepare(root, width_probe=False):
     shutil.copy(QUAL.parent / "rust-toolchain.toml", root)
     shutil.copy(QUAL.parent / "LICENSE.md", root / "LICENSE.md")
-    shutil.copytree(HERE / "producer", root / "producer")
-    shutil.copytree(HERE / "consumer", root / "consumer")
-    shutil.copytree(HERE / "local", root / "local")
+    shutil.copytree(QUAL / "ic-db-schema-owner-producer", root / "producer")
+    shutil.copytree(QUAL / "ic-db-schema-owner-consumer", root / "consumer")
+    shutil.copytree(QUAL / "ic-db-local-schema-test", root / "local")
     if width_probe:
         consumer = root / "consumer/Cargo.toml"
         consumer.write_text(consumer.read_text().replace(
@@ -40,7 +40,7 @@ def prepare(root, width_probe=False):
                       manifest, count=1, flags=re.S)
     manifest = re.sub(r'path = "([^"]+)"', lambda m: f'path = "{(QUAL / m[1]).resolve()}"',
                       manifest)
-    manifest = manifest.replace(str(HERE / "producer"), "producer")
+    manifest = manifest.replace(str(QUAL / "ic-db-schema-owner-producer"), "producer")
     manifest = manifest.replace('license-file = "../LICENSE.md"', 'license-file = "LICENSE.md"')
     deps, rest = manifest.split("[workspace.dependencies]\n")
     entries, lints = rest.split("[workspace.lints.cargo]")

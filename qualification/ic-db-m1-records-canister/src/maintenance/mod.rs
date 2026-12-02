@@ -4,7 +4,6 @@
 mod jobs;
 mod listing;
 
-use crate::raw_map::RawMap;
 use crate::{
     Document, Entry, KEY, RecordsStore,
     handles::{Database, Maintenance, RetiredSource, SchemaCopy},
@@ -12,6 +11,7 @@ use crate::{
     schema::ManagedRow,
 };
 use ic_db::design::prelude::*;
+use ic_db::testing::raw_map::RawMap;
 use ic_db::{Batch, EntitySchema, Error, SchemaTransition};
 use ic_storage::{StableKey, adapter::StableCell};
 

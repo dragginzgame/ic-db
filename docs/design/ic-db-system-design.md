@@ -4105,7 +4105,7 @@ to positive zero. Report `ArithmeticOverflow` if the rounded result would be
 infinite. A large intermediate total can still cancel to a finite result.
 Traversal direction and checkpoint boundaries must preserve result bits.
 
-The [float accumulator](../../crates/ic-db/src/store/query/aggregate/float_sum.rs) uses
+The [float accumulator](../../crates/ic-db/src/store/query/aggregate/float_sum/mod.rs) uses
 an integer in units of the smallest subnormal (2⁻¹⁰⁷⁴). One finite operand uses at
 most 2,098 magnitude bits. The retained job limit of one million candidates
 adds at most 20 bits; 34 signed 64-bit words cover that range (272 bytes for the

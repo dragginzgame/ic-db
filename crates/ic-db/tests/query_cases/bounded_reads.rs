@@ -320,7 +320,7 @@ fn browse_pages_resume_with_only_the_exposed_fields() {
         cursor = next;
     }
     assert_eq!(ids, (1..=8).collect::<Vec<_>>());
-    let fresh = test_host::host(VectorMemory::default());
+    let fresh = crate::support::host(VectorMemory::default());
     let changed = Database::create(
         fresh
             .open_memory(&StableKey::parse("test.db.v1").unwrap())

@@ -1,11 +1,9 @@
 //! Complete encoded-key admission, independent of row and field bounds.
 
-#[path = "support/allocations.rs"]
-mod allocations;
-#[path = "support/raw_map.rs"]
-pub mod raw_map;
-use crate::raw_map::RawMap;
+pub mod support;
+use crate::support::host_with;
 use ic_db::design::prelude::*;
+use ic_db::testing::raw_map::RawMap;
 use ic_db::{Batch, Database, Error};
 use ic_storage::{MemoryRuntime, StableKey, VectorMemory};
 
@@ -78,7 +76,7 @@ struct Sparse {}
 struct Wide {}
 
 fn host(backing: VectorMemory) -> MemoryRuntime<VectorMemory> {
-    allocations::host_with(backing, &["test.keys.v1"])
+    host_with(backing, &["test.keys.v1"])
 }
 
 #[test]
