@@ -1773,7 +1773,7 @@ dependencies = [
 
 [[package]]
 name = "ic-db-explorer"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "axum",
  "ic-db",
@@ -1788,7 +1788,7 @@ dependencies = [
 
 [[package]]
 name = "ic-db-explorer-desktop"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "tauri",
  "tauri-build",

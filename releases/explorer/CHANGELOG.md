@@ -1,6 +1,6 @@
 # IC DB Explorer changelog
 
-## [0.7.4] - Unreleased
+## [0.7.4] - 2026-12-02
 
 ### 🔄 Changed
 
