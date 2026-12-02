@@ -279,6 +279,26 @@ fn metas(tokens: Tokens) -> syn::Result<Vec<Meta>> {
         .collect())
 }
 
+fn timestamp_fields(meta: &Meta) -> syn::Result<&'static [(&'static str, field::Management)]> {
+    const FIELDS: [(&str, field::Management); 2] = [
+        ("created_at", field::Management::CreatedAt),
+        ("updated_at", field::Management::UpdatedAt),
+    ];
+    if let Meta::Path(_) = meta {
+        return Ok(&FIELDS);
+    }
+    if let Meta::List(list) = meta {
+        let role = list.parse_args::<syn::Ident>()?;
+        if let Some(field) = FIELDS.iter().find(|(name, _)| role == *name) {
+            return Ok(std::slice::from_ref(field));
+        }
+    }
+    Err(syn::Error::new_spanned(
+        meta,
+        "expected timestamps, timestamps(created_at), or timestamps(updated_at)",
+    ))
+}
+
 fn meta_items(meta: &Meta) -> syn::Result<Vec<Meta>> {
     match meta {
         Meta::List(value) => metas(value.tokens.clone()),
@@ -485,8 +505,8 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             once(&mut namespace, text(&meta)?, &meta)?;
         } else if meta.path().is_ident("store") {
             once(&mut store, owner_path(&meta)?, &meta)?;
-        } else if matches!(&meta, Meta::Path(path) if path.is_ident("timestamps")) {
-            once(&mut timestamps, (), &meta)?;
+        } else if meta.path().is_ident("timestamps") {
+            once(&mut timestamps, timestamp_fields(&meta)?, &meta)?;
         } else if meta.path().is_ident("max_row_bytes") {
             let limit = byte_limit(&meta, 1)? as usize;
             once(&mut max_row_bytes, limit, &meta)?;
@@ -522,21 +542,16 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     let store = store.ok_or_else(|| fail("entity requires store = StoreType"))?;
     let primary = primary.ok_or_else(|| fail("entity requires pk"))?;
     let mut authored = authored.ok_or_else(|| fail("entity requires fields"))?;
-    if timestamps.is_some() {
-        for (name, role) in [
-            ("created_at", field::Management::CreatedAt),
-            ("updated_at", field::Management::UpdatedAt),
-        ] {
-            authored.push(Field {
-                managed: Some(role),
-                ..Field::nested(
-                    name,
-                    field::Kind::Scalar(field::Scalar::Timestamp),
-                    false,
-                    None,
-                )
-            });
-        }
+    for &(name, role) in timestamps.unwrap_or_default() {
+        authored.push(Field {
+            managed: Some(role),
+            ..Field::nested(
+                name,
+                field::Kind::Scalar(field::Scalar::Timestamp),
+                false,
+                None,
+            )
+        });
     }
     let names: BTreeSet<_> = authored.iter().map(|field| &field.name).collect();
     if names.len() != authored.len()

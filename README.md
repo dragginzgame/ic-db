@@ -980,13 +980,12 @@ changes the schema contract; it does not silently backfill stored rows. Inspect
 `DefaultRow` with `db schema`. Nested-record and primary-key literal defaults are not yet
 supported; no existing authoring attributes were removed.
 
-Place the bare entity option `timestamps` on the line immediately after the
-`fields(...)` block to declare both
-`created_at` and `updated_at` as managed `Timestamp` fields. Both count toward
-the 32-field limit and can be indexed explicitly. For a single role, a custom
-field name or a timestamp newtype, declare nonoptional fields with
-`managed = "created_at"` or `managed = "updated_at"`. Each role may appear once,
-independently of the other. Begin writes with `Batch::new()` or the mounted session’s `batch()`.
+Place the timestamp option immediately after `fields(...)`. Use `timestamps` for both
+`created_at` and `updated_at`, `timestamps(created_at)` for creation time alone, or
+`timestamps(updated_at)` for the time of the last change. Each generated field counts
+toward the 32-field limit and can be indexed. For a custom field name or timestamp
+newtype, declare a nonoptional field with `managed = "created_at"` or
+`managed = "updated_at"`. Each role may appear once. Begin writes with `Batch::new()` or the mounted session’s `batch()`.
 Each atomic batch admits up to `Batch::MAX_MUTATIONS` (512) staged row mutations across its
 entities and up to 128 KiB of encoded new-row payload. Each insert, replace, upsert or delete
 counts once. Index maintenance is internal. Exceeding either budget returns `Error::Limit`

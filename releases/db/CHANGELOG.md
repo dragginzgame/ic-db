@@ -1,5 +1,11 @@
 # IC DB changelog
 
+## [0.52.2] - Unreleased
+
+### ✨ Added
+
+- Entities can declare `timestamps(created_at)` or `timestamps(updated_at)` to generate a single managed field. Bare `timestamps` preserves the existing two-field schema and storage behavior. [#59](https://github.com/dragginzgame/ic-db/issues/59)
+
 ## [0.52.1] - 2026-12-02
 
 ### ✨ Added

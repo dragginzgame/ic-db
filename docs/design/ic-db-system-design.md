@@ -1139,8 +1139,9 @@ Decimal scale 0–28, with one final rounding to nearest, ties to even. Overflow
 refuses without reducing the selected precision. Continuation must not round
 each chunk in a way that changes the completed answer.
 As in frozen IcyDB `6d421e3`, the optional entity flag `timestamps` expands
-to the two ordinary managed fields before validation. Switching between the
-flag and the equivalent explicit declarations preserves schema identity.
+to the two ordinary managed fields before validation. IC DB also accepts
+`timestamps(created_at)` and `timestamps(updated_at)` to generate either field
+independently. Each form has the same schema identity as its equivalent explicit fields.
 Defaults and managed timestamps are authoring/write behavior. The implemented
 copy path preserves managed roles and values; changing them is unsupported.
 Defaults do not run during copying. Exact comparator identities, supported numeric

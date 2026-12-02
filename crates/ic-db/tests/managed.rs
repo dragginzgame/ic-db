@@ -62,7 +62,7 @@ struct Entry {}
 
 ///
 /// CreationOnly
-/// Stores `value` and `time` under the `id` primary key.
+/// Stores `value` and `created_at` under the `id` primary key.
 ///
 
 #[entity(
@@ -70,15 +70,15 @@ struct Entry {}
     pk(field = "id"),
     fields(
         field(name = "id", value(item(prim = "Nat64"))),
-        field(name = "value", value(item(prim = "Nat64")), default = 0),
-        field(name = "time", value(item(prim = "Timestamp")), managed = "created_at")
-    )
+        field(name = "value", value(item(prim = "Nat64")), default = 0)
+    ),
+    timestamps(created_at)
 )]
 struct CreationOnly {}
 
 ///
 /// UpdateOnly
-/// Stores `value` and `time` under the `id` primary key.
+/// Stores `value` and `updated_at` under the `id` primary key.
 ///
 
 #[entity(
@@ -86,26 +86,50 @@ struct CreationOnly {}
     pk(field = "id"),
     fields(
         field(name = "id", value(item(prim = "Nat64"))),
-        field(name = "value", value(item(prim = "Nat64")), default = 0),
-        field(name = "time", value(item(prim = "Timestamp")), managed = "updated_at")
-    )
+        field(name = "value", value(item(prim = "Nat64")), default = 0)
+    ),
+    timestamps(updated_at)
 )]
 struct UpdateOnly {}
 
 #[test]
 fn independent_roles_share_batch_time_and_deletes_need_no_clock() {
-    let host = runtime(VectorMemory::default());
+    let backing = VectorMemory::default();
+    let host = runtime(backing.clone());
+    let schema = Schema::new(&[CreationOnly::SCHEMA, UpdateOnly::SCHEMA]).unwrap();
+    for (name, expected, role) in [
+        (
+            "CreationOnly",
+            "created_at",
+            ic_db::ManagedTimestamp::CreatedAt,
+        ),
+        (
+            "UpdateOnly",
+            "updated_at",
+            ic_db::ManagedTimestamp::UpdatedAt,
+        ),
+    ] {
+        let description = schema.describe(Some(name)).unwrap();
+        let fields = description.entities[0].fields;
+        assert_eq!(fields.len(), 3);
+        let managed: Vec<_> = fields
+            .iter()
+            .filter_map(|f| Some((f.name, f.managed?)))
+            .collect();
+        assert_eq!(managed, [(expected, role)]);
+    }
     let mut db = Database::create(
         host.open_memory(&StableKey::parse("test.db.v1").unwrap())
             .unwrap(),
-        Schema::new(&[CreationOnly::SCHEMA, UpdateOnly::SCHEMA]).unwrap(),
+        schema,
         [1; 16],
     )
     .unwrap();
     let mut batch = Batch::at_for_test(time(-1));
     let mut created = batch.insert_input(CreationOnly::insert().id(1)).unwrap();
     let mut updated = batch.insert_input(UpdateOnly::insert().id(1)).unwrap();
-    assert_eq!(created.time, updated.time);
+    assert_eq!(created.created_at, time(-1));
+    assert_eq!(updated.updated_at, time(-1));
     db.commit(batch).unwrap();
     created.value = 1;
     updated.value = 1;
@@ -114,9 +138,21 @@ fn independent_roles_share_batch_time_and_deletes_need_no_clock() {
     batch.replace(&updated).unwrap();
     let stored = db.commit_returning(batch, updated.id()).unwrap();
     assert_eq!(stored.value, updated.value);
-    assert_eq!(stored.time, time(10));
-    assert_eq!(db.get::<CreationOnly>(1).unwrap().unwrap().time, time(-1));
-    assert_eq!(db.get::<UpdateOnly>(1).unwrap().unwrap().time, time(10));
+    assert_eq!(stored.updated_at, time(10));
+    assert_eq!(
+        db.get::<CreationOnly>(1).unwrap().unwrap().created_at,
+        time(-1)
+    );
+    assert_eq!(
+        db.get::<UpdateOnly>(1).unwrap().unwrap().updated_at,
+        time(10)
+    );
+    let before = backing.borrow().clone();
+    let mut batch = Batch::at_for_test(time(20));
+    batch.replace(&created).unwrap();
+    batch.replace(&stored).unwrap();
+    db.commit(batch).unwrap();
+    assert_eq!(*backing.borrow(), before);
     let mut batch = Batch::new();
     batch.delete::<CreationOnly>(1).unwrap();
     batch.delete::<UpdateOnly>(1).unwrap();

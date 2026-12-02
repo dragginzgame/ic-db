@@ -59,6 +59,31 @@ fn timestamps_expands_identically_to_the_explicit_managed_pair() {
 }
 
 #[test]
+fn timestamps_refuses_invalid_selectors_and_repeated_options() {
+    let fields = quote!(
+        pk(field = "id"),
+        fields(field(name = "id", value(item(prim = "Nat64"))))
+    );
+    for options in [
+        quote!(timestamps()),
+        quote!(timestamps(checked_at)),
+        quote!(timestamps(created_at, updated_at)),
+        quote!(timestamps, timestamps(updated_at)),
+        quote!(timestamps(created_at), timestamps(updated_at)),
+    ] {
+        assert!(
+            expand(
+                quote!(#fields, #options),
+                quote!(
+                    struct Row {}
+                )
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
 fn entity_field_constants_reject_ambiguous_spellings() {
     let args = quote!(
         pk(field = "id"),
