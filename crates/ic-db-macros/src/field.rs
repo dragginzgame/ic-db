@@ -95,6 +95,19 @@ pub(super) enum Management {
     UpdatedAt,
 }
 impl Management {
+    pub(super) const BOTH: [Self; 2] = [Self::CreatedAt, Self::UpdatedAt];
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::CreatedAt => "created_at",
+            Self::UpdatedAt => "updated_at",
+        }
+    }
+
+    pub(super) fn named(name: &str) -> Option<&'static Self> {
+        Self::BOTH.iter().find(|role| role.name() == name)
+    }
+
     pub fn description(self) -> TokenStream {
         match self {
             Self::CreatedAt => quote!(::ic_db::ManagedTimestamp::CreatedAt),
@@ -144,17 +157,10 @@ impl Field {
             } else if part.path().is_ident("default") {
                 once(&mut default, part.clone(), &part)?;
             } else if part.path().is_ident("managed") {
-                let policy = match text(&part)?.as_str() {
-                    "created_at" => Management::CreatedAt,
-                    "updated_at" => Management::UpdatedAt,
-                    _ => {
-                        return Err(syn::Error::new_spanned(
-                            &part,
-                            "managed requires created_at or updated_at",
-                        ));
-                    }
-                };
-                once(&mut managed, policy, &part)?;
+                let policy = Management::named(&text(&part)?).ok_or_else(|| {
+                    syn::Error::new_spanned(&part, "managed requires created_at or updated_at")
+                })?;
+                once(&mut managed, *policy, &part)?;
             } else if part.path().is_ident("references") {
                 once(&mut reference, parse_reference(&part)?, &part)?;
             } else {

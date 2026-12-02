@@ -566,18 +566,24 @@ pub(crate) fn split_owner(bytes: &[u8]) -> Result<(&[u8], &[u8]), Error> {
         .ok_or(Error::Corrupt)
 }
 
+pub(crate) fn read_unit_ordinal(
+    bytes: &mut &[u8],
+    definition: &crate::TypeSchema,
+) -> Result<u8, Error> {
+    let (&ordinal, rest) = bytes.split_first().ok_or(Error::Corrupt)?;
+    if !unit_enum_len(definition).is_some_and(|len| usize::from(ordinal) < len) {
+        return Err(Error::Corrupt);
+    }
+    *bytes = rest;
+    Ok(ordinal)
+}
+
 // Consume exactly one self-delimiting component at the key integrity boundary.
 pub(crate) fn consume(bytes: &mut &[u8], field: FieldType) -> Result<(), Error> {
     let rule = field.newtype_rule();
     let field = operand_type(field);
     if let FieldType::Named(link) = field {
-        let len = unit_enum_len((link.definition)()).ok_or(Error::Corrupt)?;
-        let (&ordinal, rest) = bytes.split_first().ok_or(Error::Corrupt)?;
-        if usize::from(ordinal) >= len {
-            return Err(Error::Corrupt);
-        }
-        *bytes = rest;
-
+        read_unit_ordinal(bytes, (link.definition)())?;
         return Ok(());
     }
     if let FieldType::Decimal { scale } = field {

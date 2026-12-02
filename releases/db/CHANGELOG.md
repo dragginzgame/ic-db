@@ -1,5 +1,12 @@
 # IC DB changelog
 
+## [0.52.3] - Unreleased
+
+### 🔄 Changed
+
+- Query execution shares plan validation and field projection logic across read paths. The durable row format and schema fingerprint are unchanged.
+- The private qualification workspace now tests the database adapter with Canic 0.298.2.
+
 ## [0.52.2] - 2026-12-02
 
 ### ✨ Added

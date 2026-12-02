@@ -4,6 +4,7 @@ use super::{
     INDEX_PREFIX_BYTES, MAX_DISTINCT_VALUES, MAX_STATE_BYTES, Plan, Request, admit_ordered_fields,
     admit_output, comparison_key, consume_index_component, copy_projection, projection_size,
 };
+use crate::codec::FieldSpan;
 use crate::{EntitySchema, Error, IndexSchema, IndexValue};
 
 // Sorted lookup keys. Inserting a new tuple moves at most 31 handles.
@@ -222,7 +223,7 @@ impl Collection {
         request: &Request<'_>,
         values: &[IndexValue<'_>],
         bytes: &[u8],
-        spans: &[(u32, u32)],
+        spans: &[FieldSpan],
         scratch: &mut Vec<u8>,
     ) -> Result<(), Error> {
         comparison_key(entity, self.key_fields, values, scratch)?;

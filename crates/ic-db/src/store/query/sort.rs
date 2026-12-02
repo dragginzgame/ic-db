@@ -4,6 +4,7 @@ use super::{
     MAX_COMPARISON_KEY, MAX_STATE_BYTES, Plan, QueryPage, Request, admit_output, copy_projection,
     projection_size,
 };
+use crate::codec::FieldSpan;
 use crate::{EntitySchema, Error, IndexValue};
 
 pub(super) struct Collection<'a> {
@@ -37,7 +38,7 @@ impl<'a> Collection<'a> {
         plan: &Plan<'_>,
         values: &[IndexValue<'_>],
         bytes: &[u8],
-        spans: &[(u32, u32)],
+        spans: &[FieldSpan],
         key: &mut Vec<u8>,
     ) -> Result<(), Error> {
         if self.prefix_len.is_none() {
@@ -127,11 +128,11 @@ impl<'a> Collection<'a> {
 
     // Only called after the scanner observes exhaustion. Retained keys are unique.
     pub(super) fn finish(
-        self,
+        &mut self,
         byte_limit: usize,
         page: &mut QueryPage<Vec<u8>>,
     ) -> Result<(), Error> {
-        for row in self.rows {
+        for row in self.rows.drain(..) {
             admit_output(row.bytes.len(), byte_limit, &mut page.output_bytes)?;
             page.rows.push(row.bytes);
         }

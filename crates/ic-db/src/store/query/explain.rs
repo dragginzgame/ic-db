@@ -70,16 +70,8 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     ) -> Result<QueryPlan<'a>, Error> {
         let db = self.db.read()?;
         let entity = E::SCHEMA;
-        db.schema.admits(entity)?;
         let request = &self.request;
-        let plan = Plan::admit(
-            entity,
-            request,
-            db.schema.fingerprint(),
-            db.incarnation,
-            projection,
-            PlanOutput::Rows,
-        )?;
+        let plan = Plan::for_database(&db, entity, request, projection, PlanOutput::Rows)?;
         let bounds = range::bounds(entity, request, &plan)?.map(|(low, high)| ScanBounds {
             lower: low.map(|k| k.to_vec()),
             upper: high.map(|k| k.to_vec()),

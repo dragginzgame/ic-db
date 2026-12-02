@@ -258,12 +258,7 @@ impl KeyComponent {
         match field {
             FieldType::Named(link) => {
                 let definition = (link.definition)();
-                let ordinal = integer::<1>(bytes, 0)?[0];
-                if !crate::named_schema::unit_enum_len(definition)
-                    .is_some_and(|len| usize::from(ordinal) < len)
-                {
-                    return Err(Error::Corrupt);
-                }
+                let ordinal = crate::key::read_unit_ordinal(bytes, definition)?;
                 Ok(Self::unit_enum(definition, ordinal))
             }
             FieldType::Timestamp => Ok(Self::Timestamp(crate::Timestamp::from_millis(

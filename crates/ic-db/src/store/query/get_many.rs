@@ -1,6 +1,7 @@
 //! Positional primary-key lookups over a live database or session.
 
 use super::{Database, Projection, QuerySource, SelectColumns, Selection};
+use crate::codec::FieldSpan;
 use crate::{Entity, EntitySchema, Error, Id, IndexValue, PrimaryKey};
 use ic_storage::{DefaultMemoryImpl, Memory};
 
@@ -89,7 +90,7 @@ impl<E: SelectColumns, S: Selection<E>, M: Memory> SelectedGetMany<'_, E, S, M> 
         Projection::Columns(positions).admit(E::SCHEMA)?;
         let primary = E::SCHEMA.primary_mask();
         self.lookup.fetch_with(|entity, key, bytes| {
-            let mut spans = [(0, 0); crate::schema::MAX_FIELDS];
+            let mut spans = [FieldSpan::default(); crate::schema::MAX_FIELDS];
             let mut values = [IndexValue::Absent; crate::schema::MAX_FIELDS];
             entity.inspect_fields(bytes, primary, &mut values, Some(&mut spans))?;
             if entity.row_identity(&values)? != key.into_row_key() {

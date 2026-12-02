@@ -258,9 +258,9 @@ dependencies = [
 
 [[package]]
 name = "canic"
-version = "0.296.1"
+version = "0.298.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c694491a851d9d0f08b00b5da46f0bb782fbd55d21b7acd1af1bbd38b6994d64"
+checksum = "3e2a65e56dab96abf32ef405312556dc83fd47e69c25ca8f4ac50520ab3696d5"
 dependencies = [
  "canic-macros",
  "ic-auth-wire",
@@ -282,9 +282,9 @@ dependencies = [
 
 [[package]]
 name = "canic-macros"
-version = "0.296.1"
+version = "0.298.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e53d758f15abbf016fe7583e5b847296d3cbf7246fb5c371e1f6e4b1b0550f95"
+checksum = "a6ad86e6db21496eee39b988a97aba1bde4a0080f81cc6927c04aea523ca41b8"
 dependencies = [
  "proc-macro2",
  "quote",

@@ -1,5 +1,6 @@
 //! Read-only, schema-driven pages from one admitted store.
 use super::{Database, Decoder, Error, Memory, Projection, QueryCursor, Request};
+use crate::codec::FieldSpan;
 use crate::{FieldSchema, FieldType, IndexValue, TypeBody};
 
 /// Application-owned exposure rule for one entity in an already selected store.
@@ -30,15 +31,14 @@ impl<'a> From<Option<&'a QueryCursor>> for BrowseFrom<'a> {
 pub(super) fn fit_fields(
     mask: u32,
     primary: u32,
-    spans: &[(u32, u32)],
+    spans: &[FieldSpan],
     budget: usize,
 ) -> Result<(u32, usize), Error> {
     let limit = budget.checked_sub(4).ok_or(Error::Limit)?;
     let mut used = 0;
     let mut keep = 0;
     for i in super::set_bit_positions(primary).chain(super::set_bit_positions(mask & !primary)) {
-        let (start, end) = spans[i];
-        let bytes = (end - start) as usize;
+        let bytes = spans[i].len();
         if bytes <= limit - used {
             keep |= 1 << i;
             used += bytes;

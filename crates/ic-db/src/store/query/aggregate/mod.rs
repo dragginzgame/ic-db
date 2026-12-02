@@ -11,6 +11,7 @@ use super::{
     QueryPage, admit_ordered_fields, admit_output, admit_projection, comparison_key,
     copy_projection, decode_record, execute, projection_size,
 };
+use crate::codec::FieldSpan;
 use crate::{
     Entity, EntitySchema, Error, FieldType, IndexValue, TypeSchema, Value, ValueSchema, key,
 };
@@ -973,12 +974,10 @@ impl<'a> super::Request<'a> {
             return Err(Error::InvalidQuery);
         }
         let db = source.read()?;
-        db.schema.admits(entity)?;
-        let mut plan = Plan::admit(
+        let mut plan = Plan::for_database(
+            &db,
             entity,
             self,
-            db.schema.fingerprint(),
-            db.incarnation,
             output.map(super::Projection::Record),
             kind,
         )?;
@@ -1079,7 +1078,7 @@ impl Accumulator<'_> {
         entity: &EntitySchema,
         values: &[IndexValue<'_>],
         bytes: &[u8],
-        spans: &[(u32, u32)],
+        spans: &[FieldSpan],
         scratch: &mut Vec<u8>,
     ) -> Result<(), Error> {
         match self {
@@ -1185,7 +1184,7 @@ impl Reducer {
         entity: &EntitySchema,
         values: &[IndexValue<'_>],
         bytes: &[u8],
-        spans: &[(u32, u32)],
+        spans: &[FieldSpan],
         scratch: &mut Vec<u8>,
         allowance: usize,
     ) -> Result<(), Error> {
@@ -1210,7 +1209,7 @@ impl Reducer {
                 }
             }
             Self::Count { presence, total } => {
-                *total += u64::from(presence.is_none_or(|i| bytes[spans[i].0 as usize] != 0));
+                *total += u64::from(presence.is_none_or(|i| spans[i].slice(bytes)[0] != 0));
             }
             Self::Extremum {
                 position,
@@ -1233,7 +1232,7 @@ impl Reducer {
                         scratch.as_slice() < old.comparison_key.as_slice()
                     }
                 }) {
-                    let output = crate::codec::field_span(bytes, spans[*position]);
+                    let output = spans[*position].slice(bytes);
                     if let Some(old) = selected
                         && old.comparison_key.len() == scratch.len()
                         && old.record_bytes.len() == output.len()
@@ -1395,7 +1394,7 @@ impl Groups {
         entity: &EntitySchema,
         values: &[IndexValue<'_>],
         bytes: &[u8],
-        spans: &[(u32, u32)],
+        spans: &[FieldSpan],
         scratch: &mut Vec<u8>,
     ) -> Result<(), Error> {
         comparison_key(entity, self.mask, values, scratch)?;

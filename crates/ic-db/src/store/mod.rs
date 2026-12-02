@@ -232,6 +232,49 @@ impl Mutation {
             Kind::Delete(key) => *key,
         }
     }
+    // An absent deletion needs no index or entity-state work.
+    fn prepare_row(
+        &mut self,
+        old: Option<&[u8]>,
+        time: Option<crate::Timestamp>,
+    ) -> Result<bool, Error> {
+        match (&self.kind, old) {
+            (
+                Kind::Put(WriteMode::Insert | WriteMode::Issued | WriteMode::CopyInsert(_), ..),
+                Some(_),
+            ) => {
+                return Err(Error::Exists);
+            }
+            (Kind::Put(WriteMode::Upsert, ..), None) if self.entity.auto_increment => {
+                return Err(Error::ManagedField);
+            }
+            (Kind::Put(WriteMode::Replace, ..), None) => return Err(Error::Missing),
+            (Kind::Delete(_), None) => return Ok(false),
+            _ => {}
+        }
+        if self.entity.has_managed() {
+            match &mut self.kind {
+                Kind::Put(WriteMode::CopyInsert(expected), bytes, _) => {
+                    if crate::managed::values(self.entity, bytes)? != *expected {
+                        return Err(Error::ManagedField);
+                    }
+                }
+                Kind::Put(mode, bytes, info) => {
+                    if crate::managed::save(
+                        self.entity,
+                        bytes,
+                        old,
+                        matches!(mode, WriteMode::Upsert),
+                        time.ok_or(Error::MissingOperationTime)?,
+                    )? {
+                        *info = self.entity.inspect_row(bytes)?;
+                    }
+                }
+                Kind::Delete(_) => {}
+            }
+        }
+        Ok(true)
+    }
 }
 struct PreparedBatch {
     removes: BTreeSet<StoreKey>,
@@ -1001,40 +1044,8 @@ impl<M: Memory> Database<M> {
                 return Err(Error::DuplicateTarget);
             }
             let old = self.map.get(&key);
-            match (&mutation.kind, &old) {
-                (
-                    Kind::Put(WriteMode::Insert | WriteMode::Issued | WriteMode::CopyInsert(_), ..),
-                    Some(_),
-                ) => {
-                    return Err(Error::Exists);
-                }
-                (Kind::Put(WriteMode::Upsert, ..), None) if mutation.entity.auto_increment => {
-                    return Err(Error::ManagedField);
-                }
-                (Kind::Put(WriteMode::Replace, ..), None) => return Err(Error::Missing),
-                (Kind::Delete(_), None) => continue,
-                _ => {}
-            }
-            if mutation.entity.has_managed() {
-                match &mut mutation.kind {
-                    Kind::Put(WriteMode::CopyInsert(expected), bytes, _) => {
-                        if crate::managed::values(mutation.entity, bytes)? != *expected {
-                            return Err(Error::ManagedField);
-                        }
-                    }
-                    Kind::Put(mode, bytes, info) => {
-                        if crate::managed::save(
-                            mutation.entity,
-                            bytes,
-                            old.as_deref(),
-                            matches!(mode, WriteMode::Upsert),
-                            batch.operation_time.ok_or(Error::MissingOperationTime)?,
-                        )? {
-                            *info = mutation.entity.inspect_row(bytes)?;
-                        }
-                    }
-                    Kind::Delete(_) => {}
-                }
+            if !mutation.prepare_row(old.as_deref(), batch.operation_time)? {
+                continue;
             }
             if let Kind::Put(_, bytes, _) = &mutation.kind
                 && let CommitMode::Returning(selected) = &mut mode
@@ -1060,20 +1071,7 @@ impl<M: Memory> Database<M> {
                     })
                 }
             };
-            if let Some(high) = &mut pending.state.high_water {
-                let id = numeric_identity(mutation.key())?;
-                match &mutation.kind {
-                    Kind::Put(WriteMode::Issued, ..) => {
-                        if high.checked_add(1) != Some(id) {
-                            return Err(Error::Exists);
-                        }
-                        *high = id;
-                    }
-                    Kind::Put(WriteMode::Insert, ..) => return Err(Error::ManagedField),
-                    _ if id == 0 || id > *high => return Err(Error::Corrupt),
-                    _ => {}
-                }
-            }
+            pending.admit_identity(&mutation)?;
             if let (Kind::Put(_, bytes, _), Some(old)) = (&mutation.kind, &old)
                 && bytes == old
             {
@@ -1400,6 +1398,24 @@ struct PendingEntityState {
 }
 
 impl PendingEntityState {
+    fn admit_identity(&mut self, mutation: &Mutation) -> Result<(), Error> {
+        if let Some(high) = &mut self.state.high_water {
+            let id = numeric_identity(mutation.key())?;
+            match &mutation.kind {
+                Kind::Put(WriteMode::Issued, ..) => {
+                    if high.checked_add(1) != Some(id) {
+                        return Err(Error::Exists);
+                    }
+                    *high = id;
+                }
+                Kind::Put(WriteMode::Insert, ..) => return Err(Error::ManagedField),
+                _ if id == 0 || id > *high => return Err(Error::Corrupt),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     fn finish(self) -> Result<Option<EntityState>, Error> {
         if !self.changed {
             return Ok(None);

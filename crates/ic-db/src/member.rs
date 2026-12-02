@@ -1,5 +1,6 @@
 //! Resolve a scalar member once and read it from a validated record span.
 
+use crate::codec::FieldSpan;
 use crate::{Error, FieldSchema, FieldType, IndexValue, TypeBody, codec::Decoder};
 
 #[derive(Clone, Copy)]
@@ -63,7 +64,7 @@ impl ResolvedField {
         entity: &crate::EntitySchema,
         bytes: &'a [u8],
         values: &[IndexValue<'a>],
-        spans: &[(u32, u32)],
+        spans: &[FieldSpan],
     ) -> Result<IndexValue<'a>, Error> {
         self.with_value(entity, bytes, values, spans, |value, _| value)
     }
@@ -74,15 +75,12 @@ impl ResolvedField {
         entity: &crate::EntitySchema,
         bytes: &'a [u8],
         values: &[IndexValue<'a>],
-        spans: &[(u32, u32)],
+        spans: &[FieldSpan],
         apply: impl FnOnce(IndexValue<'a>, bool) -> R,
     ) -> Result<R, Error> {
         let optional = entity.fields[self.position].optional;
         if let Some(member) = self.member {
-            let value = member.read(
-                crate::codec::field_span(bytes, spans[self.position]),
-                optional,
-            )?;
+            let value = member.read(spans[self.position].slice(bytes), optional)?;
             Ok(apply(value, optional || member.field().optional))
         } else {
             Ok(apply(values[self.position], optional))

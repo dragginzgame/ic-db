@@ -2,12 +2,13 @@
 use super::{
     EntitySchema, Error, IndexValue, MemberNeedle, Term, TermOperand, contains_member, scalar_bytes,
 };
+use crate::codec::FieldSpan;
 
 pub(super) struct PredicateRow<'a> {
     pub entity: &'a EntitySchema,
     pub bytes: &'a [u8],
     pub values: &'a [IndexValue<'a>],
-    pub spans: &'a [(u32, u32)],
+    pub spans: &'a [FieldSpan],
     pub span_fields: u32,
 }
 impl<'a> PredicateRow<'a> {
@@ -20,7 +21,7 @@ impl<'a> PredicateRow<'a> {
         let left = term.field;
         let position = left.position;
         let field = &self.entity.fields[position];
-        let span = || crate::codec::field_span(self.bytes, self.spans[position]);
+        let span = || self.spans[position].slice(self.bytes);
         let read = |field: super::ResolvedField| {
             field.read(self.entity, self.bytes, self.values, self.spans)
         };

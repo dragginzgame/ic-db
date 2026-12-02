@@ -279,18 +279,14 @@ fn metas(tokens: Tokens) -> syn::Result<Vec<Meta>> {
         .collect())
 }
 
-fn timestamp_fields(meta: &Meta) -> syn::Result<&'static [(&'static str, field::Management)]> {
-    const FIELDS: [(&str, field::Management); 2] = [
-        ("created_at", field::Management::CreatedAt),
-        ("updated_at", field::Management::UpdatedAt),
-    ];
+fn timestamp_fields(meta: &Meta) -> syn::Result<&'static [field::Management]> {
     if let Meta::Path(_) = meta {
-        return Ok(&FIELDS);
+        return Ok(&field::Management::BOTH);
     }
     if let Meta::List(list) = meta {
-        let role = list.parse_args::<syn::Ident>()?;
-        if let Some(field) = FIELDS.iter().find(|(name, _)| role == *name) {
-            return Ok(std::slice::from_ref(field));
+        let name = list.parse_args::<syn::Ident>()?;
+        if let Some(role) = field::Management::named(&name.to_string()) {
+            return Ok(std::slice::from_ref(role));
         }
     }
     Err(syn::Error::new_spanned(
@@ -316,6 +312,21 @@ fn literal(meta: &Meta) -> syn::Result<&Lit> {
     Err(syn::Error::new_spanned(meta, "expected literal value"))
 }
 
+fn quoted_byte_count(s: &syn::LitStr) -> Option<u32> {
+    let size = s.value();
+    let size = size.trim();
+    let (amount, multiplier) = if let Some(amount) = size.strip_suffix("KiB") {
+        (amount, 1024)
+    } else {
+        (size.strip_suffix("KB")?, 1000)
+    };
+    amount
+        .trim_end()
+        .parse::<u32>()
+        .ok()
+        .and_then(|n| n.checked_mul(multiplier))
+}
+
 // Normalize authored sizes before emitting schema metadata or codec limits.
 fn byte_limit(meta: &Meta, minimum: u32) -> syn::Result<u32> {
     let invalid = || {
@@ -326,40 +337,14 @@ fn byte_limit(meta: &Meta, minimum: u32) -> syn::Result<u32> {
     };
     let bytes = match literal(meta)? {
         Lit::Int(n)
-            if matches!(
-                n.suffix(),
-                "" | "usize"
-                    | "u8"
-                    | "u16"
-                    | "u32"
-                    | "u64"
-                    | "u128"
-                    | "isize"
-                    | "i8"
-                    | "i16"
-                    | "i32"
-                    | "i64"
-                    | "i128"
-            ) =>
+            if n.suffix().is_empty()
+                || n.suffix().strip_prefix(['u', 'i']).is_some_and(|width| {
+                    matches!(width, "8" | "16" | "32" | "64" | "128" | "size")
+                }) =>
         {
             n.base10_parse::<u32>()?
         }
-        Lit::Str(s) => {
-            let size = s.value();
-            let (amount, multiplier) = if let Some(amount) = size.trim().strip_suffix("KiB") {
-                (amount, 1024)
-            } else if let Some(amount) = size.trim().strip_suffix("KB") {
-                (amount, 1000)
-            } else {
-                return Err(invalid());
-            };
-            amount
-                .trim_end()
-                .parse::<u32>()
-                .ok()
-                .and_then(|n| n.checked_mul(multiplier))
-                .ok_or_else(invalid)?
-        }
+        Lit::Str(s) => quoted_byte_count(s).ok_or_else(invalid)?,
         _ => return Err(invalid()),
     };
     if !(minimum..=131072).contains(&bytes) {
@@ -487,72 +472,106 @@ fn field_constants(fields: &[Field], owner: &syn::Ident) -> syn::Result<Vec<Toke
     Ok(field_constants)
 }
 
+struct EntityDeclaration {
+    logical_name: String,
+    store: syn::Path,
+    primary: Vec<String>,
+    auto_increment: bool,
+    max_row_bytes: Option<usize>,
+    authored: Vec<Field>,
+    indexes: Vec<Index>,
+}
+
+impl EntityDeclaration {
+    fn parse(args: Tokens, ident: &syn::Ident) -> syn::Result<Self> {
+        let mut logical_name = None;
+        let mut namespace = None;
+        let mut primary = None;
+        let mut auto_increment = None;
+        let mut max_row_bytes = None;
+        let mut store = None;
+        let mut authored = None;
+        let mut timestamps = None;
+        let mut indexes = Vec::new();
+        for meta in metas(args)? {
+            if meta.path().is_ident("name") {
+                once(&mut logical_name, text(&meta)?, &meta)?;
+            } else if meta.path().is_ident("namespace") {
+                once(&mut namespace, text(&meta)?, &meta)?;
+            } else if meta.path().is_ident("store") {
+                once(&mut store, owner_path(&meta)?, &meta)?;
+            } else if meta.path().is_ident("timestamps") {
+                once(&mut timestamps, timestamp_fields(&meta)?, &meta)?;
+            } else if meta.path().is_ident("max_row_bytes") {
+                let limit = byte_limit(&meta, 1)? as usize;
+                once(&mut max_row_bytes, limit, &meta)?;
+            } else if meta.path().is_ident("pk") {
+                let mut key = None;
+                for part in meta_items(&meta)? {
+                    if part.path().is_ident("field") {
+                        once(&mut key, vec![text(&part)?], &part)?;
+                    } else if part.path().is_ident("fields") {
+                        once(&mut key, fields(&part)?, &part)?;
+                    } else if matches!(&part, Meta::Path(path) if path.is_ident("auto_increment")) {
+                        once(&mut auto_increment, (), &part)?;
+                    } else {
+                        return Err(syn::Error::new_spanned(
+                            part,
+                            "pk accepts field, or fields with up to four required names; auto_increment requires one integer field",
+                        ));
+                    }
+                }
+                let key = key
+                    .ok_or_else(|| syn::Error::new_spanned(&meta, "pk requires field or fields"))?;
+                once(&mut primary, key, &meta)?;
+            } else if meta.path().is_ident("fields") {
+                once(&mut authored, Field::parse_all(&meta)?, &meta)?;
+            } else if meta.path().is_ident("index") {
+                indexes.push(Index::parse(&meta)?);
+            } else {
+                return Err(syn::Error::new_spanned(meta, "unsupported entity option"));
+            }
+        }
+        let fail = |message| syn::Error::new_spanned(ident, message);
+        let logical_name = entity_name(logical_name, namespace, ident)?;
+        let store = store.ok_or_else(|| fail("entity requires store = StoreType"))?;
+        let primary = primary.ok_or_else(|| fail("entity requires pk"))?;
+        let mut authored = authored.ok_or_else(|| fail("entity requires fields"))?;
+        for &role in timestamps.unwrap_or_default() {
+            authored.push(Field {
+                managed: Some(role),
+                ..Field::nested(
+                    role.name(),
+                    field::Kind::Scalar(field::Scalar::Timestamp),
+                    false,
+                    None,
+                )
+            });
+        }
+        Ok(Self {
+            logical_name,
+            store,
+            primary,
+            auto_increment: auto_increment.is_some(),
+            max_row_bytes,
+            authored,
+            indexes,
+        })
+    }
+}
+
 fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     let item = declaration(item, "entity")?;
-    let mut logical_name = None;
-    let mut namespace = None;
-    let mut primary = None;
-    let mut auto_increment = None;
-    let mut max_row_bytes = None;
-    let mut store = None;
-    let mut authored = None;
-    let mut timestamps = None;
-    let mut indexes = Vec::new();
-    for meta in metas(args)? {
-        if meta.path().is_ident("name") {
-            once(&mut logical_name, text(&meta)?, &meta)?;
-        } else if meta.path().is_ident("namespace") {
-            once(&mut namespace, text(&meta)?, &meta)?;
-        } else if meta.path().is_ident("store") {
-            once(&mut store, owner_path(&meta)?, &meta)?;
-        } else if meta.path().is_ident("timestamps") {
-            once(&mut timestamps, timestamp_fields(&meta)?, &meta)?;
-        } else if meta.path().is_ident("max_row_bytes") {
-            let limit = byte_limit(&meta, 1)? as usize;
-            once(&mut max_row_bytes, limit, &meta)?;
-        } else if meta.path().is_ident("pk") {
-            let mut key = None;
-            for part in meta_items(&meta)? {
-                if part.path().is_ident("field") {
-                    once(&mut key, vec![text(&part)?], &part)?;
-                } else if part.path().is_ident("fields") {
-                    once(&mut key, fields(&part)?, &part)?;
-                } else if matches!(&part, Meta::Path(path) if path.is_ident("auto_increment")) {
-                    once(&mut auto_increment, (), &part)?;
-                } else {
-                    return Err(syn::Error::new_spanned(
-                        part,
-                        "pk accepts field, or fields with up to four required names; auto_increment requires one integer field",
-                    ));
-                }
-            }
-            let key =
-                key.ok_or_else(|| syn::Error::new_spanned(&meta, "pk requires field or fields"))?;
-            once(&mut primary, key, &meta)?;
-        } else if meta.path().is_ident("fields") {
-            once(&mut authored, Field::parse_all(&meta)?, &meta)?;
-        } else if meta.path().is_ident("index") {
-            indexes.push(Index::parse(&meta)?);
-        } else {
-            return Err(syn::Error::new_spanned(meta, "unsupported entity option"));
-        }
-    }
+    let EntityDeclaration {
+        logical_name,
+        store,
+        primary,
+        auto_increment,
+        max_row_bytes,
+        mut authored,
+        mut indexes,
+    } = EntityDeclaration::parse(args, &item.ident)?;
     let fail = |message| syn::Error::new_spanned(&item.ident, message);
-    let logical_name = entity_name(logical_name, namespace, &item.ident)?;
-    let store = store.ok_or_else(|| fail("entity requires store = StoreType"))?;
-    let primary = primary.ok_or_else(|| fail("entity requires pk"))?;
-    let mut authored = authored.ok_or_else(|| fail("entity requires fields"))?;
-    for &(name, role) in timestamps.unwrap_or_default() {
-        authored.push(Field {
-            managed: Some(role),
-            ..Field::nested(
-                name,
-                field::Kind::Scalar(field::Scalar::Timestamp),
-                false,
-                None,
-            )
-        });
-    }
     let names: BTreeSet<_> = authored.iter().map(|field| &field.name).collect();
     if names.len() != authored.len()
         || authored.is_empty()
@@ -574,7 +593,6 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
         .map(|field| syn::parse_str(&field.name))
         .collect::<syn::Result<_>>()?;
     let field_constants = field_constants(&authored, &item.ident)?;
-    let auto_increment = auto_increment.is_some();
     let mut scalar_key = quote!(None);
     let mut components = Vec::new();
     for component in &primary {
@@ -903,7 +921,10 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
 
         quote!(::ic_db::__private::validate_managed_order([#(#values),*])?;)
     };
-    let max_row_bytes = max_row_bytes.unwrap_or(16384);
+    let max_row_bytes = max_row_bytes.map_or_else(
+        || quote!(::ic_db::__private::DEFAULT_ROW_BYTES),
+        |limit| quote!(#limit),
+    );
     let membership = membership(name);
     let reference_checks = authored.iter().filter_map(|field| {
         let reference = field.reference.as_ref()?;

@@ -1,5 +1,6 @@
 //! One compiled contract, canonical fingerprint and inspection projection.
 
+use crate::codec::FieldSpan;
 use crate::{
     __private::RowInfo,
     Error, IndexValue,
@@ -389,7 +390,7 @@ impl EntitySchema {
     // only selected key values; no entity or owned text/blob materialization.
     pub(crate) fn inspect_row(&self, bytes: &[u8]) -> Result<RowInfo, Error> {
         let mut values = [IndexValue::Absent; MAX_FIELDS];
-        let mut spans = [(0, 0); MAX_FIELDS];
+        let mut spans = [FieldSpan::default(); MAX_FIELDS];
         self.inspect_fields(bytes, self.key_fields(), &mut values, Some(&mut spans))?;
 
         let key = self.row_identity(&values)?;
@@ -454,7 +455,7 @@ impl EntitySchema {
         bytes: &'a [u8],
         selected: u32,
         keys: &mut [IndexValue<'a>; MAX_FIELDS],
-        mut spans: Option<&mut [(u32, u32); MAX_FIELDS]>,
+        mut spans: Option<&mut [FieldSpan; MAX_FIELDS]>,
     ) -> Result<(), Error> {
         let mut reader = Decoder::for_entity(bytes, self)?;
         let mut times = [None; 2];
@@ -474,7 +475,7 @@ impl EntitySchema {
                 reader.skip(field.value)?;
             }
             if let Some(spans) = &mut spans {
-                spans[position] = (start as u32, reader.position() as u32);
+                spans[position] = FieldSpan::new(start, reader.position());
             }
         }
         reader.finish()?;
@@ -488,7 +489,7 @@ impl EntitySchema {
         &self,
         keys: &[IndexValue<'a>; MAX_FIELDS],
         bytes: &'a [u8],
-        spans: &[(u32, u32); MAX_FIELDS],
+        spans: &[FieldSpan; MAX_FIELDS],
         info: &mut RowInfo,
     ) -> Result<(), Error> {
         info.indexes.resize_with(self.indexes.len(), || None);
@@ -514,8 +515,7 @@ impl EntitySchema {
                     let (parent, member) = self.record_member(name).ok_or(Error::Corrupt)?;
                     let optional = self.fields[parent].optional;
                     key::IndexComponent {
-                        value: member
-                            .read(crate::codec::field_span(bytes, spans[parent]), optional)?,
+                        value: member.read(spans[parent].slice(bytes), optional)?,
                         optional: optional || member.field().optional,
                     }
                 };
@@ -535,7 +535,7 @@ impl EntitySchema {
             if let (Some(reference), FieldType::List { item, max_items }) =
                 (field.reference, field.value)
             {
-                let mut reader = Decoder::new(crate::codec::field_span(bytes, span))?;
+                let mut reader = Decoder::new(span.slice(bytes))?;
                 if !field.optional || reader.boolean()? {
                     let count = reader.nat32()?;
                     if count > max_items {

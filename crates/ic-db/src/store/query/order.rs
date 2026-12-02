@@ -45,19 +45,7 @@ pub(super) enum Path<'a> {
     Filtered { sort: Option<Vec<SortField>> },
 }
 
-pub(super) fn select<'a>(
-    entity: &'a EntitySchema,
-    request: &Request<'_>,
-    output: super::PlanOutput,
-) -> Result<Path<'a>, Error> {
-    // Unordered aggregates choose their filtered access path after predicate
-    // admission. Only an explicit index needs order admission at this stage.
-    if request.order.is_none()
-        && request.index.is_none()
-        && !matches!(output, super::PlanOutput::Rows)
-    {
-        return Ok(Path::Primary);
-    }
+fn resolve_order(entity: &EntitySchema, request: &Request<'_>) -> Result<[SortField; 4], Error> {
     // Plan admission bounds the order to four fields. Indexed paths allocate no
     // additional sort metadata; materialize it only for the complete fallback.
     let mut positions = [SortField {
@@ -89,6 +77,23 @@ pub(super) fn select<'a>(
             };
         }
     }
+    Ok(positions)
+}
+
+pub(super) fn select<'a>(
+    entity: &'a EntitySchema,
+    request: &Request<'_>,
+    output: super::PlanOutput,
+) -> Result<Path<'a>, Error> {
+    // Unordered aggregates choose their filtered access path after predicate
+    // admission. Only an explicit index needs order admission at this stage.
+    if request.order.is_none()
+        && request.index.is_none()
+        && !matches!(output, super::PlanOutput::Rows)
+    {
+        return Ok(Path::Primary);
+    }
+    let positions = resolve_order(entity, request)?;
     let primary_fixed =
         &entity.primary_key[..fixed::prefix(entity.primary_key, entity, request).count()];
     let single_row = primary_fixed.len() == entity.primary_key.len();

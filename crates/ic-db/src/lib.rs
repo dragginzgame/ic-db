@@ -413,7 +413,7 @@ pub mod __private {
     }
     pub use crate::checked_principal::CheckedPrincipal;
     pub use crate::checked_text::CheckedText;
-    pub use crate::codec::{Decoder, Encoder, MAX_ROW_BYTES};
+    pub use crate::codec::{DEFAULT_ROW_BYTES, Decoder, Encoder, MAX_ROW_BYTES};
     pub use crate::key::{IndexComponent, MemberOperand, MemberPresence, encode_index};
     pub use crate::managed::validate_order as validate_managed_order;
     pub use crate::primary::{KeyComponent, RowKey, sealed::Sealed as KeySealed};

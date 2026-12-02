@@ -4,6 +4,7 @@ mod aggregate;
 mod browse;
 pub use browse::{BrowseEntity, BrowseFrom, BrowsePage, BrowseValue};
 mod cursor;
+use crate::codec::FieldSpan;
 pub use cursor::QueryCursor;
 use cursor::Resume;
 mod distinct;
@@ -1671,19 +1672,14 @@ fn admit_output(size: usize, limit: usize, used: &mut usize) -> Result<(), Error
 }
 
 // Size and copy already validated projection spans using the same field mask.
-fn projection_size(spans: &[(u32, u32)], mask: u32) -> usize {
-    set_bit_positions(mask)
-        .map(|i| {
-            let (start, end) = spans[i];
-            (end - start) as usize
-        })
-        .sum()
+fn projection_size(spans: &[FieldSpan], mask: u32) -> usize {
+    set_bit_positions(mask).map(|i| spans[i].len()).sum()
 }
 
-fn copy_projection(bytes: &[u8], spans: &[(u32, u32)], mask: u32, size: usize) -> Vec<u8> {
+fn copy_projection(bytes: &[u8], spans: &[FieldSpan], mask: u32, size: usize) -> Vec<u8> {
     let mut output = Vec::with_capacity(size);
     for i in set_bit_positions(mask) {
-        output.extend_from_slice(crate::codec::field_span(bytes, spans[i]));
+        output.extend_from_slice(spans[i].slice(bytes));
     }
 
     output
@@ -1707,7 +1703,7 @@ impl RowOutput {
     fn encode(
         self,
         bytes: Vec<u8>,
-        spans: &[(u32, u32)],
+        spans: &[FieldSpan],
         entity: &EntitySchema,
         limit: usize,
         used: usize,
@@ -1774,6 +1770,24 @@ impl<'a> Plan<'a> {
         self.prefix = path.prefix;
         self.fixed_components = path.fixed;
         self.selected |= entity.key_fields();
+    }
+
+    fn for_database<M: Memory>(
+        db: &Database<M>,
+        entity: &'a EntitySchema,
+        request: &Request<'a>,
+        projection: Option<Projection<'_>>,
+        output: PlanOutput,
+    ) -> Result<Self, Error> {
+        db.schema.admits(entity)?;
+        Self::admit(
+            entity,
+            request,
+            db.schema.fingerprint(),
+            db.incarnation,
+            projection,
+            output,
+        )
     }
 
     fn admit(
@@ -1925,16 +1939,7 @@ fn fetch_rows<M: Memory>(
     request: Request<'_>,
     projection: Option<Projection<'_>>,
 ) -> Result<QueryPage<Vec<u8>>, Error> {
-    db.schema.admits(entity)?;
-    let plan = Plan::admit(
-        entity,
-        &request,
-        db.schema.fingerprint(),
-        db.incarnation,
-        projection,
-        PlanOutput::Rows,
-    )?;
-
+    let plan = Plan::for_database(db, entity, &request, projection, PlanOutput::Rows)?;
     execute(&db.map, entity, &request, &plan, None)
 }
 
@@ -1988,13 +1993,20 @@ where
     }
 }
 
+enum ScanOutput<'a, 'state, 'request> {
+    Rows,
+    Aggregate(&'a mut aggregate::Accumulator<'state>),
+    Distinct(&'a mut distinct::Collection),
+    Sorted(&'a mut sort::Collection<'request>),
+}
+
 fn execute_inner<M: Memory>(
     map: &Map<M>,
     entity: &EntitySchema,
     request: &Request<'_>,
     plan: &Plan<'_>,
     bounds: Option<range::Bounds>,
-    mut aggregate: Option<&mut aggregate::Accumulator<'_>>,
+    aggregate: Option<&mut aggregate::Accumulator<'_>>,
     mut input_bytes: Option<&mut usize>,
 ) -> Result<QueryPage<Vec<u8>>, Error> {
     let mut page = QueryPage {
@@ -2019,18 +2031,22 @@ fn execute_inner<M: Memory>(
         }
     };
     let mut union_keys = Vec::new();
-    let mut collected = if let distinct::Strategy::Complete { key_fields } = plan.distinct {
-        Some(distinct::Collection::new(
+    let mut distinct_rows;
+    let mut sorted_rows;
+    let mut output = if let Some(accumulator) = aggregate {
+        ScanOutput::Aggregate(accumulator)
+    } else if let distinct::Strategy::Complete { key_fields } = plan.distinct {
+        distinct_rows = distinct::Collection::new(
             plan.row_output.mask().ok_or(Error::InvalidQuery)?,
             key_fields,
-        ))
+        );
+        ScanOutput::Distinct(&mut distinct_rows)
+    } else if plan.sort.is_some() {
+        sorted_rows = sort::Collection::new(request, plan.distinct);
+        ScanOutput::Sorted(&mut sorted_rows)
     } else {
-        None
+        ScanOutput::Rows
     };
-    let mut sorted = plan
-        .sort
-        .as_ref()
-        .map(|_| sort::Collection::new(request, plan.distinct));
     let mut component = Vec::new();
     let mut right_component = Vec::new();
     // Only suppress a class already emitted by this traversal.
@@ -2042,12 +2058,12 @@ fn execute_inner<M: Memory>(
     let candidate_bytes = candidate_byte_limit(entity.max_row_bytes);
     let needs_spans = !matches!(scan, Scan::Primary(_))
         || plan.span_fields != 0
-        || match &aggregate {
-            Some(accumulator) => accumulator.needs_spans(),
-            None => plan.row_output.mask().is_some(),
+        || match &output {
+            ScanOutput::Aggregate(accumulator) => accumulator.needs_spans(),
+            _ => plan.row_output.mask().is_some(),
         };
     // Inspection overwrites every declared field's span, including absent fields.
-    let mut spans = [(0_u32, 0_u32); crate::schema::MAX_FIELDS];
+    let mut spans = [FieldSpan::default(); crate::schema::MAX_FIELDS];
     let mut index_info = None;
     while let Some((stored_key, stored_value)) = scan.next(entity.id, &mut union_keys)? {
         // Overlapping entries count separately, but an owner is emitted atomically.
@@ -2116,38 +2132,51 @@ fn execute_inner<M: Memory>(
         }
         let boundary = distinct::boundary(entity, plan.index, plan.distinct, &stored_key)?;
         let duplicate = boundary.is_some_and(|key| previous.as_deref() == Some(key));
-        if matches && let Some(accumulator) = aggregate.as_mut() {
-            accumulator.push(entity, &values, &bytes, &spans, &mut component)?;
-            if matches!(accumulator, aggregate::Accumulator::Until(remaining) if **remaining == 0) {
-                // The last required match proves the threshold, even at the work boundary.
-                return Ok(page);
-            }
-        } else if matches && let Some(collection) = collected.as_mut() {
-            collection.push(entity, request, &values, &bytes, &spans, &mut component)?;
-            // First occurrences follow traversal order, so first() can finish here.
-            if request.goal == RowGoal::First {
-                break;
-            }
-        } else if matches && let Some(collection) = sorted.as_mut() {
-            collection.push(entity, plan, &values, &bytes, &spans, &mut component)?;
-        } else if matches && !duplicate {
-            request.goal.check_result_count(page.rows.len() + 1)?;
-            let Some(row) =
-                plan.row_output
-                    .encode(bytes, &spans, entity, request.bytes, page.output_bytes)?
-            else {
-                page.next = Some(plan.cursor(&stored_key, Resume::Retry));
-                return Ok(page);
-            };
-            page.output_bytes += row.len();
-            page.rows.push(row);
-            if request.goal == RowGoal::First
-                || plan.distinct.finishes_on_match(plan.fixed_components)
-            {
-                return Ok(page);
-            }
-            if let Some(boundary) = boundary {
-                previous = Some(boundary.to_vec());
+        if matches {
+            match &mut output {
+                ScanOutput::Aggregate(accumulator) => {
+                    accumulator.push(entity, &values, &bytes, &spans, &mut component)?;
+                    if matches!(accumulator, aggregate::Accumulator::Until(remaining) if **remaining == 0)
+                    {
+                        // The last required match proves the threshold, even at the work boundary.
+                        return Ok(page);
+                    }
+                }
+                ScanOutput::Distinct(collection) => {
+                    collection.push(entity, request, &values, &bytes, &spans, &mut component)?;
+                    // First occurrences follow traversal order, so first() can finish here.
+                    if request.goal == RowGoal::First {
+                        break;
+                    }
+                }
+                ScanOutput::Sorted(collection) => {
+                    collection.push(entity, plan, &values, &bytes, &spans, &mut component)?;
+                }
+                ScanOutput::Rows if !duplicate => {
+                    request.goal.check_result_count(page.rows.len() + 1)?;
+                    let Some(row) = plan.row_output.encode(
+                        bytes,
+                        &spans,
+                        entity,
+                        request.bytes,
+                        page.output_bytes,
+                    )?
+                    else {
+                        page.next = Some(plan.cursor(&stored_key, Resume::Retry));
+                        return Ok(page);
+                    };
+                    page.output_bytes += row.len();
+                    page.rows.push(row);
+                    if request.goal == RowGoal::First
+                        || plan.distinct.finishes_on_match(plan.fixed_components)
+                    {
+                        return Ok(page);
+                    }
+                    if let Some(boundary) = boundary {
+                        previous = Some(boundary.to_vec());
+                    }
+                }
+                ScanOutput::Rows => {}
             }
         }
         if page.rows.len() == request.rows
@@ -2160,9 +2189,11 @@ fn execute_inner<M: Memory>(
                 break;
             }
             if request.goal != RowGoal::Page
-                || (aggregate.is_some() && input_bytes.is_none())
-                || collected.is_some()
-                || sorted.is_some()
+                || match &output {
+                    ScanOutput::Rows => false,
+                    ScanOutput::Aggregate(_) => input_bytes.is_none(),
+                    ScanOutput::Distinct(_) | ScanOutput::Sorted(_) => true,
+                }
             {
                 // A complete result can use the final work unit. The next iteration
                 // either observes exhaustion or refuses the extra candidate.
@@ -2184,12 +2215,13 @@ fn execute_inner<M: Memory>(
             return Ok(page);
         }
     }
-    if let Some(collection) = collected {
-        page.output_bytes = collection.output_bytes;
-        page.rows = collection.rows;
-    }
-    if let Some(collection) = sorted {
-        collection.finish(request.bytes, &mut page)?;
+    match output {
+        ScanOutput::Distinct(collection) => {
+            page.output_bytes = collection.output_bytes;
+            page.rows = std::mem::take(&mut collection.rows);
+        }
+        ScanOutput::Sorted(collection) => collection.finish(request.bytes, &mut page)?,
+        ScanOutput::Rows | ScanOutput::Aggregate(_) => {}
     }
 
     Ok(page)

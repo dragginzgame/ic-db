@@ -745,7 +745,27 @@ impl Budget {
     }
 }
 
-#[inline(always)]
-pub(crate) fn field_span(bytes: &[u8], (start, end): (u32, u32)) -> &[u8] {
-    &bytes[start as usize..end as usize]
+/// Half-open offsets into an already validated encoded row.
+#[derive(Clone, Copy, Default)]
+pub struct FieldSpan {
+    start: u32,
+    end: u32,
+}
+
+impl FieldSpan {
+    pub(crate) fn new(start: usize, end: usize) -> Self {
+        Self {
+            start: start as u32,
+            end: end as u32,
+        }
+    }
+
+    pub(crate) fn len(self) -> usize {
+        (self.end - self.start) as usize
+    }
+
+    #[inline(always)]
+    pub(crate) fn slice(self, bytes: &[u8]) -> &[u8] {
+        &bytes[self.start as usize..self.end as usize]
+    }
 }
