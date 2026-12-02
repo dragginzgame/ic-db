@@ -40,6 +40,7 @@ render_release_metadata() {
         manifest Cargo.toml "$RELEASE_PREVIOUS" "$RELEASE_VERSION" \
         "$evidence/workspace-input.json" > "$candidate/Cargo.toml" || return
     render_macro_pin "$original/$pin_file" "$candidate/Cargo.toml" > "$candidate/$pin_file" || return
+    cp -p -- "$original/qualification/Cargo.toml" "$candidate/qualification/Cargo.toml" || return
     for lock in Cargo.lock qualification/Cargo.lock; do
         render_release_lock "$original/$lock" > "$candidate/$lock" || return
     done

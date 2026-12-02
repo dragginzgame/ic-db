@@ -13,7 +13,7 @@ ledger="releases/$group/CHANGELOG.md"
 case "$group" in
     db)
         primary=ic-db
-        release_files=(Cargo.toml Cargo.lock "$ledger" ci/dependency-pinning-exceptions.json qualification/Cargo.lock)
+        release_files=(Cargo.toml Cargo.lock "$ledger" ci/dependency-pinning-exceptions.json qualification/Cargo.toml qualification/Cargo.lock)
         ;;
     explorer)
         primary=ic-db-explorer
