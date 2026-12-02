@@ -1,5 +1,11 @@
 # IC DB changelog
 
+## [0.51.2] - Unreleased
+
+### ✨ Added
+
+- Compound primary keys accept required unit enums and Timestamp fields. A range on the component after a fixed prefix seeks directly in either direction. [#56](https://github.com/dragginzgame/ic-db/issues/56).
+
 ## [0.51.1] - 2026-12-02
 
 ### ✨ Added

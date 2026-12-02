@@ -419,9 +419,7 @@ impl EntitySchema {
         }
         let key = RowKey::from_fields(self.primary_key, |name| {
             let field = self.field_by_name(name).ok_or(Error::Corrupt)?.value;
-            let start = remaining;
-            crate::key::consume(&mut remaining, field)?;
-            crate::primary::KeyComponent::decode(&start[..start.len() - remaining.len()], field)
+            crate::primary::KeyComponent::read(&mut remaining, field)
         })?;
         if !remaining.is_empty() {
             return Err(Error::Corrupt);
@@ -635,7 +633,12 @@ impl Schema {
                     .any(|(i, name)| entity.primary_key[..i].contains(name))
                 || entity.primary_key.iter().any(|name| {
                     !entity.field_by_name(name).is_some_and(|f| {
-                        !f.optional && crate::primary::KeyComponent::supports(f.value)
+                        !f.optional
+                            && if entity.primary_key.len() == 1 {
+                                crate::primary::KeyComponent::supports(f.value)
+                            } else {
+                                crate::primary::KeyComponent::supports_composite(f.value)
+                            }
                     })
                 })
                 || entity

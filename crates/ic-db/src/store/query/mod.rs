@@ -529,9 +529,35 @@ impl<'a> Predicate<'a> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RowGoal {
+    Page,
     First,
     Only,
     Complete(usize),
+}
+
+impl RowGoal {
+    fn row_budget(self, requested: usize) -> Result<usize, Error> {
+        if !(1..=32).contains(&requested) {
+            return Err(Error::Limit);
+        }
+        match self {
+            Self::Page => Ok(requested),
+            Self::First => Ok(1),
+            Self::Only => Ok(2),
+            // Keep one extra sorted winner to prove overflow.
+            Self::Complete(max) if max <= MAX_WORK => Ok(max + 1),
+            Self::Complete(_) => Err(Error::Limit),
+        }
+    }
+
+    // Check a proven result before charging its bytes to the response.
+    fn check_result_count(self, count: usize) -> Result<(), Error> {
+        match self {
+            Self::Complete(max) if count > max => Err(Error::TooManyRows),
+            Self::Only if count > 1 => Err(Error::MultipleMatches),
+            _ => Ok(()),
+        }
+    }
 }
 
 struct Request<'a> {
@@ -541,7 +567,7 @@ struct Request<'a> {
     order: Option<Vec<OrderTerm<'a>>>,
     descending: bool,
     distinct: bool,
-    terminal: Option<RowGoal>,
+    goal: RowGoal,
     rows: usize,
     work: usize,
     bytes: usize,
@@ -558,7 +584,7 @@ impl Default for Request<'_> {
             order: None,
             descending: false,
             distinct: false,
-            terminal: None,
+            goal: RowGoal::Page,
             rows: 32,
             work: 128,
             bytes: MAX_OUTPUT,
@@ -573,21 +599,9 @@ impl Default for Request<'_> {
 impl<'a> Request<'a> {
     fn within_limits(&self) -> bool {
         !self.over_limit
-            && (matches!(self.terminal, Some(RowGoal::Complete(_)))
-                || (1..=32).contains(&self.rows))
+            && (matches!(self.goal, RowGoal::Complete(_)) || (1..=32).contains(&self.rows))
             && (1..=MAX_WORK).contains(&self.work)
             && (1..=MAX_OUTPUT).contains(&self.bytes)
-    }
-
-    // An excess result proves overflow before its bytes are charged to the response.
-    fn check_result_count(&self, count: usize) -> Result<(), Error> {
-        if matches!(self.terminal, Some(RowGoal::Complete(max)) if count > max) {
-            return Err(Error::TooManyRows);
-        }
-        if self.terminal == Some(RowGoal::Only) && count > 1 {
-            return Err(Error::MultipleMatches);
-        }
-        Ok(())
     }
 
     fn mandatory_predicates(&self) -> impl Iterator<Item = &Predicate<'a>> {
@@ -1254,17 +1268,8 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
             {
                 return Err(Error::InvalidQuery);
             }
-            if !(1..=32).contains(&self.request.rows) {
-                return Err(Error::Limit);
-            }
-            self.request.rows = match terminal {
-                RowGoal::First => 1,
-                RowGoal::Only => 2,
-                // Keep one extra sorted winner to detect overflow.
-                RowGoal::Complete(max) if max <= MAX_WORK => max + 1,
-                RowGoal::Complete(_) => return Err(Error::Limit),
-            };
-            self.request.terminal = Some(terminal);
+            self.request.rows = terminal.row_budget(self.request.rows)?;
+            self.request.goal = terminal;
             let page = fetch(self)?;
             if matches!(terminal, RowGoal::Complete(_)) && page.next.is_some() {
                 return Err(Error::Limit);
@@ -1862,10 +1867,9 @@ impl<'a> Plan<'a> {
             && !request.predicates.is_empty()
             && let Some(index) = plan.index
         {
-            for field in &index.fields[plan.fixed_components..] {
-                let Some(value) = fixed::value(entity, request, field) else {
-                    break;
-                };
+            for (field, value) in
+                fixed::prefix(&index.fields[plan.fixed_components..], entity, request)
+            {
                 let schema = entity.index_field(field).ok_or(Error::InvalidSchema)?;
                 let len = plan.prefix.len();
                 value.append_component(schema.optional, &mut plan.prefix);
@@ -1878,8 +1882,7 @@ impl<'a> Plan<'a> {
         }
         // Immediate counts and cursorless single-result reads have no continuation.
         if matches!(output, PlanOutput::ImmediateCount)
-            || (matches!(request.terminal, Some(RowGoal::First | RowGoal::Only))
-                && request.cursor.is_none())
+            || (matches!(request.goal, RowGoal::First | RowGoal::Only) && request.cursor.is_none())
         {
             return Ok(plan);
         }
@@ -1889,7 +1892,7 @@ impl<'a> Plan<'a> {
             plan.selected |= entity.key_fields();
             plan.union = prefixes;
         }
-        if !matches!(request.terminal, Some(RowGoal::Complete(_))) {
+        if !matches!(request.goal, RowGoal::Complete(_)) {
             plan.bind_cursor(entity, request, schema, incarnation, projection)?;
         }
 
@@ -2056,7 +2059,7 @@ fn execute_inner<M: Memory>(
         };
         let cost = index_keys.map_or(1, <[_]>::len);
         if cost > request.work - page.examined {
-            if matches!(scan, Scan::Merged(_)) && request.terminal.is_none() {
+            if matches!(scan, Scan::Merged(_)) && request.goal == RowGoal::Page {
                 page.next = Some(plan.cursor(&stored_key, Resume::Retry));
                 return Ok(page);
             }
@@ -2108,7 +2111,7 @@ fn execute_inner<M: Memory>(
         }
         .matches(&plan.terms, &mut component, &mut right_component)?;
         // Even DISTINCT has one result on its first match, before constructing a key.
-        if matches && request.terminal == Some(RowGoal::Complete(0)) {
+        if matches && request.goal == RowGoal::Complete(0) {
             return Err(Error::TooManyRows);
         }
         let boundary = distinct::boundary(entity, plan.index, plan.distinct, &stored_key)?;
@@ -2122,13 +2125,13 @@ fn execute_inner<M: Memory>(
         } else if matches && let Some(collection) = collected.as_mut() {
             collection.push(entity, request, &values, &bytes, &spans, &mut component)?;
             // First occurrences follow traversal order, so first() can finish here.
-            if request.terminal == Some(RowGoal::First) {
+            if request.goal == RowGoal::First {
                 break;
             }
         } else if matches && let Some(collection) = sorted.as_mut() {
             collection.push(entity, plan, &values, &bytes, &spans, &mut component)?;
         } else if matches && !duplicate {
-            request.check_result_count(page.rows.len() + 1)?;
+            request.goal.check_result_count(page.rows.len() + 1)?;
             let Some(row) =
                 plan.row_output
                     .encode(bytes, &spans, entity, request.bytes, page.output_bytes)?
@@ -2138,7 +2141,7 @@ fn execute_inner<M: Memory>(
             };
             page.output_bytes += row.len();
             page.rows.push(row);
-            if request.terminal == Some(RowGoal::First)
+            if request.goal == RowGoal::First
                 || plan.distinct.finishes_on_match(plan.fixed_components)
             {
                 return Ok(page);
@@ -2156,7 +2159,7 @@ fn execute_inner<M: Memory>(
             if terminal == Some(&stored_key) {
                 break;
             }
-            if request.terminal.is_some()
+            if request.goal != RowGoal::Page
                 || (aggregate.is_some() && input_bytes.is_none())
                 || collected.is_some()
                 || sorted.is_some()

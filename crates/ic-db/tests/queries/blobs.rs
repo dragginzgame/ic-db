@@ -890,6 +890,19 @@ fn escaped_blob_index_bounds_and_unique_changes_preserve_backing() {
         })
         .unwrap();
     assert!(matches!(db.commit(batch), Err(Error::Limit)));
+    // The unique field ends the physical key. A byte prefix can still match
+    // longer values, whereas <= compares the complete, terminated operand.
+    let by_unique = || db.query::<Binary>().using_index("unique", &[]);
+    let prefix = by_unique()
+        .filter(Binary::UNIQUE, C::StartsWith, &[0_u8][..])
+        .count()
+        .unwrap();
+    assert_eq!((prefix.value, prefix.examined, prefix.fetched), (2, 2, 0));
+    let closed = by_unique()
+        .filter(Binary::UNIQUE, C::Le, &[0_u8][..])
+        .count()
+        .unwrap();
+    assert_eq!(closed.value, 0);
     let wide = [IndexValue::Blob(&oversized), IndexValue::Blob(&boundary)];
     let small = [IndexValue::Blob(&boundary), IndexValue::Blob(&[128])];
     for (first, second) in [(&wide, &small), (&small, &wide)] {

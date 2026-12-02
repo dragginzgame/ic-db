@@ -41,7 +41,7 @@ impl<'a> Collection<'a> {
         key: &mut Vec<u8>,
     ) -> Result<(), Error> {
         if self.prefix_len.is_none() {
-            self.request.check_result_count(self.rows.len() + 1)?;
+            self.request.goal.check_result_count(self.rows.len() + 1)?;
         }
         key.clear();
         let order = plan.sort.as_ref().ok_or(Error::InvalidQuery)?;
@@ -90,7 +90,7 @@ impl<'a> Collection<'a> {
             Err(position) => position,
         };
         if self.prefix_len.is_some() {
-            self.request.check_result_count(self.rows.len() + 1)?;
+            self.request.goal.check_result_count(self.rows.len() + 1)?;
         }
         if self.rows.len() == self.request.rows {
             // Release the worst retained output before charging its replacement.

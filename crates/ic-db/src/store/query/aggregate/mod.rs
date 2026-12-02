@@ -933,7 +933,7 @@ impl<'a> super::Request<'a> {
             descending: false,
             distinct: false,
             cursor: None,
-            terminal: None,
+            goal: super::RowGoal::Page,
             rows: _, work: _, bytes: _, over_limit: _,
         } if predicates.is_empty() && groups.is_empty() && self.within_limits())
     }

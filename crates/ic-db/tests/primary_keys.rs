@@ -1062,3 +1062,190 @@ fn wide_identity_seeks_contiguous_prefixes_and_preserves_complete_references() {
         [receipt]
     );
 }
+
+#[entity(
+    store = ic_db::testing::FixtureStore,
+    pk(field = "id"),
+    fields(field(name = "id", value(item(prim = "Ulid"))))
+)]
+struct Collection {}
+
+#[enum_(variant(name = "Transfer"), variant(name = "Mint"))]
+struct ActivityKind {}
+
+#[enum_(variant(name = "Hour"), variant(name = "Day"))]
+struct BucketSize {}
+
+#[entity(
+    store = ic_db::testing::FixtureStore,
+    pk(fields = ["collection_id", "kind", "bucket", "start"]),
+    fields(
+        field(name = "collection_id", value(item(prim = "Ulid")), references(entity = "Collection")),
+        field(name = "kind", value(item(is = "ActivityKind"))),
+        field(name = "bucket", value(item(is = "BucketSize"))),
+        field(name = "start", value(item(prim = "Timestamp"))),
+        field(name = "total", value(item(prim = "Nat32")))
+    )
+)]
+struct Activity {}
+
+#[test]
+fn activity_ranges_seek_to_the_time_bound_in_one_series() {
+    let runtime = host(VectorMemory::default());
+    let slot = StableKey::parse("test.db.v1").unwrap();
+    let schema = || Schema::new(&[Collection::SCHEMA, Activity::SCHEMA]).unwrap();
+    let mut db = Database::create(runtime.open_memory(&slot).unwrap(), schema(), [8; 16]).unwrap();
+    let owner = Ulid::from_u128(1);
+    let time = Timestamp::from_millis;
+    let row = |collection_id, kind, bucket, start| Activity {
+        collection_id,
+        kind,
+        bucket,
+        start: time(start),
+        total: 1,
+    };
+    let key = row(owner, ActivityKind::Mint, BucketSize::Hour, -2).key();
+    let mut batch = Batch::new();
+    batch.insert(&row(owner, key.kind, key.bucket, -2)).unwrap();
+    assert!(matches!(db.commit(batch), Err(Error::ReferenceViolation)));
+    let mut batch = Batch::new();
+    for collection_id in [owner, Ulid::from_u128(2)] {
+        batch.insert(&Collection { id: collection_id }).unwrap();
+        for kind in [ActivityKind::Transfer, ActivityKind::Mint] {
+            for bucket in [BucketSize::Hour, BucketSize::Day] {
+                for start in -24..24 {
+                    batch
+                        .insert(&row(collection_id, kind, bucket, start))
+                        .unwrap();
+                }
+            }
+        }
+    }
+    db.commit(batch).unwrap();
+    let mut batch = Batch::new();
+    batch.insert(&row(owner, key.kind, key.bucket, -2)).unwrap();
+    assert!(matches!(db.commit(batch), Err(Error::Exists)));
+    assert_eq!(db.get::<Activity>(key).unwrap().unwrap().key(), key);
+    assert_eq!(
+        db.query::<Activity>()
+            .by_id(key)
+            .work_limit(1)
+            .first()
+            .unwrap()
+            .unwrap()
+            .key(),
+        key
+    );
+    let mut updated = db.get::<Activity>(key).unwrap().unwrap();
+    updated.total = 19;
+    let mut batch = Batch::new();
+    batch.replace(&updated).unwrap();
+    db.commit(batch).unwrap();
+    let next = db
+        .page::<Activity>(Some(key), 1)
+        .unwrap()
+        .next_after
+        .unwrap();
+    assert_eq!(
+        next,
+        ActivityKey {
+            start: time(-1),
+            ..key
+        }
+    );
+    assert!(matches!(
+        BucketSize::try_from(ic_db::__private::KeyComponent::from(key.kind)),
+        Err(Error::Corrupt)
+    ));
+    let mut batch = Batch::new();
+    batch.delete::<Collection>(owner).unwrap();
+    assert!(matches!(db.commit(batch), Err(Error::ReferenceViolation)));
+
+    fn series(db: &Database, owner: Ulid) -> ic_db::Query<'_, Activity> {
+        db.query::<Activity>()
+            .eq(Activity::COLLECTION_ID, owner)
+            .eq(Activity::KIND, &ActivityKind::Mint)
+            .eq(Activity::BUCKET, &BucketSize::Hour)
+    }
+    fn window(db: &Database, owner: Ulid) -> ic_db::Query<'_, Activity> {
+        series(db, owner)
+            .filter_range(
+                Activity::START,
+                Timestamp::from_millis(-2)..Timestamp::from_millis(2),
+            )
+            .order_asc(Activity::START)
+            .limit(2)
+            .work_limit(2)
+    }
+    let count = series(&db, owner)
+        .filter_range(Activity::START, time(-2)..time(2))
+        .work_limit(4)
+        .count()
+        .unwrap();
+    assert_eq!((count.value, count.examined, count.fetched), (4, 4, 0));
+    #[cfg(feature = "explain")]
+    {
+        let plan = window(&db, owner).explain().unwrap();
+        assert_eq!(plan.index, None);
+        assert!(!plan.requires_sort && plan.residual.is_empty());
+        assert_eq!(
+            plan.range_predicates
+                .iter()
+                .filter(|clause| clause[0].field == Activity::START)
+                .count(),
+            2
+        );
+    }
+    let first = window(&db, owner).fetch().unwrap();
+    assert_eq!(first.examined, 2);
+    assert_eq!(
+        first
+            .rows
+            .iter()
+            .map(|r| r.start.as_millis())
+            .collect::<Vec<_>>(),
+        [-2, -1]
+    );
+    let cursor = first.next.unwrap().to_bytes();
+    // The cursor position uses canonical unit-enum ordinals and signed time order.
+    let mut position = vec![2];
+    position.extend(Activity::SCHEMA.id.to_be_bytes());
+    position.extend(owner.to_bytes());
+    position.extend([0, 1]); // Mint, Hour
+    position.extend(((-1_i64 as u64) ^ (1 << 63)).to_be_bytes());
+    assert_eq!(&cursor[34..], position);
+    let mut corrupt = cursor.clone();
+    corrupt[34 + 5 + 16] = 2;
+    let corrupt = ic_db::QueryCursor::from_bytes(&corrupt).unwrap();
+    assert!(matches!(
+        window(&db, owner).after(&corrupt).fetch(),
+        Err(Error::InvalidCursor)
+    ));
+    drop(db);
+    let mut db = Database::open(runtime.open_memory(&slot).unwrap(), schema()).unwrap();
+    let cursor = ic_db::QueryCursor::from_bytes(&cursor).unwrap();
+    let second = window(&db, owner).after(&cursor).fetch().unwrap();
+    assert_eq!(second.examined, 2);
+    assert_eq!(
+        second
+            .rows
+            .iter()
+            .map(|r| r.start.as_millis())
+            .collect::<Vec<_>>(),
+        [0, 1]
+    );
+    let prior = |from| {
+        series(&db, owner)
+            .lt(Activity::START, time(from))
+            .order_desc(Activity::START)
+            .work_limit(1)
+            .first()
+            .unwrap()
+    };
+    assert_eq!(prior(-2).unwrap().start, time(-3));
+    assert!(prior(-24).is_none());
+    let mut batch = Batch::new();
+    batch.delete::<Activity>(key).unwrap();
+    db.commit(batch).unwrap();
+    assert!(db.get::<Activity>(key).unwrap().is_none());
+}

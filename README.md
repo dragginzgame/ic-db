@@ -1066,6 +1066,14 @@ deletion. Inserts and replacements derive the same key from the row. A query
 such as `db.query::<Membership>().eq("wallet", wallet).order_asc("project")`
 pages one wallet in project order. Equality on any consecutive leading fields bounds the scan, regardless of the order in which you add those predicates. For a primary key such as `(wallet, project, collection)`, fixing wallet and project seeks directly to that project’s collections. Exact lookups require every component.
 
+A compound primary key may also include required schema-defined unit enums and
+`Timestamp`. For `pk(fields = ["collection_id", "kind", "bucket", "bucket_start"])`,
+fix the first three fields with `eq`, then use `filter_range` on `bucket_start`
+to seek to a half-open time window. On the same series,
+`lt("bucket_start", from).order_desc("bucket_start").first()` seeks to the
+latest bucket strictly before `from`. Enum components follow canonical variant-name
+order. Timestamp components follow signed Unix-millisecond order.
+
 To reference a membership, declare two required source fields of the matching
 types and `index(fields = ["wallet", "project"], references(entity = "Membership"))`.
 The index enforces existence of the pair and restricts deletion. Each component

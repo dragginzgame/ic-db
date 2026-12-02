@@ -113,12 +113,39 @@ pub trait PrimaryKey: sealed::Sealed + Copy + Eq {
     #[doc(hidden)]
     fn from_row_key(key: RowKey) -> Result<Self, Error>;
 }
+/// Schema admission binds each enum name to one definition within a store.
+#[doc(hidden)]
+#[derive(Debug, Copy, Clone)]
+pub struct EnumComponent {
+    definition: &'static crate::TypeSchema,
+    ordinal: u8,
+}
+impl PartialEq for EnumComponent {
+    fn eq(&self, other: &Self) -> bool {
+        self.ordinal == other.ordinal && self.definition.name == other.definition.name
+    }
+}
+impl Eq for EnumComponent {}
+impl Ord for EnumComponent {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (self.definition.name, self.ordinal).cmp(&(other.definition.name, other.ordinal))
+    }
+}
+impl PartialOrd for EnumComponent {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
 macro_rules! primary_keys {
     ($( $variant:ident($ty:ty) ),* $(,)?) => {
         /// Internal identity used by shared mutation and reference preparation.
         #[doc(hidden)]
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-        pub enum KeyComponent { $( $variant($ty), )* }
+        pub enum KeyComponent {
+            $( $variant($ty), )*
+            Timestamp(crate::Timestamp),
+            UnitEnum(EnumComponent),
+        }
         $(
             impl<E: crate::Entity<Key = $ty>> From<$ty> for Id<E> {
                 fn from(key: $ty) -> Self { Self::from_key(key) }
@@ -147,11 +174,20 @@ macro_rules! primary_keys {
             }
 
             pub(crate) fn from_index(value: IndexValue<'_>) -> Result<Self, Error> {
-                match value { $( IndexValue::$variant(value) => Ok(Self::$variant(value)), )* _ => Err(Error::Corrupt) }
+                match value {
+                    $( IndexValue::$variant(value) => Ok(Self::$variant(value)), )*
+                    IndexValue::Timestamp(value) => Ok(Self::Timestamp(value)),
+                    IndexValue::UnitEnum { definition, ordinal } => Ok(Self::unit_enum(definition, ordinal)),
+                    _ => Err(Error::Corrupt),
+                }
             }
 
             pub(crate) fn index_value(self) -> IndexValue<'static> {
-                match self { $( Self::$variant(value) => value.into(), )* }
+                match self {
+                    $( Self::$variant(value) => value.into(), )*
+                    Self::Timestamp(value) => value.into(),
+                    Self::UnitEnum(EnumComponent { definition, ordinal }) => IndexValue::UnitEnum { definition, ordinal },
+                }
             }
         }
     };
@@ -173,14 +209,66 @@ primary_keys!(
     Subaccount(Subaccount),
     Account(Account)
 );
+impl From<crate::Timestamp> for KeyComponent {
+    fn from(value: crate::Timestamp) -> Self {
+        Self::Timestamp(value)
+    }
+}
+impl TryFrom<KeyComponent> for crate::Timestamp {
+    type Error = Error;
+    fn try_from(value: KeyComponent) -> Result<Self, Error> {
+        match value {
+            KeyComponent::Timestamp(t) => Ok(t),
+            _ => Err(Error::Corrupt),
+        }
+    }
+}
 impl KeyComponent {
-    pub(crate) fn decode(bytes: &[u8], field: FieldType) -> Result<Self, Error> {
-        fn integer<const N: usize>(bytes: &[u8], sign_mask: u8) -> Result<[u8; N], Error> {
-            let mut value: [u8; N] = bytes.try_into().map_err(|_| Error::Corrupt)?;
+    /// Construct a component from a generated unit enum's canonical discriminant.
+    #[must_use]
+    pub fn unit_enum(definition: &'static crate::TypeSchema, ordinal: u8) -> Self {
+        Self::UnitEnum(EnumComponent {
+            definition,
+            ordinal,
+        })
+    }
+
+    /// Extract the ordinal for the generated target enum.
+    pub fn enum_ordinal(self, expected: &crate::TypeSchema) -> Result<u8, Error> {
+        match self {
+            Self::UnitEnum(v) if v.definition == expected => Ok(v.ordinal),
+            _ => Err(Error::Corrupt),
+        }
+    }
+
+    pub(crate) fn supports_composite(field: FieldType) -> bool {
+        Self::supports(field)
+            || field == FieldType::Timestamp
+            || matches!(field, FieldType::Named(link) if crate::named_schema::unit_enum_len((link.definition)()).is_some())
+    }
+
+    pub(crate) fn read(bytes: &mut &[u8], field: FieldType) -> Result<Self, Error> {
+        fn integer<const N: usize>(bytes: &mut &[u8], sign_mask: u8) -> Result<[u8; N], Error> {
+            let (value, rest) = bytes.split_first_chunk::<N>().ok_or(Error::Corrupt)?;
+            *bytes = rest;
+            let mut value = *value;
             value[0] ^= sign_mask;
             Ok(value)
         }
         match field {
+            FieldType::Named(link) => {
+                let definition = (link.definition)();
+                let ordinal = integer::<1>(bytes, 0)?[0];
+                if !crate::named_schema::unit_enum_len(definition)
+                    .is_some_and(|len| usize::from(ordinal) < len)
+                {
+                    return Err(Error::Corrupt);
+                }
+                Ok(Self::unit_enum(definition, ordinal))
+            }
+            FieldType::Timestamp => Ok(Self::Timestamp(crate::Timestamp::from_millis(
+                i64::from_be_bytes(integer(bytes, 0x80)?),
+            ))),
             FieldType::Nat8 => Ok(Self::Nat8(u8::from_be_bytes(integer(bytes, 0)?))),
             FieldType::Nat16 => Ok(Self::Nat16(u16::from_be_bytes(integer(bytes, 0)?))),
             FieldType::Nat32 => Ok(Self::Nat32(u32::from_be_bytes(integer(bytes, 0)?))),
@@ -191,25 +279,22 @@ impl KeyComponent {
             FieldType::Int32 => Ok(Self::Int32(i32::from_be_bytes(integer(bytes, 0x80)?))),
             FieldType::Int64 => Ok(Self::Int64(i64::from_be_bytes(integer(bytes, 0x80)?))),
             FieldType::Int128 => Ok(Self::Int128(i128::from_be_bytes(integer(bytes, 0x80)?))),
-            FieldType::U256 => Ok(Self::U256(U256::from_be_bytes(
-                bytes.try_into().map_err(|_| Error::Corrupt)?,
-            ))),
-            FieldType::Ulid => Ok(Self::Ulid(Ulid::from_bytes(
-                bytes.try_into().map_err(|_| Error::Corrupt)?,
-            ))),
+            FieldType::U256 => Ok(Self::U256(U256::from_be_bytes(integer(bytes, 0)?))),
+            FieldType::Ulid => Ok(Self::Ulid(Ulid::from_bytes(integer(bytes, 0)?))),
             FieldType::Subaccount => Ok(Self::Subaccount(
-                exact_subaccount(bytes)?.unwrap_or_default(),
+                read_subaccount(bytes)?.unwrap_or_default(),
             )),
             FieldType::Principal | FieldType::Account => {
                 let (owner, suffix) = crate::key::split_owner(bytes)?;
                 let owner = Principal::try_from_slice(owner).map_err(|_| Error::Corrupt)?;
-                match field {
-                    FieldType::Principal if suffix.is_empty() => Ok(Self::Principal(owner)),
-                    FieldType::Account => Ok(Self::Account(Account {
+                *bytes = suffix;
+                if field == FieldType::Account {
+                    Ok(Self::Account(Account {
                         owner,
-                        subaccount: exact_subaccount(suffix)?,
-                    })),
-                    _ => Err(Error::Corrupt),
+                        subaccount: read_subaccount(bytes)?,
+                    }))
+                } else {
+                    Ok(Self::Principal(owner))
                 }
             }
             _ => Err(Error::Corrupt),
@@ -217,11 +302,9 @@ impl KeyComponent {
     }
 }
 
-fn exact_subaccount(bytes: &[u8]) -> Result<Option<Subaccount>, Error> {
+fn read_subaccount(bytes: &mut &[u8]) -> Result<Option<Subaccount>, Error> {
     let (sub, rest) = crate::codec::split_subaccount(bytes)?;
-    if !rest.is_empty() {
-        return Err(Error::Corrupt);
-    }
+    *bytes = rest;
     Ok(sub.copied())
 }
 
@@ -235,13 +318,26 @@ pub enum RowKey {
     Quad([KeyComponent; 4]),
 }
 
+macro_rules! compound_keys {
+    ($( $variant:ident($arity:literal) ),+) => { $(
+        impl From<[KeyComponent; $arity]> for RowKey {
+            fn from(parts: [KeyComponent; $arity]) -> Self { Self::$variant(parts) }
+        }
+    )+ };
+}
+compound_keys!(Pair(2), Triple(3), Quad(4));
+
 impl RowKey {
     pub(crate) fn from_index(value: IndexValue<'_>) -> Result<Self, Error> {
         KeyComponent::from_index(value).map(Self::Single)
     }
 
-    pub(crate) fn decode(bytes: &[u8], field: FieldType) -> Result<Self, Error> {
-        KeyComponent::decode(bytes, field).map(Self::Single)
+    pub(crate) fn decode(mut bytes: &[u8], field: FieldType) -> Result<Self, Error> {
+        let value = KeyComponent::read(&mut bytes, field)?;
+        if !bytes.is_empty() {
+            return Err(Error::Corrupt);
+        }
+        Ok(Self::Single(value))
     }
 
     pub(crate) fn from_fields(
@@ -259,7 +355,9 @@ impl RowKey {
         })
     }
 
-    pub(crate) fn components(&self) -> &[KeyComponent] {
+    /// Ordered components consumed by schema-generated key conversions.
+    #[must_use]
+    pub fn components(&self) -> &[KeyComponent] {
         match self {
             Self::Single(value) => std::slice::from_ref(value),
             Self::Pair(parts) => parts,

@@ -78,10 +78,8 @@ pub(super) fn admit(
     // With one possible output tuple, changing the order of matching owners
     // cannot change the projected result. A validated match proves existence.
     let varying = projected & !constants;
-    if matches!(
-        request.terminal,
-        Some(super::RowGoal::First | super::RowGoal::Only)
-    ) && request.cursor.is_none()
+    if matches!(request.goal, super::RowGoal::First | super::RowGoal::Only)
+        && request.cursor.is_none()
         && varying == 0
     {
         return Ok(Strategy::FirstMatch);
@@ -234,7 +232,7 @@ impl Collection {
         else {
             return Ok(());
         };
-        request.check_result_count(self.rows.len() + 1)?;
+        request.goal.check_result_count(self.rows.len() + 1)?;
         if self.rows.len() == MAX_DISTINCT_VALUES || self.rows.len() == request.rows {
             return Err(Error::Limit);
         }

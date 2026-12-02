@@ -89,7 +89,8 @@ pub(super) fn select<'a>(
             };
         }
     }
-    let primary_fixed = &entity.primary_key[..fixed::primary_prefix(entity, request).count()];
+    let primary_fixed =
+        &entity.primary_key[..fixed::prefix(entity.primary_key, entity, request).count()];
     let single_row = primary_fixed.len() == entity.primary_key.len();
     let primary_direction = request.primary_descending(entity);
     let direction = |index, fixed| {
@@ -187,7 +188,7 @@ pub(super) fn select<'a>(
     }
     // For try_one, any second owner proves multiplicity and the sole owner
     // is independent of order. DISTINCT may still need to compare owners.
-    if request.terminal == Some(super::RowGoal::Only) && !request.distinct {
+    if request.goal == super::RowGoal::Only && !request.distinct {
         return Ok(Path::Filtered { sort: None });
     }
     // Every requested field has been admitted. Equal components contribute
@@ -246,10 +247,7 @@ pub(super) fn select_unique_aggregate_path<'a>(
 ) -> Result<(), Error> {
     if plan.index.is_none()
         && !request.predicates.is_empty()
-        && !entity
-            .primary_key
-            .iter()
-            .all(|name| fixed::value(entity, request, name).is_some())
+        && fixed::prefix(entity.primary_key, entity, request).count() < entity.primary_key.len()
         && let Some(path) = unique_lookup(entity, request)?
     {
         plan.use_index(entity, path);
@@ -302,7 +300,7 @@ pub(super) fn select_filtered_path<'a>(
                 }),
         });
     }
-    let fixed = fixed::primary_prefix(entity, request).count();
+    let fixed = fixed::prefix(entity.primary_key, entity, request).count();
     let primary = &entity.primary_key[..fixed];
     if covers_keys(entity, request, plan, CoveragePath::Primary, &|field| {
         if primary.contains(&field) {
@@ -401,16 +399,20 @@ fn covers_keys<'a>(
     path: CoveragePath<'_>,
     lookup: &dyn Fn(&str) -> Option<IndexValue<'a>>,
 ) -> bool {
-    let (index, fixed, prefix_len) = match path {
-        CoveragePath::Selected => (plan.index, plan.fixed_components, plan.prefix.len()),
-        CoveragePath::Primary => (None, 0, plan.prefix.len()),
-        CoveragePath::Candidate(path) => (Some(path.index), path.fixed, path.prefix.len()),
+    let (index, fixed, prefix) = match path {
+        CoveragePath::Selected => (plan.index, plan.fixed_components, &plan.prefix),
+        CoveragePath::Primary => (None, 0, &plan.prefix),
+        CoveragePath::Candidate(path) => (Some(path.index), path.fixed, &path.prefix),
     };
+    let owner = std::cell::LazyCell::new(|| {
+        super::range::ScanPrefix::for_path(entity, request, index, fixed, prefix)
+    });
     request
         .clauses()
         .zip(plan.clauses())
         .all(|(clause, terms)| {
-            clause_covered(entity, (index, fixed, prefix_len), clause, terms, lookup)
+            clause_covered(entity, (index, fixed, prefix.len()), clause, terms, lookup)
+                || (entity.primary_key.len() > 1 && owner.tail_proves_clause(entity, terms))
         })
 }
 
@@ -441,10 +443,8 @@ fn leading_equalities<'a>(
     request: &Request<'a>,
     index: &IndexSchema,
 ) -> Vec<IndexValue<'a>> {
-    index
-        .fields
-        .iter()
-        .map_while(|field| fixed::value(entity, request, field))
+    fixed::prefix(index.fields, entity, request)
+        .map(|(_, value)| value)
         .collect()
 }
 

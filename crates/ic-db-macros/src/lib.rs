@@ -520,11 +520,11 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     let mut components = Vec::new();
     for component in &primary {
         let (field, id) = authored.iter().zip(&field_ids)
-            .find(|(field, _)| &field.name == component && field.required_key())
-            .ok_or_else(|| fail("primary key currently requires a non-optional integer, U256, Ulid, Principal, Account or Subaccount"))?;
-        if field.default.is_some() {
+            .find(|(field, _)| &field.name == component && field.required_key(primary.len() > 1))
+            .ok_or_else(|| fail("primary keys require supported, required scalar fields; compound keys also accept unit enums and Timestamp"))?;
+        if field.default.is_some() || field.managed.is_some() {
             return Err(fail(
-                "supplied primary keys cannot declare an insert default",
+                "primary key components must be supplied and cannot have an insert default or managed timestamp",
             ));
         }
         if auto_increment
@@ -539,16 +539,22 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             let kind = field.type_description();
             scalar_key = quote!(Some((#component, #kind)));
         }
-        components.push((id, field.rust_type()));
+        components.push((
+            id,
+            field.rust_type(),
+            matches!(field.kind, field::Kind::Named(_, false)),
+        ));
     }
     let (key_type, key_expr, key_declaration) = if components.len() > 1 {
-        let (ids, types): (Vec<_>, Vec<_>) = components.into_iter().unzip();
-        let variant = match ids.len() {
-            2 => quote!(Pair),
-            3 => quote!(Triple),
-            4 => quote!(Quad),
-            _ => unreachable!("primary arity was admitted"),
-        };
+        let ids: Vec<_> = components.iter().map(|(id, _, _)| id).collect();
+        let types = components.iter().map(|(_, ty, _)| ty);
+        let hashes = components.iter().map(|(id, _, named)| {
+            if *named {
+                quote!(::core::hash::Hash::hash(&(self.#id as u8), state);)
+            } else {
+                quote!(::core::hash::Hash::hash(&self.#id, state);)
+            }
+        });
         let key = quote::format_ident!("{}Key", item.ident);
         let entity = &item.ident;
         let vis = &item.vis;
@@ -557,19 +563,22 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             quote!(#key { #(#ids: self.#ids),* }),
             quote! {
                 #[doc = "Ordered primary key."]
-                #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, ::ic_db::__private::serde::Serialize, ::ic_db::__private::serde::Deserialize)]
+                #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, ::ic_db::__private::serde::Serialize, ::ic_db::__private::serde::Deserialize)]
                 #[serde(crate = "::ic_db::__private::serde")]
                 #vis struct #key {
                     #(#[doc = "Primary key component in declaration order."] pub #ids: #types,)*
                 }
+                impl ::core::hash::Hash for #key {
+                    fn hash<H: ::core::hash::Hasher>(&self, state: &mut H) { #(#hashes)* }
+                }
                 impl ::ic_db::__private::KeySealed for #key {}
                 impl ::ic_db::PrimaryKey for #key {
                     fn into_row_key(self) -> ::ic_db::__private::RowKey {
-                        ::ic_db::__private::RowKey::#variant([#(self.#ids.into()),*])
+                        [#(self.#ids.into()),*].into()
                     }
                     fn from_row_key(key: ::ic_db::__private::RowKey) -> Result<Self, ::ic_db::Error> {
-                        let ::ic_db::__private::RowKey::#variant([#(#ids),*]) = key else { return Err(::ic_db::Error::Corrupt); };
-                        Ok(Self { #(#ids: #ids.try_into()?),* })
+                        let [#(#ids),*] = key.components() else { return Err(::ic_db::Error::Corrupt); };
+                        Ok(Self { #(#ids: (*#ids).try_into()?),* })
                     }
                 }
                 impl From<#key> for ::ic_db::Id<#entity> {
@@ -578,7 +587,7 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             },
         )
     } else {
-        let (id, ty) = &components[0];
+        let (id, ty, _) = &components[0];
         (quote!(#ty), quote!(self.#id), quote!())
     };
     indexes.sort_by(|left, right| left.name.cmp(&right.name));
@@ -686,9 +695,11 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
                 if !(2..=4).contains(&names.len())
                     || index.filter.is_some()
                     || present_only
-                    || !names
-                        .iter()
-                        .all(|name| authored.iter().any(|f| f.name == *name && f.required_key()))
+                    || !names.iter().all(|name| {
+                        authored
+                            .iter()
+                            .any(|f| f.name == *name && f.required_key(true))
+                    })
                 {
                     return Err(fail(
                         "a compound reference requires an unfiltered index over two to four required key fields",

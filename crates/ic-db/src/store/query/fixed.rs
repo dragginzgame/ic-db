@@ -96,16 +96,16 @@ impl<'a> Request<'a> {
     }
 }
 
-/// Only consecutive fixed components constrain the physical primary-key prefix.
-pub(super) fn primary_prefix<'r, 'a>(
+/// Walk fixed components in physical key order, stopping at the first gap.
+pub(super) fn prefix<'r, 'a>(
+    fields: &'r [&'static str],
     entity: &'r EntitySchema,
     request: &'r Request<'a>,
 ) -> impl Iterator<Item = (&'static str, IndexValue<'a>)> + 'r
 where
     'a: 'r,
 {
-    entity
-        .primary_key
+    fields
         .iter()
         .map_while(move |&name| Some((name, value(entity, request, name)?)))
 }

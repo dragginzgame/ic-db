@@ -78,6 +78,19 @@ On the same workload the previously qualified two-field baseline used 388,598 Wa
 
 A separate engine regression uses all 16 combinations of four binary-valued fields. Fixing one, two and three leading fields examines exactly eight, four and two entries respectively. A count fixing the first two examines four entries with zero row fetches. Skipping the second field leaves later equalities as row filters.
 
+### Composite key and query planner cleanup
+
+Compared with DB 0.51.1, the following deltas include the planner, key decoder, generated key conversions, row goals and benchmark layout refactor. Each layout used the same endpoints and inputs before and after. The write inserted rows 33–64 in one batch. The query returned five rows for one owner.
+
+| Layout | Uncompressed Wasm bytes Δ | Insert instructions Δ | Insert cycles Δ | Exact hit instructions Δ | First page instructions Δ |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Nat64 ID and a unique pair | +323 | −854 | −854 | +48 | +642 |
+| Packed Nat64 ID | +257 | −278 | −278 | −1 | +176 |
+| Two-field primary key | +279 | −278 | −278 | +6 | −2,417 |
+| Four-field primary key | +276 | −278 | −278 | +6 | −4,917 |
+
+An intermediate run isolated the streaming decoder and macro conversions from the row-goal and fixture edits. Compared with the planner-only build, these changes added 479 Wasm bytes in each layout. The first page used 2,480 fewer instructions for the pair and 4,980 fewer for the four-field key. A separate PocketIC run inserted links with the 0.51.1 Wasm, upgraded to the refactored Wasm between pages, resumed the old cursor and inserted all 128 referencing receipts in each layout.
+
 ### Installed native composite layout
 
 The same PocketIC driver inserted 128 associations keyed by two Nat32 values, read an exact hit and miss, paged a fixed owner in peer order, then inserted 128 referencing receipts. Both layouts include a status index and an index for incoming references. The query resumed its existing cursor after a stopped canister upgrade between pages two and three. The two principals and ULID/Account cases are separately covered by native integrity tests.

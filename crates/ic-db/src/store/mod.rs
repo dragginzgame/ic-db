@@ -174,9 +174,10 @@ fn collect_references(
                     _ => return Err(Error::Corrupt),
                 }
             }
-            let mut remaining = bytes;
-            key::consume(&mut remaining, source.value)?;
-            let target = RowKey::decode(&bytes[..bytes.len() - remaining.len()], source.value)?;
+            let target = RowKey::Single(crate::primary::KeyComponent::read(
+                &mut bytes,
+                source.value,
+            )?);
             required.insert((reference.entity, target));
         }
     }

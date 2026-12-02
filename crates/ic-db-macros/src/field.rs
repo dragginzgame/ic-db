@@ -212,8 +212,15 @@ impl Field {
         })
     }
 
-    pub fn required_key(&self) -> bool {
-        self.kind.primary_key() && !self.optional && self.many.is_none()
+    pub fn required_key(&self, composite: bool) -> bool {
+        (self.kind.primary_key()
+            || (composite
+                && matches!(
+                    self.kind,
+                    Kind::Named(_, false) | Kind::Scalar(Scalar::Timestamp)
+                )))
+            && !self.optional
+            && self.many.is_none()
     }
 
     pub fn index_value(&self, ident: &syn::Ident) -> TokenStream {

@@ -102,12 +102,13 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
                 equality_prefix.push((field, value));
             }
         } else {
-            equality_prefix.extend(super::fixed::primary_prefix(entity, request));
+            equality_prefix.extend(super::fixed::prefix(entity.primary_key, entity, request));
         }
+        let scan_prefix = range::ScanPrefix::new(entity, request, &plan);
         let mut range_predicates = Vec::new();
         let mut residual = Vec::new();
         for (clause, terms) in request.clauses().zip(plan.clauses()) {
-            if range::bounds_clause(entity, &plan, terms)? {
+            if range::bounds_clause(entity, &plan, &scan_prefix, terms)? {
                 range_predicates.push(predicates(clause));
             }
             if !order::clause_covered(
@@ -121,7 +122,8 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
                         .find(|(field, _)| *field == name)
                         .map(|(_, value)| *value)
                 },
-            ) {
+            ) && !scan_prefix.tail_proves_clause(entity, terms)
+            {
                 residual.push(predicates(clause));
             }
         }

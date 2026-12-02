@@ -87,6 +87,18 @@ pub(super) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
     };
     let index_value = if unit_only {
         quote! {
+            impl From<#ident> for ::ic_db::__private::KeyComponent {
+                fn from(value: #ident) -> Self {
+                    Self::unit_enum(<#ident as ::ic_db::Value>::definition(), value as u8)
+                }
+            }
+            impl TryFrom<::ic_db::__private::KeyComponent> for #ident {
+                type Error = ::ic_db::Error;
+                fn try_from(value: ::ic_db::__private::KeyComponent) -> Result<Self, ::ic_db::Error> {
+                    let ordinal = value.enum_ordinal(<Self as ::ic_db::Value>::definition())?;
+                    match ordinal { #(#reads,)* _ => Err(::ic_db::Error::Corrupt) }
+                }
+            }
             impl From<&#ident> for ::ic_db::IndexValue<'_> {
                 fn from(value: &#ident) -> Self {
                     Self::UnitEnum {
