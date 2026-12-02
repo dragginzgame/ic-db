@@ -89,10 +89,8 @@ pub(super) fn select<'a>(
             };
         }
     }
-    let single_row = entity
-        .primary_key
-        .iter()
-        .all(|name| fixed::value(entity, request, name).is_some());
+    let primary_fixed = &entity.primary_key[..fixed::primary_prefix(entity, request).count()];
+    let single_row = primary_fixed.len() == entity.primary_key.len();
     let primary_direction = request.primary_descending(entity);
     let direction = |index, fixed| {
         if single_row {
@@ -149,7 +147,15 @@ pub(super) fn select<'a>(
     let mut best: Option<(IndexPath<'_>, bool)> = None;
     for index in entity.indexes {
         let values = leading_equalities(entity, request, index);
-        if (primary_fits && values.is_empty() && index.filter.is_none())
+        // The row tree already covers a secondary prefix fixing only the
+        // same leading primary fields, without a separate owner lookup.
+        if (primary_fits
+            && index.filter.is_none()
+            && (values.is_empty()
+                || (entity.primary_key.len() > 1
+                    && index.fields[..values.len()]
+                        .iter()
+                        .all(|name| primary_fixed.contains(name)))))
             || !complete_membership(entity, index, index.fields, &values, request)
         {
             continue;
@@ -296,24 +302,21 @@ pub(super) fn select_filtered_path<'a>(
                 }),
         });
     }
-    let primary = (entity.primary_key.len() == 1)
-        .then(|| fixed::value(entity, request, entity.primary_key[0]))
-        .flatten();
-    if covers_keys(
-        entity,
-        request,
-        plan,
-        CoveragePath::Primary {
-            fixed: primary.is_some(),
-        },
-        &|field| primary.filter(|_| entity.primary_key == [field]),
-    ) {
+    let fixed = fixed::primary_prefix(entity, request).count();
+    let primary = &entity.primary_key[..fixed];
+    if covers_keys(entity, request, plan, CoveragePath::Primary, &|field| {
+        if primary.contains(&field) {
+            fixed::value(entity, request, field)
+        } else {
+            None
+        }
+    }) {
         return Ok(FilteredPath {
             index: None,
             keys_cover_predicates: true,
         });
     }
-    let exact_id = primary.is_some();
+    let exact_id = fixed == entity.primary_key.len();
     let can_probe = probe.is_some();
     let mut best = None;
     for index in entity.indexes {
@@ -386,7 +389,7 @@ pub(super) fn select_filtered_path<'a>(
 #[derive(Clone, Copy)]
 enum CoveragePath<'a> {
     Selected,
-    Primary { fixed: bool },
+    Primary,
     Candidate(&'a IndexPath<'a>),
 }
 
@@ -400,7 +403,7 @@ fn covers_keys<'a>(
 ) -> bool {
     let (index, fixed, prefix_len) = match path {
         CoveragePath::Selected => (plan.index, plan.fixed_components, plan.prefix.len()),
-        CoveragePath::Primary { fixed } => (None, usize::from(fixed), plan.prefix.len()),
+        CoveragePath::Primary => (None, 0, plan.prefix.len()),
         CoveragePath::Candidate(path) => (Some(path.index), path.fixed, path.prefix.len()),
     };
     request

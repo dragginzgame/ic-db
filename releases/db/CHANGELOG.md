@@ -1,5 +1,12 @@
 # IC DB changelog
 
+## [0.51.1] - Unreleased
+
+### ✨ Added
+
+- Primary keys and compound references now support up to four fields, matching secondary indexes. Queries seek on consecutive leading primary-key equalities. Existing scalar and two-field primary keys keep their storage identity.
+- Mounted callers can read an entity’s committed revision with `CanisterSession::revision::<E>()` to check whether a resumable scan needs revalidation. [#55 — Expose per-entity revision reads on CanisterSession](https://github.com/dragginzgame/ic-db/issues/55).
+
 ## [0.51.0] - 2026-12-02
 
 ### 🔄 Changed

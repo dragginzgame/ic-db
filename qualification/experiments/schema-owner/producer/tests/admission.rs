@@ -89,20 +89,31 @@ fn host_reopens_only_the_selected_canisters_allocations() {
             Database::create(memory, (store.schema)(), incarnation).map(DatabaseSession::new)
         })
         .unwrap();
+        let revisions = || {
+            [
+                db.revision::<User>().unwrap(),
+                db.revision::<Entry>().unwrap(),
+                db.revision::<AuditEvent>().unwrap(),
+            ]
+        };
         let events = db.query::<AuditEvent>();
         let mut batch = db.batch();
         batch.insert_input(User::insert().id(42)).unwrap();
         batch.insert(&Entry { id: 42 }).unwrap();
         assert!(db.get::<User>(42).unwrap().is_none());
+        assert_eq!(revisions(), [0, 0, 0]);
         assert_eq!(batch.commit_returning::<User>(42).unwrap().id, 42);
+        assert_eq!(revisions(), [1, 1, 0]);
         let mut refused = db.batch();
         refused.delete::<Entry>(42).unwrap();
         refused.insert(&User { id: 42 }).unwrap();
         assert!(matches!(refused.commit(), Err(ic_db::Error::Exists)));
+        assert_eq!(revisions(), [1, 1, 0]);
         let event = db
             .insert_input(AuditEvent::insert().id(42).revision(Revision(9)))
             .unwrap();
         assert_eq!(event.revision, Revision(9));
+        assert_eq!(revisions(), [1, 1, 1]);
         assert!(matches!(
             db.insert_input(AuditEvent::insert().id(42).revision(Revision(10))),
             Err(ic_db::Error::Exists)
@@ -206,6 +217,8 @@ fn host_reopens_only_the_selected_canisters_allocations() {
         Ok(ic_db::InsertOutcome::AlreadyPresent)
     ));
     db.clone().delete::<User>(42).unwrap();
+    assert_eq!(db.revision::<User>().unwrap(), 2);
+    assert_eq!(db.revision::<Entry>().unwrap(), 1);
     assert!(db.get::<User>(42).unwrap().is_none());
     let keys = [42, 1, 42];
     assert!(

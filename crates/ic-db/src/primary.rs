@@ -102,7 +102,7 @@ where
 pub mod sealed {
     pub trait Sealed {}
 }
-/// A supported scalar primary key or a schema-generated key over two required scalar fields.
+/// A supported scalar primary key or a schema-generated key over two to four required scalar fields.
 /// This sealed boundary keeps lookup/delete/page arguments typed to their entity.
 pub trait PrimaryKey: sealed::Sealed + Copy + Eq {
     /// Convert at the generated entity boundary.
@@ -230,7 +230,9 @@ fn exact_subaccount(bytes: &[u8]) -> Result<Option<Subaccount>, Error> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RowKey {
     Single(KeyComponent),
-    Pair(KeyComponent, KeyComponent),
+    Pair([KeyComponent; 2]),
+    Triple([KeyComponent; 3]),
+    Quad([KeyComponent; 4]),
 }
 
 impl RowKey {
@@ -242,22 +244,37 @@ impl RowKey {
         KeyComponent::decode(bytes, field).map(Self::Single)
     }
 
-    pub(crate) fn append_to(self, bytes: &mut Vec<u8>) {
-        let (first, second) = self.components();
-        first.index_value().append_component(false, bytes);
-        if let Some(second) = second {
-            second.index_value().append_component(false, bytes);
-        }
+    pub(crate) fn from_fields(
+        fields: &[&str],
+        mut component: impl FnMut(&str) -> Result<KeyComponent, Error>,
+    ) -> Result<Self, Error> {
+        Ok(match fields {
+            [a] => Self::Single(component(a)?),
+            [a, b] => Self::Pair([component(a)?, component(b)?]),
+            [a, b, c] => Self::Triple([component(a)?, component(b)?, component(c)?]),
+            [a, b, c, d] => {
+                Self::Quad([component(a)?, component(b)?, component(c)?, component(d)?])
+            }
+            _ => return Err(Error::Corrupt),
+        })
     }
 
-    pub(crate) fn components(self) -> (KeyComponent, Option<KeyComponent>) {
+    pub(crate) fn components(&self) -> &[KeyComponent] {
         match self {
-            Self::Single(value) => (value, None),
-            Self::Pair(first, second) => (first, Some(second)),
+            Self::Single(value) => std::slice::from_ref(value),
+            Self::Pair(parts) => parts,
+            Self::Triple(parts) => parts,
+            Self::Quad(parts) => parts,
         }
     }
 
-    pub(crate) fn encode(self) -> Vec<u8> {
+    pub(crate) fn append_to(&self, bytes: &mut Vec<u8>) {
+        for part in self.components() {
+            part.index_value().append_component(false, bytes);
+        }
+    }
+
+    pub(crate) fn encode(&self) -> Vec<u8> {
         let mut bytes = Vec::new();
         self.append_to(&mut bytes);
 

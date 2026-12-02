@@ -10,17 +10,37 @@ use ic_db::{Batch, QueryCursor};
     field(name="status",value(item(prim="Nat8")))))]
 pub(super) struct Link {}
 
-#[cfg(feature = "native-link")]
+#[cfg(all(feature = "native-link", not(feature = "quad-link")))]
 #[entity(store=crate::RecordsStore,pk(fields=["owner","peer"]),index(field="status"),
     fields(field(name="owner",value(item(prim="Nat32"))),field(name="peer",value(item(prim="Nat32"))),
     field(name="status",value(item(prim="Nat8")))))]
 pub(super) struct Link {}
 
-#[cfg(feature = "native-link")]
+#[cfg(all(feature = "native-link", not(feature = "quad-link")))]
 #[entity(store=crate::RecordsStore,pk(field="id"),index(fields=["owner","peer"],references(entity="Link")),
     fields(field(name="id",value(item(prim="Nat32"))),field(name="owner",value(item(prim="Nat32"))),
     field(name="peer",value(item(prim="Nat32")))))]
 pub(super) struct Receipt {}
+
+#[cfg(feature = "quad-link")]
+#[entity(store=crate::RecordsStore, pk(fields=["owner","region","bucket","peer"]), index(field="status"),
+    fields(field(name="owner",value(item(prim="Nat32"))),field(name="region",value(item(prim="Nat8"))),
+    field(name="bucket",value(item(prim="Nat8"))),field(name="peer",value(item(prim="Nat32"))),
+    field(name="status",value(item(prim="Nat8")))))]
+pub(super) struct Link {}
+
+#[cfg(feature = "quad-link")]
+#[entity(store=crate::RecordsStore,pk(field="id"),
+    index(fields=["owner","region","bucket","peer"],references(entity="Link")),
+    fields(field(name="id",value(item(prim="Nat32"))),field(name="owner",value(item(prim="Nat32"))),
+    field(name="region",value(item(prim="Nat8"))),field(name="bucket",value(item(prim="Nat8"))),
+    field(name="peer",value(item(prim="Nat32")))))]
+pub(super) struct Receipt {}
+
+#[cfg(feature = "quad-link")]
+fn region_bucket(peer: u32) -> (u8, u8) {
+    ((peer / 8) as u8, ((peer / 4) % 2) as u8)
+}
 
 #[cfg(not(feature = "native-link"))]
 #[entity(store=crate::RecordsStore,pk(field="id"),index(field="link"),
@@ -60,6 +80,11 @@ fn link_insert((first, count): (u32, u32)) -> u64 {
             let input = input.owner(owner).peer(peer);
             #[cfg(not(any(feature = "packed-link", feature = "native-link")))]
             let input = input.id(u64::from(ordinal) + 1).owner(owner).peer(peer);
+            #[cfg(feature = "quad-link")]
+            let input = {
+                let (region, bucket) = region_bucket(peer);
+                input.region(region).bucket(bucket)
+            };
             batch.insert_input(input).unwrap();
         }
         db.commit(batch).unwrap();
@@ -74,7 +99,14 @@ fn link_lookup((owner, peer): (u32, u32)) -> (Option<LinkValue>, u64) {
         #[cfg(all(feature = "packed-link", not(feature = "native-link")))]
         let row = db.get::<Link>(packed(owner, peer));
         #[cfg(feature = "native-link")]
-        let row = db.get::<Link>(LinkKey { owner, peer });
+        let row = db.get::<Link>(LinkKey {
+            owner,
+            peer,
+            #[cfg(feature = "quad-link")]
+            region: region_bucket(peer).0,
+            #[cfg(feature = "quad-link")]
+            bucket: region_bucket(peer).1,
+        });
         #[cfg(not(any(feature = "packed-link", feature = "native-link")))]
         let row = db.get_unique(&LinkByOwnerAndPeer { owner, peer });
         row.unwrap().as_ref().map(value)
@@ -94,7 +126,14 @@ fn link_page((owner, after): (u32, Option<Vec<u8>>)) -> (LinkPage, u64) {
         let query = db.query::<Link>().limit(5).after(cursor.as_ref());
         #[cfg(all(feature = "packed-link", not(feature = "native-link")))]
         let query = query.filter_between("id", packed(owner, 0), packed(owner, u32::MAX));
-        #[cfg(any(feature = "native-link", not(feature = "packed-link")))]
+        #[cfg(feature = "quad-link")]
+        let query = query
+            .eq("owner", owner)
+            .order_by(&["region", "bucket", "peer"]);
+        #[cfg(all(
+            not(feature = "quad-link"),
+            any(feature = "native-link", not(feature = "packed-link"))
+        ))]
         let query = query.eq("owner", owner).order_asc("peer");
         let page = query.fetch().unwrap();
         (
@@ -130,6 +169,10 @@ fn link_receipts(first: u32) -> u64 {
                 id,
                 owner: id % 8,
                 peer: id / 8,
+                #[cfg(feature = "quad-link")]
+                region: region_bucket(id / 8).0,
+                #[cfg(feature = "quad-link")]
+                bucket: region_bucket(id / 8).1,
             };
             #[cfg(all(feature = "packed-link", not(feature = "native-link")))]
             let row = Receipt {

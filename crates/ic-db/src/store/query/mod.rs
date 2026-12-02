@@ -851,12 +851,14 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// Restrict this query to the entity's primary key. Accepts a raw key or its entity-typed ID.
     #[must_use]
     pub fn by_id(self, id: impl Into<crate::Id<E>>) -> Self {
-        let (first, second) = id.into().key().into_row_key().components();
-        let query = self.eq(E::SCHEMA.primary_key[0], first.index_value());
-        match second {
-            Some(component) => query.eq(E::SCHEMA.primary_key[1], component.index_value()),
-            None => query,
-        }
+        let key = id.into().key().into_row_key();
+        E::SCHEMA
+            .primary_key
+            .iter()
+            .zip(key.components())
+            .fold(self, |query, (&field, part)| {
+                query.eq(field, part.index_value())
+            })
     }
 
     /// Require an exact field value. Equivalent to `filter(field, Comparison::Eq, value)`.

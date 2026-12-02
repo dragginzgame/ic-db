@@ -1,4 +1,4 @@
-//! Installed exact reads, bounded pages and storage for a two-column link identity.
+//! Installed exact reads, bounded pages and storage for scalar and composite link identities.
 mod artifact;
 mod wire_call;
 use ic_db_m0_rollback_driver::{instance, upgrade_stopped};
@@ -7,12 +7,12 @@ type LinkValue = (u32, u32, u8);
 type LinkPage = (Vec<LinkValue>, Option<Vec<u8>>);
 
 #[tokio::test]
-#[ignore = "requires the link-identity and packed-link qualification artifacts"]
+#[ignore = "requires the four link identity qualification artifacts"]
 async fn compare_link_identities() {
     let dir = std::path::PathBuf::from(std::env::var_os("IC_DB_LINK_DIR").unwrap());
     let pic = instance().await.unwrap();
     let mut baseline_exports = None;
-    for layout in ["link-identity", "packed-link", "native-link"] {
+    for layout in ["link-identity", "packed-link", "native-link", "quad-link"] {
         let (wasm, facts) =
             artifact::read(std::fs::File::open(dir.join(format!("{layout}.wasm"))).unwrap())
                 .unwrap();

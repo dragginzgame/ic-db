@@ -81,9 +81,9 @@ dependencies = [
 
 [[package]]
 name = "backon"
-version = "1.6.0"
+version = "1.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cffb0e931875b666fc4fcb20fee52e9bbd1ef836fd9e9e04ec21555f9f85f7ef"
+checksum = "aa51bf3329e243b4ceebb25fddaa797b3e2d225c733b215548ffd1fa99294d5d"
 dependencies = [
  "fastrand",
 ]
@@ -1237,9 +1237,9 @@ dependencies = [
 
 [[package]]
 name = "ic-wire"
-version = "0.34.4"
+version = "0.34.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a73bcc4b4b7c58ca2f8a6c7def04e7ec092104d66ea00aed57e83530be10151c"
+checksum = "4c62a6d6919166367fa10b9af92146cf7fd28915c2d714c55dc270a2ef98fac2"
 dependencies = [
  "bytemuck",
  "ic-platform-types",
@@ -1252,9 +1252,9 @@ dependencies = [
 
 [[package]]
 name = "ic-wire-derive"
-version = "0.34.4"
+version = "0.34.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2fcb514992dad7c50823e33c3d79e6fefda0b4f8dbbd3252a77cc871cfcf8bfa"
+checksum = "90b332e825407ec27ca8b29871cbc9c6a4557aeeed722bf7dcc2d65e788be157"
 dependencies = [
  "proc-macro2",
  "quote",

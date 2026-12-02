@@ -722,7 +722,7 @@ fn component_order_binds_the_manifest_and_invalid_pairs_refuse_at_admission() {
         &[][..],
         &["wallet", "wallet"],
         &["wallet", "absent"],
-        &["wallet", "project", "rank"],
+        &["wallet", "project", "rank", "project"],
     ] {
         assert!(matches!(schema(keys, false), Err(Error::InvalidSchema)));
     }
@@ -856,5 +856,209 @@ fn primary_reverse_prefix_distinguishes_adjacent_parents_and_surviving_pages() {
         })
         .unwrap()
         .is_some()
+    );
+}
+
+#[entity(
+    store = ic_db::testing::FixtureStore,
+    pk(fields = ["tenant", "group_id", "bucket"]),
+    fields(
+        field(name = "tenant", value(item(prim = "Nat32"))),
+        field(name = "group_id", value(item(prim = "Nat16"))),
+        field(name = "bucket", value(item(prim = "Nat8")))
+    )
+)]
+struct Bucket {}
+
+#[entity(
+    store = ic_db::testing::FixtureStore,
+    pk(fields = ["tenant", "group_id", "bucket", "part"]),
+    index(fields = ["tenant", "group_id", "bucket"], references(entity = "Bucket")),
+    fields(
+        field(name = "tenant", value(item(prim = "Nat32"))),
+        field(name = "group_id", value(item(prim = "Nat16"))),
+        field(name = "bucket", value(item(prim = "Nat8"))),
+        field(name = "part", value(item(prim = "Nat64")))
+    )
+)]
+struct Part {}
+
+#[entity(
+    store = ic_db::testing::FixtureStore,
+    pk(field = "id"),
+    index(fields = ["tenant", "group_id", "bucket", "part"], references(entity = "Part")),
+    fields(
+        field(name = "id", value(item(prim = "Nat64"))),
+        field(name = "tenant", value(item(prim = "Nat32"))),
+        field(name = "group_id", value(item(prim = "Nat16"))),
+        field(name = "bucket", value(item(prim = "Nat8"))),
+        field(name = "part", value(item(prim = "Nat64")))
+    )
+)]
+struct PartReceipt {}
+
+#[test]
+fn compound_reference_requires_the_entire_ordered_target_key() {
+    for primary_key in [
+        &["tenant", "group_id", "bucket"][..],
+        &["tenant", "group_id", "part", "bucket"],
+    ] {
+        let target = Box::leak(Box::new(ic_db::EntitySchema {
+            primary_key,
+            ..*Part::SCHEMA
+        }));
+        assert!(matches!(
+            Schema::new(&[Bucket::SCHEMA, target, PartReceipt::SCHEMA]),
+            Err(Error::InvalidSchema)
+        ));
+    }
+}
+
+#[test]
+fn wide_identity_seeks_contiguous_prefixes_and_preserves_complete_references() {
+    let runtime = host(VectorMemory::default());
+    let slot = StableKey::parse("test.db.v1").unwrap();
+    let schema = || Schema::new(&[Bucket::SCHEMA, Part::SCHEMA, PartReceipt::SCHEMA]).unwrap();
+    let mut db = Database::create(runtime.open_memory(&slot).unwrap(), schema(), [7; 16]).unwrap();
+    let mut batch = Batch::new();
+    for tenant in 0..2 {
+        for group_id in 0..2 {
+            for bucket in 0..2 {
+                batch
+                    .insert(&Bucket {
+                        tenant,
+                        group_id,
+                        bucket,
+                    })
+                    .unwrap();
+                for part in 0..2 {
+                    batch
+                        .insert(&Part {
+                            tenant,
+                            group_id,
+                            bucket,
+                            part,
+                        })
+                        .unwrap();
+                }
+            }
+        }
+    }
+    db.commit(batch).unwrap();
+    let key = PartKey {
+        tenant: 1,
+        group_id: 1,
+        bucket: 1,
+        part: 0,
+    };
+    let receipt = PartReceipt {
+        id: 42,
+        tenant: 1,
+        group_id: 1,
+        bucket: 1,
+        part: 0,
+    };
+    let mut batch = Batch::new();
+    batch.insert(&receipt).unwrap();
+    db.commit(batch).unwrap();
+    assert_eq!(
+        db.query::<Part>()
+            .by_id(key)
+            .work_limit(1)
+            .first()
+            .unwrap()
+            .unwrap()
+            .key(),
+        key
+    );
+    assert_eq!(db.get::<Part>(key).unwrap().unwrap().key(), key);
+    let parent = BucketKey {
+        tenant: 1,
+        group_id: 1,
+        bucket: 1,
+    };
+    let mut batch = Batch::new();
+    batch.delete::<Bucket>(parent).unwrap();
+    assert!(matches!(db.commit(batch), Err(Error::ReferenceViolation)));
+    let mut batch = Batch::new();
+    batch.delete::<Part>(key).unwrap();
+    assert!(matches!(db.commit(batch), Err(Error::ReferenceViolation)));
+    for depth in 1..=3 {
+        let mut q = db.query::<Part>().eq(Part::TENANT, 1_u32);
+        if depth >= 2 {
+            q = q.eq(Part::GROUP_ID, 1_u16);
+        }
+        if depth >= 3 {
+            q = q.eq(Part::BUCKET, 1_u8);
+        }
+        let expected = 1 << (4 - depth);
+        let page = q.fetch().unwrap();
+        assert_eq!((page.rows.len(), page.examined), (expected, expected));
+    }
+    let count = db
+        .query::<Part>()
+        .eq(Part::TENANT, 1_u32)
+        .eq(Part::GROUP_ID, 0_u16)
+        .count()
+        .unwrap();
+    assert_eq!((count.value, count.examined, count.fetched), (4, 4, 0));
+    let q = || {
+        db.query::<Part>()
+            .eq(Part::BUCKET, 1_u8)
+            .eq(Part::TENANT, 1_u32)
+            .eq(Part::GROUP_ID, 1_u16)
+            .order_desc(Part::PART)
+            .limit(1)
+    };
+    #[cfg(feature = "explain")]
+    {
+        let plan = q().explain().unwrap();
+        assert_eq!(plan.index, None);
+        assert_eq!(
+            plan.equality_prefix
+                .iter()
+                .map(|(f, _)| *f)
+                .collect::<Vec<_>>(),
+            Part::SCHEMA.primary_key[..3]
+        );
+        assert!(plan.residual.is_empty());
+    }
+    let page = q().fetch().unwrap();
+    assert_eq!(page.rows[0].part, 1);
+    let cursor = page.next.unwrap().to_bytes();
+    drop(db);
+    let db = Database::open(runtime.open_memory(&slot).unwrap(), schema()).unwrap();
+    let cursor = ic_db::QueryCursor::from_bytes(&cursor).unwrap();
+    let last = db
+        .query::<Part>()
+        .eq(Part::BUCKET, 1_u8)
+        .eq(Part::TENANT, 1_u32)
+        .eq(Part::GROUP_ID, 1_u16)
+        .order_desc(Part::PART)
+        .after(&cursor)
+        .fetch()
+        .unwrap();
+    assert_eq!(last.rows[0].key(), key);
+    assert_eq!(last.examined, 1);
+    assert!(last.next.is_none());
+    // Leaving a hole in the primary prefix must still return both groups.
+    assert_eq!(
+        db.query::<Part>()
+            .eq(Part::TENANT, 1_u32)
+            .eq(Part::BUCKET, 1_u8)
+            .fetch()
+            .unwrap()
+            .rows
+            .len(),
+        4
+    );
+    assert_eq!(
+        db.index_prefix::<PartReceipt>(
+            "tenant,group_id,bucket,part",
+            &[1_u32.into(), 1_u16.into(), 1_u8.into(), 0_u64.into()],
+            1
+        )
+        .unwrap(),
+        [receipt]
     );
 }

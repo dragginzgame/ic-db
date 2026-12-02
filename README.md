@@ -1058,13 +1058,13 @@ and page cursors use the exact Rust field type; references do not implicitly
 widen or change signedness. `SignedKey` and `WideKey` demonstrate Int128/U256
 primary keys and mutual references.
 
-For an association identified by two required fields, declare
+Primary and secondary keys support up to four fields. For an association identified by two required fields, declare
 `pk(fields = ["wallet", "project"])`. On an entity named `Membership` this
 generates `MembershipKey { wallet, project }`. Pass that key to
 `db.get::<Membership>(key)?`, `by_id`, bulk lookup, replacement selection or
 deletion. Inserts and replacements derive the same key from the row. A query
 such as `db.query::<Membership>().eq("wallet", wallet).order_asc("project")`
-can page the leading component. Both components must be supplied explicitly.
+pages one wallet in project order. Equality on any consecutive leading fields bounds the scan, regardless of the order in which you add those predicates. For a primary key such as `(wallet, project, collection)`, fixing wallet and project seeks directly to that project’s collections. Exact lookups require every component.
 
 To reference a membership, declare two required source fields of the matching
 types and `index(fields = ["wallet", "project"], references(entity = "Membership"))`.

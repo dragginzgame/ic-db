@@ -58,7 +58,25 @@ bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.tom
 
 ## Composite primary key investigation
 
-IC DB supports a scalar primary field or a pair of required primary fields. Choose the pair when it identifies the row throughout its lifetime. An independent scalar ID can retain its identity through a change to a compound unique key. [Implementation issue](https://github.com/dragginzgame/ic-db/issues/47)
+IC DB supports a scalar primary field or up to four required primary fields. Choose a compound key when it identifies the row throughout its lifetime. An independent scalar ID can retain its identity through a change to a compound unique key. [Implementation issue](https://github.com/dragginzgame/ic-db/issues/47)
+
+### Four-field primary keys and leading equality scans
+
+The installed fixture inserted 128 links and then 128 strongly referencing receipts. The pair uses `(owner, peer)`. The four-field layout adds two Nat8 fields derived from the peer and pages by owner in the same logical order. Both have one status index. The driver checked exact hits and misses, all four pages and cursor resumption across upgrade.
+
+| Measure | Two-field primary key | Four-field primary key |
+| --- | ---: | ---: |
+| Uncompressed Wasm bytes | 394,659 | 395,625 |
+| Insert 32 links, instructions (rows 33–64) | 9,265,262 | 9,561,978 |
+| Same insert, cycles | 16,259,916 | 16,556,632 |
+| Exact hit, instructions | 530,067 | 547,946 |
+| First five-row page, instructions | 680,046 | 753,647 |
+| Row and index entry bytes for 128 links | 6,144 | 7,168 |
+| Row and index entry bytes including 128 receipts | 12,032 | 13,568 |
+
+On the same workload the previously qualified two-field baseline used 388,598 Wasm bytes and 675,489 instructions for its first page. The current two-field build grew by 6,061 bytes and the page cost grew by 0.67%. Its second 32-row insert was within 0.04% of baseline.
+
+A separate engine regression uses all 16 combinations of four binary-valued fields. Fixing one, two and three leading fields examines exactly eight, four and two entries respectively. A count fixing the first two examines four entries with zero row fetches. Skipping the second field leaves later equalities as row filters.
 
 ### Installed native composite layout
 
@@ -77,6 +95,57 @@ The same PocketIC driver inserted 128 associations keyed by two Nat32 values, re
 | Uncompressed Wasm / code-section bytes | 381,151 / 355,262 | 380,680 / 354,855 |
 
 Each call opens the store. Byte counts sum the occupied keys and values, excluding tree overhead and reserved pages. The Wasm comparison is between matched layouts built with the new engine and identical exports. Wider natural keys increase the owner bytes carried by other indexes. These measurements apply to the eight-byte pair.
+
+### Three-column primary-key experiment (2026-12-02)
+
+An isolated prototype at `9ab606fa` added an inline three-component row identity
+and a scan bound for partially fixed primary keys. The comparison used installed
+PocketIC canisters, 256 rows interleaved across 8 owners, 4 projects per owner
+and 8 items per project, eight update batches of 32, and one additional
+nonunique status index on both layouts. The baseline used a deterministic
+16-byte ULID and a unique ordered index over the three natural fields. The ULID
+was derived from the fixture ordinal, so the baseline incurs no entropy cost.
+The candidate used those fields directly as the primary key. Narrow fields were
+three Nat32s (12 encoded key bytes). Wide fields were a 29-byte Principal and
+two ULIDs (62 encoded key bytes). Both fixtures opened the store on every call.
+Each logical listing used pages of five, verified every row and its order, and
+resumed after a stopped canister upgrade between the first and second page.
+
+| Measurement (baseline → native triple) | Narrow key | Wide key |
+| --- | ---: | ---: |
+| Instructions, all 256 inserts | 145,612,466 → 83,656,246 | 164,774,409 → 113,740,351 |
+| Charged cycles, all 256 inserts | 201,575,088 → 139,618,836 | 220,737,431 → 169,703,229 |
+| First 32 inserts, instructions | 12,238,618 → 7,536,436 | 13,321,954 → 9,465,111 |
+| Next 32 inserts, instructions | 16,499,744 → 9,850,103 | 18,437,710 → 13,049,149 |
+| Exact hit, instructions | 840,920 → 552,368 | 964,551 → 776,214 |
+| Exact miss, instructions | 747,076 → 551,352 | 863,384 → 770,106 |
+| First page by owner, instructions | 1,232,586 → 717,638 | 1,310,515 → 1,005,620 |
+| First page by owner and project, instructions | 1,232,910 → 766,478 | 1,401,966 → 1,071,764 |
+| Occupied row and index key/value bytes | 34,048 → 17,408 | 60,416 → 69,376 |
+| First continuation, bytes | 55 → 51 | 105 → 101 |
+
+The wide triple wrote faster even though its encoded storage grew by 35 bytes
+per row. Each nonunique status entry carries the primary key twice, once as
+the suffix and once as the owner value. Substituting a 62-byte key for a
+16-byte ULID costs 92 bytes per status entry. Subtracting those entries from
+the measured totals gives a saving of 57 bytes per row for the wide layout
+without that index. These are occupied bytes, excluding allocator overhead.
+
+Raising the arity alone used only the first component to narrow a partial-key
+scan. In the wide workload, the first page restricted by owner and project
+examined 21 rows for five results and cost 1,530,715 instructions. Keeping
+the full contiguous equality prefix examined five and cost 1,071,764.
+Across both pages, this reduced candidates from 32 to eight. The one-component
+prefix scanned exactly its 32 results across the complete listing.
+
+To isolate the cost to existing applications, the same surrogate fixtures were
+also built and run on the candidate engine. Their uncompressed modules grew
+by 2,141 bytes (narrow) and 2,156 bytes (wide). The existing two-column
+qualification fixture grew from 388,598 to 390,769 bytes. Its second 32-row
+insert increased from 9,268,170 to 9,286,651 instructions and its first page
+from 675,489 to 677,022. The control also verified its incoming references.
+Three-column incoming references, four-column keys and production compatibility
+were outside this prototype. The baseline release in this comparison admitted up to two primary fields.
 
 ### Check against a consumer schema
 
@@ -120,7 +189,7 @@ From the repository root:
 ```sh
 out="$PWD/qualification/target/evidence/link-identity"
 mkdir -p "$out"
-for layout in link-identity packed-link native-link; do
+for layout in link-identity packed-link native-link quad-link; do
   cargo build --manifest-path qualification/Cargo.toml --locked -p ic-db-records-benchmark-canister --features "$layout" --target wasm32-unknown-unknown --release || exit 1
   cp qualification/target/wasm32-unknown-unknown/release/ic_db_records_benchmark_canister.wasm "$out/$layout.wasm"
 done

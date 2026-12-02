@@ -1179,6 +1179,7 @@ fn composite_key_declarations_reject_ambiguous_and_unsupplied_identity() {
     for key in [
         quote!(pk(fields = [])),
         quote!(pk(fields = ["a", "a"])),
+        quote!(pk(fields = ["a", "b", "a"])),
         quote!(pk(fields = ["a", "missing"])),
         quote!(pk(fields = ["b", "c"])),
         quote!(pk(fields = ["a", "b"], auto_increment)),
@@ -1193,6 +1194,37 @@ fn composite_key_declarations_reject_ambiguous_and_unsupplied_identity() {
             )
             .is_err()
         );
+    }
+}
+
+#[test]
+fn primary_and_secondary_keys_share_the_four_field_limit() {
+    let fields = quote!(fields(
+        field(name = "a", value(item(prim = "Nat8"))),
+        field(name = "b", value(item(prim = "Nat8"))),
+        field(name = "c", value(item(prim = "Nat8"))),
+        field(name = "d", value(item(prim = "Nat8"))),
+        field(name = "e", value(item(prim = "Nat8")))
+    ));
+    for (names, accepted) in [
+        (quote!(["a", "b", "c", "d"]), true),
+        (quote!(["a", "b", "c", "d", "e"]), false),
+    ] {
+        for keys in [
+            quote!(pk(fields=#names)),
+            quote!(pk(field="e"),index(fields=#names)),
+        ] {
+            assert_eq!(
+                expand(
+                    quote!(#keys,#fields),
+                    quote!(
+                        struct Row {}
+                    )
+                )
+                .is_ok(),
+                accepted
+            );
+        }
     }
 }
 

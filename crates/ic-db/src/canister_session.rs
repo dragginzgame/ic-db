@@ -107,6 +107,13 @@ impl<C: CompiledCanister> CanisterSession<C> {
         self.session::<E::Store>().query()
     }
 
+    /// Read the committed revision of an entity in its declared store.
+    /// # Errors
+    /// Propagates read-borrow errors and [revision](crate::Database::revision) errors.
+    pub fn revision<E: Entity<Store: MountedStore<Canister = C>>>(&self) -> Result<u64, Error> {
+        self.session::<E::Store>().read()?.revision::<E>()
+    }
+
     /// Read an entity by its primary key.
     /// # Errors
     /// Propagates the owning store's lookup errors.

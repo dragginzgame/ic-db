@@ -459,16 +459,17 @@ pub(super) fn bounds(
         .index
         .is_none_or(|index| !index.unique && plan.fixed_components == index.fields.len());
     if owner_follows && !request.predicates.is_empty() {
-        exact = entity.primary_key.iter().all(|name| {
-            if let Some(value) = super::fixed::value(entity, request, name) {
-                value.append_component(false, &mut first_key);
-                true
-            } else {
-                false
-            }
-        }) && first_key.len() <= crate::MAX_INDEX_KEY_BYTES;
-        if !exact {
-            first_key.truncate(plan.prefix.len());
+        let mut fixed = 0;
+        for (_, value) in super::fixed::primary_prefix(entity, request) {
+            value.append_component(false, &mut first_key);
+            fixed += 1;
+        }
+        exact = fixed == entity.primary_key.len();
+        // All preceding equalities form a contiguous physical prefix, even
+        // when a later primary component is unconstrained. No valid physical
+        // entry can begin with an over-limit prefix.
+        if first_key.len() > crate::MAX_INDEX_KEY_BYTES {
+            return Ok(None);
         }
     }
     let mut lower = Endpoint {

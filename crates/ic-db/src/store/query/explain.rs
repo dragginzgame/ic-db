@@ -33,7 +33,7 @@ pub struct QueryPlan<'a> {
     pub union_indexes: Vec<&'static str>,
     /// Single secondary access path, when selected. For a merge, see `union_indexes`.
     pub index: Option<&'static str>,
-    /// Leading secondary index fields fixed by the query, in physical order.
+    /// Leading key fields fixed by the query, in physical order.
     pub equality_prefix: Vec<(&'static str, IndexValue<'a>)>,
     /// Clauses used to bound the next key component. A disjunction can also
     /// remain residual when the range spans gaps between its alternatives.
@@ -94,6 +94,16 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
                 })
                 .collect::<Vec<_>>()
         };
+        let mut equality_prefix = Vec::new();
+        if let Some(index) = plan.index {
+            for &field in &index.fields[..plan.fixed_components] {
+                let value = order::fixed_prefix_value(entity, request, &plan, field)
+                    .ok_or(Error::InvalidQuery)?;
+                equality_prefix.push((field, value));
+            }
+        } else {
+            equality_prefix.extend(super::fixed::primary_prefix(entity, request));
+        }
         let mut range_predicates = Vec::new();
         let mut residual = Vec::new();
         for (clause, terms) in request.clauses().zip(plan.clauses()) {
@@ -105,17 +115,14 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
                 (plan.index, plan.fixed_components, plan.prefix.len()),
                 clause,
                 terms,
-                &|name| order::fixed_prefix_value(entity, request, &plan, name),
+                &|name| {
+                    equality_prefix
+                        .iter()
+                        .find(|(field, _)| *field == name)
+                        .map(|(_, value)| *value)
+                },
             ) {
                 residual.push(predicates(clause));
-            }
-        }
-        let mut equality_prefix = Vec::new();
-        if let Some(index) = plan.index {
-            for &field in &index.fields[..plan.fixed_components] {
-                let value = order::fixed_prefix_value(entity, request, &plan, field)
-                    .ok_or(Error::InvalidQuery)?;
-                equality_prefix.push((field, value));
             }
         }
         Ok(QueryPlan {

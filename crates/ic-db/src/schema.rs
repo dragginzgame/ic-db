@@ -406,37 +406,27 @@ impl EntitySchema {
     }
 
     pub(crate) fn row_identity(&self, values: &[IndexValue<'_>]) -> Result<RowKey, Error> {
-        let component = |name| {
+        RowKey::from_fields(self.primary_key, |name| {
             crate::primary::KeyComponent::from_index(
                 values[self.field_position(name).ok_or(Error::Corrupt)?],
             )
-        };
-        match self.primary_key {
-            [one] => Ok(RowKey::Single(component(one)?)),
-            [a, b] => Ok(RowKey::Pair(component(a)?, component(b)?)),
-            _ => Err(Error::Corrupt),
-        }
+        })
     }
 
-    pub(crate) fn decode_key(&self, bytes: &[u8]) -> Result<RowKey, Error> {
-        use crate::primary::KeyComponent;
-        let first = self.leading_key_type()?;
-        match self.primary_key {
-            [_] => RowKey::decode(bytes, first),
-            [_, tail] => {
-                let mut remaining = bytes;
-                crate::key::consume(&mut remaining, first)?;
-                let leading = &bytes[..bytes.len() - remaining.len()];
-                Ok(RowKey::Pair(
-                    KeyComponent::decode(leading, first)?,
-                    KeyComponent::decode(
-                        remaining,
-                        self.field_by_name(tail).ok_or(Error::Corrupt)?.value,
-                    )?,
-                ))
-            }
-            _ => Err(Error::Corrupt),
+    pub(crate) fn decode_key(&self, mut remaining: &[u8]) -> Result<RowKey, Error> {
+        if self.primary_key.len() == 1 {
+            return RowKey::decode(remaining, self.leading_key_type()?);
         }
+        let key = RowKey::from_fields(self.primary_key, |name| {
+            let field = self.field_by_name(name).ok_or(Error::Corrupt)?.value;
+            let start = remaining;
+            crate::key::consume(&mut remaining, field)?;
+            crate::primary::KeyComponent::decode(&start[..start.len() - remaining.len()], field)
+        })?;
+        if !remaining.is_empty() {
+            return Err(Error::Corrupt);
+        }
+        Ok(key)
     }
 
     pub(crate) fn key_fields(&self) -> u32 {
@@ -637,8 +627,12 @@ impl Schema {
                 || !(1..=crate::codec::MAX_ROW_BYTES).contains(&entity.max_row_bytes)
                 || entity.fields.len() > MAX_FIELDS
                 || entity.indexes.len() > 8
-                || !(1..=2).contains(&entity.primary_key.len())
-                || entity.primary_key.first() == entity.primary_key.get(1)
+                || !(1..=4).contains(&entity.primary_key.len())
+                || entity
+                    .primary_key
+                    .iter()
+                    .enumerate()
+                    .any(|(i, name)| entity.primary_key[..i].contains(name))
                 || entity.primary_key.iter().any(|name| {
                     !entity.field_by_name(name).is_some_and(|f| {
                         !f.optional && crate::primary::KeyComponent::supports(f.value)
@@ -753,9 +747,15 @@ impl Schema {
                     }
                 }
             }
-            // Zero is outside the scalar name-length domain and introduces exactly two names.
-            if entity.primary_key.len() > 1 {
-                bytes.extend(0u32.to_le_bytes());
+            // Preserve scalar and pair fingerprints. Wider keys use an explicit arity
+            // after a sentinel outside the field-name length domain.
+            match entity.primary_key.len() {
+                2 => bytes.extend(0u32.to_le_bytes()),
+                n @ (3 | 4) => {
+                    bytes.extend(u32::MAX.to_le_bytes());
+                    bytes.push(n as u8);
+                }
+                _ => {}
             }
             for name_part in entity.primary_key {
                 name(&mut bytes, name_part)?;
@@ -767,8 +767,8 @@ impl Schema {
                         .iter()
                         .find(|e| e.name == name)
                         .ok_or(Error::InvalidSchema)?;
-                    if target.primary_key.len() != 2
-                        || index.fields.len() != 2
+                    if index.fields.len() < 2
+                        || index.fields.len() != target.primary_key.len()
                         || index.filter.is_some()
                         || index.present_only
                         || !index

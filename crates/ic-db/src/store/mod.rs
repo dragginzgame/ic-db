@@ -142,7 +142,7 @@ fn collect_references(
     for field in entity.fields {
         if let Some(reference) = field.reference {
             let Some(reverse_index) = reference.index else {
-                required.insert((reference.entity, RowKey::Single(info.key.components().0)));
+                required.insert((reference.entity, RowKey::Single(info.key.components()[0])));
                 continue;
             };
             if matches!(field.value, FieldType::List { .. }) {
@@ -246,7 +246,7 @@ enum CommitMode<'a> {
 }
 struct ReturningRow<'a> {
     entity: u32,
-    key: RowKey,
+    key: &'a RowKey,
     decode: &'a mut dyn FnMut(&[u8]) -> Result<(), Error>,
 }
 
@@ -884,7 +884,7 @@ impl<M: Memory> Database<M> {
             let mut row = None;
             let selected = ReturningRow {
                 entity: E::SCHEMA.id,
-                key: key.into().key().into_row_key(),
+                key: &key.into().key().into_row_key(),
                 decode: &mut |bytes| {
                     row = Some(E::decode(bytes)?);
                     Ok(())
@@ -1038,7 +1038,7 @@ impl<M: Memory> Database<M> {
             if let Kind::Put(_, bytes, _) = &mutation.kind
                 && let CommitMode::Returning(selected) = &mut mode
                 && selected.entity == mutation.entity.id
-                && selected.key == mutation.key()
+                && *selected.key == mutation.key()
             {
                 (selected.decode)(bytes)?;
                 mode = CommitMode::Ordinary;
