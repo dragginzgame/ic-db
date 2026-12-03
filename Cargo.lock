@@ -1773,7 +1773,7 @@ dependencies = [
 
 [[package]]
 name = "ic-db-explorer"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "axum",
  "clap",
@@ -1789,7 +1789,7 @@ dependencies = [
 
 [[package]]
 name = "ic-db-explorer-desktop"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "clap",
  "tauri",
