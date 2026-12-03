@@ -558,11 +558,15 @@ fn named_list_reuses_its_bound_and_scalar_wrappers_keep_identity_after_reopen() 
         .unwrap();
     assert_eq!(matches.rows, [row.clone()]);
     assert_eq!(
-        db.query::<Event>().fetch_as::<StartOnly>().unwrap().rows,
+        db.query::<Event>()
+            .select_as::<StartOnly>()
+            .fetch()
+            .unwrap()
+            .rows,
         [StartOnly { started: at(-3) }]
     );
     assert!(matches!(
-        db.query::<Event>().fetch_as::<WrongClock>(),
+        db.query::<Event>().select_as::<WrongClock>().fetch(),
         Err(Error::InvalidQuery)
     ));
     // Both fields store timestamps. Only the StartedAt field is a valid

@@ -45,5 +45,6 @@ pub use ic_db_cli::{
     ComparisonFilter, ConsolePage, DisplayPage, EntityFilters, EntityView, FieldRange, FieldView,
     FilterComparison, FixtureGroupOrder, GroupBounds, IndexView, MigrationAction, PayloadFilters,
     QueryOptions, QueryRequest, ReferenceView, RetainedPhase, RetainedProgress, RetainedResume,
-    RetainedSelection, RowFilters, SchemaResponse, Status, TypeMemberView, TypeView, lowercase_hex,
+    RetainedSelection, RowFilters, RowMode, SchemaResponse, Status, TypeMemberView, TypeView,
+    lowercase_hex,
 };

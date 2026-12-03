@@ -435,9 +435,12 @@ fn run_count<E: Entity>(
         CountAction::Start | CountAction::StartGrouped => {
             let expires = now + ic_db::Duration::from_millis(3_600_000);
             let handle = if matches!(action, CountAction::StartGrouped) {
-                query.start_group_count::<ParentKey>(jobs, now, expires)?
+                query
+                    .retained()
+                    .group_count::<ParentKey>()
+                    .start(jobs, now, expires)?
             } else {
-                query.start_count(jobs, now, expires)?
+                query.retained().count().start(jobs, now, expires)?
             };
 
             Ok(CountReply::Started(handle.to_bytes()))
@@ -446,7 +449,9 @@ fn run_count<E: Entity>(
             let handle = JobHandle::from_bytes(&bytes)?;
             let step = query
                 .work_limit(usize::from(work))
-                .resume_count(jobs, &handle, sequence, now)?;
+                .retained()
+                .count()
+                .resume(jobs, &handle, sequence, now)?;
             let outcome = match step.outcome {
                 JobOutcome::Running => CountOutcome::Running,
                 JobOutcome::Complete(value) => CountOutcome::Complete(value),
@@ -460,7 +465,9 @@ fn run_count<E: Entity>(
             let handle = JobHandle::from_bytes(&bytes)?;
             let step = query
                 .work_limit(usize::from(work))
-                .resume_group_count::<ParentKey>(jobs, &handle, sequence, now)?;
+                .retained()
+                .group_count::<ParentKey>()
+                .resume(jobs, &handle, sequence, now)?;
             let outcome = match step.outcome {
                 JobOutcome::Running => CountOutcome::Running,
                 JobOutcome::Complete(page) => CountOutcome::Groups(

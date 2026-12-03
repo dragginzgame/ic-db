@@ -63,7 +63,7 @@ fn control(
 
     match operation {
         0 => {
-            let handle = query.start_count(
+            let handle = query.retained().count().start(
                 &mut jobs,
                 Timestamp::from_millis(0),
                 Timestamp::from_millis(100),
@@ -73,8 +73,12 @@ fn control(
         }
         1 => {
             let handle = JobHandle::from_bytes(bytes)?;
-            let step =
-                query.resume_count(&mut jobs, &handle, sequence, Timestamp::from_millis(1))?;
+            let step = query.retained().count().resume(
+                &mut jobs,
+                &handle,
+                sequence,
+                Timestamp::from_millis(1),
+            )?;
             let count = match step.outcome {
                 JobOutcome::Complete(count) => Some(count),
                 JobOutcome::Running => None,

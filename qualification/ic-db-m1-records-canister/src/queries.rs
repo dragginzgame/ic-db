@@ -307,7 +307,7 @@ fn fluent_binary_projection(
     let start = counter();
     let query = db.query::<BinaryObject>().eq(BinaryObject::ID, 1_u64);
     let (rows, bytes) = if projected {
-        let page = query.fetch_as::<IdOnly>().unwrap();
+        let page = query.select_as::<IdOnly>().fetch().unwrap();
 
         (
             page.rows.into_iter().map(|row| row.id).collect(),
@@ -402,7 +402,8 @@ fn text_match(
         .test_output_limit(bytes as usize)
         .after(cursor.as_ref());
     let page = query
-        .fetch_as::<NoteOnly>()
+        .select_as::<NoteOnly>()
+        .fetch()
         .map_err(|error| query_error(&error))?;
 
     Ok((
@@ -445,11 +446,11 @@ fn read(
         query = query.order_asc(Entry::CATEGORY);
     }
     if descending {
-        query = query.descending();
+        query = query.reverse_order();
     }
     let query = query.after(cursor.as_ref());
     let page = if !matches!(shape, Shape::Entity) {
-        query.fetch_as::<Summary>()
+        query.select_as::<Summary>().fetch()
     } else {
         query.fetch().map(|page| ic_db::QueryPage {
             rows: page
@@ -489,12 +490,13 @@ fn fetch_ids<'a, E: Entity>(
     cursor: Option<&'a QueryCursor>,
 ) -> Result<IdPage, u8> {
     if descending {
-        query = query.descending();
+        query = query.reverse_order();
     }
 
     query
         .after(cursor)
-        .fetch_as::<IdOnly>()
+        .select_as::<IdOnly>()
+        .fetch()
         .map(id_page)
         .map_err(|error| query_error(&error))
 }

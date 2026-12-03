@@ -8,6 +8,10 @@ use crate::{
 };
 use ic_db::Comparison;
 use ic_db::design::prelude::*;
+use ic_db_cli::selector::{
+    FixtureSelect::{self, Grouped, Rows, Scalar},
+    Operation::*,
+};
 
 ///
 /// Payload
@@ -62,41 +66,40 @@ pub(super) fn filter<'a, E: Entity>(
     Ok(query)
 }
 
-pub(super) fn execute(query: Query<'_, BinaryObject>, select: &str) -> Result<Page, String> {
-    match select {
-        "payload" => query
-            .fetch_as::<Payload>()
+pub(super) fn execute(
+    query: Query<'_, BinaryObject>,
+    select: &FixtureSelect,
+    top: Option<usize>,
+) -> Result<Page, String> {
+    match select.as_ref() {
+        Rows("payload") => super::read_record::<_, Payload>(query, top)
             .map(|p| display(p, &["payload"], |r| vec![hex(&r.payload)])),
-        "optional" => query
-            .fetch_as::<Optional>()
+        Rows("optional") => super::read_record::<_, Optional>(query, top)
             .map(|p| display(p, &["optional"], |r| vec![optional_hex(r.optional)])),
-        "min:payload" | "max:payload" => {
-            extremum(query, select == "max:payload", "payload", |r: Payload| {
-                hex(&r.payload)
+        Scalar(op @ (Min | Max), Some("payload")) => {
+            extremum(query, op == Max, "payload", |r: Payload| hex(&r.payload))
+        }
+        Scalar(op @ (Min | Max), Some("optional")) => {
+            extremum(query, op == Max, "optional", |r: Optional| {
+                optional_hex(r.optional)
             })
         }
-        "min:optional" | "max:optional" => extremum(
-            query,
-            select == "max:optional",
-            "optional",
-            |r: Optional| optional_hex(r.optional),
-        ),
-        "distinct-count:payload" => query
+        Scalar(DistinctCount, Some("payload")) => query
             .count_distinct::<Payload>()
             .map(|r| display_scalar(r, "count")),
-        "distinct-count:optional" => query
+        Scalar(DistinctCount, Some("optional")) => query
             .count_distinct::<Optional>()
             .map(|r| display_scalar(r, "count")),
-        "payload,count" => query
+        Grouped("payload", Count, None) => query
             .group_count::<Payload>()
             .map(|r| display_groups(r, "payload", |k| hex(&k.payload))),
-        "payload,count:optional" => query
+        Grouped("payload", Count, Some("optional")) => query
             .group_count_field::<Payload>("optional")
             .map(|r| display_groups(r, "payload", |k| hex(&k.payload))),
-        "optional,count" => query
+        Grouped("optional", Count, None) => query
             .group_count::<Optional>()
             .map(|r| display_groups(r, "optional", |k| optional_hex(k.optional))),
-        "optional,count:optional" => query
+        Grouped("optional", Count, Some("optional")) => query
             .group_count_field::<Optional>("optional")
             .map(|r| display_groups(r, "optional", |k| optional_hex(k.optional))),
         _ => return Err("unsupported projection or aggregate".into()),

@@ -126,7 +126,7 @@ fn listing((mode, sparse, after): (u8, bool, Option<Vec<u8>>)) -> Reply {
             })
         }
         (Some("named"), _) | (Some("records" | "with-scalar" | "all"), 1) => {
-            finish(query.fetch_as::<IdOnly>().unwrap(), start, |r| {
+            finish(query.select_as::<IdOnly>().fetch().unwrap(), start, |r| {
                 row(r.id, None)
             })
         }

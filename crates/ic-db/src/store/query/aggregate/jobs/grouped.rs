@@ -2,11 +2,7 @@
 
 use super::{
     super::super::Plan,
-    super::{
-        Accumulator, Completed, GroupCount, GroupOrder, GroupSummaryPage, GroupValue, Groups,
-        Query, Reducer, ReductionPlan, decode_group_count, decode_group_value,
-        numeric::{Operation, decode_summary},
-    },
+    super::{Accumulator, Completed, GroupOrder, Groups, Query, Reducer, ReductionPlan},
     AggregateJobs, CountInput, GroupPage, JobHandle, JobStep, ResumePoint, field_binding, pages,
     prepare, start,
 };
@@ -22,253 +18,15 @@ pub(super) struct GroupJob<'a> {
 }
 
 impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
-    /// Retain grouped row counts without scanning input. K is the same exact key
-    /// record as synchronous `group_count`. Group predicates, order and output
-    /// row limit bind the job; work/output-byte allowances may change on resume.
-    /// Keep at most 32 groups and the complete job frame within 16 KiB,
-    /// including progress and encoded key records. No spill or partial output.
-    /// # Errors
-    /// Refuses group/query admission, invalid expiry or occupied job capacity.
-    /// # Panics
-    /// Supplier mutation failures trap the enclosing message.
-    pub fn start_group_count<K: Value>(
-        self,
-        jobs: &mut AggregateJobs<M>,
-        now: Timestamp,
-        expires: Timestamp,
-    ) -> Result<JobHandle, Error> {
-        observe!(start, {
-            self.start_group_count_job::<K>(jobs, now, expires, CountInput::Rows)
-        })
-    }
-
-    /// Retain present-field counts per exact key record. Any top-level stored field
-    /// is accepted; empty values count. Groups containing only absent values remain
-    /// with count zero. Uses `start_group_count`'s bounds and selection binding.
-    /// # Errors
-    /// Refuses unknown fields and ordinary grouped-count admission failures.
-    /// # Panics
-    /// Supplier mutation failures trap the enclosing message.
-    pub fn start_group_count_field<K: Value>(
-        self,
-        field: &str,
-        jobs: &mut AggregateJobs<M>,
-        now: Timestamp,
-        expires: Timestamp,
-    ) -> Result<JobHandle, Error> {
-        observe!(start, {
-            self.start_group_count_job::<K>(jobs, now, expires, CountInput::Field(field))
-        })
-    }
-
-    pub(super) fn start_group_count_job<K: Value>(
-        self,
-        jobs: &mut AggregateJobs<M>,
-        now: Timestamp,
-        expires: Timestamp,
+    pub(super) fn group_count_job<K: Value>(
+        &self,
         input: CountInput<'_>,
-    ) -> Result<JobHandle, Error> {
-        self.request.groups.admit_start_page()?;
-        let job = self.group_count_job::<K>(input)?;
-        self.start_group_job(jobs, now, expires, job)
-    }
-
-    /// Advance grouped counts with scalar jobs' revision/retry/work/expiry contract.
-    /// Empty input completes as an empty vector; absent keys form their own group.
-    /// Finalize all input before filtering, ordering and selecting completed groups.
-    /// Use `group_page` to page completed output; otherwise all selected groups must fit.
-    /// # Errors
-    /// Refuses mismatched queries/keys/selection, cardinality or the 16 KiB job
-    /// frame. Group/output bounds apply before saving; a refusal preserves prior
-    /// progress. `limit` never limits input or relaxes retained-state bounds.
-    /// # Panics
-    /// Supplier mutation failures trap the enclosing message.
-    pub fn resume_group_count<K: Value>(
-        self,
-        jobs: &mut AggregateJobs<M>,
-        handle: &JobHandle,
-        sequence: u64,
-        now: Timestamp,
-    ) -> Result<JobStep<GroupPage<GroupCount<K>>>, Error> {
-        observe!(resume, {
-            self.resume_group_count_job::<K>(
-                jobs,
-                handle,
-                ResumePoint { sequence, now },
-                CountInput::Rows,
-            )
-        })
-    }
-
-    /// Advance grouped present-field counts with `resume_group_count`'s lifecycle.
-    /// Finish all input before selection; zero-count groups are retained. The field
-    /// binds the job, including required fields whose count equals the row count.
-    /// # Errors
-    /// Refuses changed fields, row-count jobs and ordinary grouped-count failures.
-    /// # Panics
-    /// Supplier mutation failures trap the enclosing message.
-    pub fn resume_group_count_field<K: Value>(
-        self,
-        field: &str,
-        jobs: &mut AggregateJobs<M>,
-        handle: &JobHandle,
-        sequence: u64,
-        now: Timestamp,
-    ) -> Result<JobStep<GroupPage<GroupCount<K>>>, Error> {
-        observe!(resume, {
-            self.resume_group_count_job::<K>(
-                jobs,
-                handle,
-                ResumePoint { sequence, now },
-                CountInput::Field(field),
-            )
-        })
-    }
-
-    pub(super) fn resume_group_count_job<K: Value>(
-        self,
-        jobs: &mut AggregateJobs<M>,
-        handle: &JobHandle,
-        point: ResumePoint,
-        input: CountInput<'_>,
-    ) -> Result<JobStep<GroupPage<GroupCount<K>>>, Error> {
-        let job = self.group_count_job::<K>(input)?;
-
-        self.resume_groups(jobs, handle, point, job, decode_group_count)
-    }
-
-    fn group_count_job<K: Value>(&self, input: CountInput<'_>) -> Result<GroupJob<'a>, Error> {
+    ) -> Result<GroupJob<'a>, Error> {
         let ReductionPlan { plan, reducer } = self.group_count_plan::<K>(input)?;
         self.retained_groups(plan, reducer, None, input.field())
     }
 
-    /// Retain grouped integer, Decimal or finite float sums with `group_sum`'s exact result types.
-    /// Uses grouped counts' 32-group/16 KiB frame, revision and expiry bounds.
-    /// Key/result types, operation and completed-group selection bind the job.
-    /// # Errors
-    /// Refuses invalid query/result shapes, expiry or exhausted job capacity.
-    /// # Panics
-    /// Supplier mutation failures trap the enclosing message.
-    pub fn start_group_sum<K: Value, R: Value>(
-        self,
-        jobs: &mut AggregateJobs<M>,
-        now: Timestamp,
-        expires: Timestamp,
-    ) -> Result<JobHandle, Error> {
-        observe!(start, {
-            let admitted = self.numeric_plan::<R>(Some(K::definition()), Operation::Sum)?;
-
-            self.start_group_value(jobs, now, expires, admitted)
-        })
-    }
-
-    /// Advance grouped sums; all-absent groups have `None`, present zero is a value.
-    /// Finish every group before filtering/order/limit. Overflow in an excluded
-    /// group still refuses. Output and frame refusals preserve the saved checkpoint.
-    /// Returns a GroupPage; use `group_page` to page the completed selected groups.
-    /// # Errors
-    /// Grouped-count resume failures and `group_sum` arithmetic/result errors apply.
-    /// # Panics
-    /// Supplier mutation failures trap the enclosing message.
-    pub fn resume_group_sum<K: Value, R: Value>(
-        self,
-        jobs: &mut AggregateJobs<M>,
-        handle: &JobHandle,
-        sequence: u64,
-        now: Timestamp,
-    ) -> Result<JobStep<GroupPage<GroupValue<K, R>>>, Error> {
-        observe!(resume, {
-            let admitted = self.numeric_plan::<R>(Some(K::definition()), Operation::Sum)?;
-
-            self.resume_group_value(jobs, handle, ResumePoint { sequence, now }, admitted)
-        })
-    }
-
-    /// Retain grouped averages, saving exact totals and each group's present count.
-    /// Round once at completion to the input float width or R's Decimal scale, nearest with ties to even.
-    /// Bounds and query binding match `start_group_sum`; no precision fallback.
-    /// # Errors
-    /// Refuses invalid average shapes, expiry or exhausted job capacity.
-    /// # Panics
-    /// Supplier mutation failures trap the enclosing message.
-    pub fn start_group_avg<K: Value, R: Value>(
-        self,
-        jobs: &mut AggregateJobs<M>,
-        now: Timestamp,
-        expires: Timestamp,
-    ) -> Result<JobHandle, Error> {
-        observe!(start, {
-            let admitted = self.numeric_plan::<R>(Some(K::definition()), Operation::Average)?;
-
-            self.start_group_value(jobs, now, expires, admitted)
-        })
-    }
-
-    /// Advance grouped averages with `resume_group_sum`'s complete-input contract.
-    /// Selection compares completed rounded values. Absent operands do not enter
-    /// the denominator; all-absent groups remain `None`. Never average chunk means.
-    /// # Errors
-    /// Grouped-count resume failures and `group_avg` arithmetic/result errors apply.
-    /// # Panics
-    /// Supplier mutation failures trap the enclosing message.
-    pub fn resume_group_avg<K: Value, R: Value>(
-        self,
-        jobs: &mut AggregateJobs<M>,
-        handle: &JobHandle,
-        sequence: u64,
-        now: Timestamp,
-    ) -> Result<JobStep<GroupPage<GroupValue<K, R>>>, Error> {
-        observe!(resume, {
-            let admitted = self.numeric_plan::<R>(Some(K::definition()), Operation::Average)?;
-
-            self.resume_group_value(jobs, handle, ResumePoint { sequence, now }, admitted)
-        })
-    }
-
-    /// Start a retained numeric summary using one exact total and present count per group.
-    /// # Errors
-    /// Refuses unsupported summary shapes, paging at creation, expiry or capacity.
-    /// # Panics
-    /// Supplier mutation failures trap the enclosing message.
-    pub fn start_group_summary<K: Value, S: Value, A: Value>(
-        self,
-        jobs: &mut AggregateJobs<M>,
-        now: Timestamp,
-        expires: Timestamp,
-    ) -> Result<JobHandle, Error> {
-        observe!(start, {
-            self.request.groups.admit_start_page()?;
-            let job = self.summary_job::<K, S, A>()?;
-            self.start_group_job(jobs, now, expires, job)
-        })
-    }
-
-    /// Advance or page a retained summary bound to both numeric result contracts.
-    /// # Errors
-    /// Ordinary grouped resume, overflow, and page bounds apply. Both results in
-    /// every group must fit their declared types before any completed page is returned.
-    /// # Panics
-    /// Supplier mutation failures trap the enclosing message.
-    pub fn resume_group_summary<K: Value, S: Value, A: Value>(
-        self,
-        jobs: &mut AggregateJobs<M>,
-        handle: &JobHandle,
-        sequence: u64,
-        now: Timestamp,
-    ) -> Result<JobStep<GroupSummaryPage<K, S, A>>, Error> {
-        observe!(resume, {
-            let job = self.summary_job::<K, S, A>()?;
-            self.resume_groups(
-                jobs,
-                handle,
-                ResumePoint { sequence, now },
-                job,
-                decode_summary,
-            )
-        })
-    }
-
-    fn summary_job<K: Value, S: Value, A: Value>(&self) -> Result<GroupJob<'a>, Error> {
+    pub(super) fn summary_job<K: Value, S: Value, A: Value>(&self) -> Result<GroupJob<'a>, Error> {
         let summary = self.summary_plan::<K, S, A>()?;
         self.retained_groups(
             summary.plan,
@@ -278,21 +36,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         )
     }
 
-    pub(super) fn start_group_value(
-        self,
-        jobs: &mut AggregateJobs<M>,
-        now: Timestamp,
-        expires: Timestamp,
-        admitted: ReductionPlan<'_>,
-    ) -> Result<JobHandle, Error> {
-        self.request.groups.admit_start_page()?;
-        let ReductionPlan { plan, reducer } = admitted;
-
-        let job = self.retained_groups(plan, reducer, None, None)?;
-        self.start_group_job(jobs, now, expires, job)
-    }
-
-    fn start_group_job(
+    pub(super) fn start_group_job(
         &self,
         jobs: &mut AggregateJobs<M>,
         now: Timestamp,
@@ -309,19 +53,6 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         )
     }
 
-    pub(super) fn resume_group_value<K: Value, R: Value>(
-        self,
-        jobs: &mut AggregateJobs<M>,
-        handle: &JobHandle,
-        point: ResumePoint,
-        admitted: ReductionPlan<'_>,
-    ) -> Result<JobStep<GroupPage<GroupValue<K, R>>>, Error> {
-        let ReductionPlan { plan, reducer } = admitted;
-        let job = self.retained_groups(plan, reducer, None, None)?;
-
-        self.resume_groups(jobs, handle, point, job, decode_group_value)
-    }
-
     pub(super) fn resume_groups<T>(
         self,
         jobs: &mut AggregateJobs<M>,
@@ -336,7 +67,12 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
             binding,
         } = job;
         let mut record = jobs.load(handle)?;
-        let page = self.request.groups.page;
+        let page = self.request.groups.page.or_else(|| {
+            matches!(groups.initial, Reducer::Keys(_)).then_some(pages::PageRequest {
+                size: super::super::MAX_GROUPS,
+                after: None,
+            })
+        });
         pages::admit(page, handle, &record)?;
         let (rows, bytes) = (self.request.rows, self.request.bytes);
         let changed = prepare(

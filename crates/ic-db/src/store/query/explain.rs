@@ -57,13 +57,6 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         self.explain_page(None)
     }
 
-    /// Explain a named record projection as admitted by [`Self::fetch_as`].
-    /// # Errors
-    /// Returns ordinary query or incompatible projection errors.
-    pub fn explain_as<R: crate::Value>(&self) -> Result<QueryPlan<'a>, Error> {
-        self.explain_page(Some(Projection::Record(R::definition())))
-    }
-
     pub(super) fn explain_page(
         &self,
         projection: Option<Projection<'_>>,

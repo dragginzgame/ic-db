@@ -2,6 +2,39 @@ use super::{Action, Command, charged_cycles, parse_console_line};
 use ic_db_cli::{PayloadFilters, fixture_codec};
 
 #[test]
+fn ranked_query_has_its_own_limit_and_excludes_paging() {
+    let Some(Action::Query(request)) =
+        parse_console_line("query Entry --top 2 --distinct").unwrap()
+    else {
+        panic!("expected ranked query")
+    };
+    assert_eq!(request.limit, 2);
+    assert!(matches!(
+        request.options.rows,
+        ic_db_cli::RowMode::DistinctTop
+    ));
+    assert!(parse_console_line("query Entry --select id,amount --top 2").is_ok());
+    for selector in [
+        "exists",
+        "count",
+        "count:id",
+        "category,count",
+        "category,sum:amount",
+    ] {
+        let err = parse_console_line(&format!("query Entry --select {selector} --top 2"))
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("top requires a row projection"));
+    }
+    for selector in ["count:", "category,count:amount:extra", "category,,count"] {
+        assert!(parse_console_line(&format!("query Entry --select {selector}")).is_err());
+    }
+    for args in ["--top 2 --limit 3", "--top 0", "--top 33"] {
+        assert!(parse_console_line(&format!("query Entry {args}")).is_err());
+    }
+}
+
+#[test]
 fn compound_filter_errors_are_reported_at_command_admission() {
     for command in ["query", "aggregate"] {
         for (args, message) in [

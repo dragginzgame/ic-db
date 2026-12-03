@@ -19,9 +19,9 @@ db query Entry --category 1 --order-by id --desc --select id,amount
 db query Entry --min 100 --work 2
 db query Document --entry-id 1 --order-by score
 db query Document --select id
-db query Entry --order-by amount --desc --limit 2 --select id,amount
-db query Entry --order-by category:asc,amount:desc --limit 3 --select id,amount
-db query Entry --order-by category:desc --select category --distinct --limit 1
+db query Entry --order-by amount --desc --top 2 --select id,amount
+db query Entry --order-by category:asc,amount:desc --top 3 --select id,amount
+db query Entry --order-by category:desc --select category --distinct --top 1
 db migration-demo
 db query --help
 ```
@@ -41,6 +41,10 @@ Durations exclude simulator startup, fixture installation/seeding and balance
 sampling. Start `db` once and enter several commands to reuse that setup.
 Aggregates and migrations show each constituent database call separately.
 
+`--top` ranks rows. For example, `--select id,amount --top 2` returns up to two projected rows. An aggregate such as `--select category,count` uses `--limit` to bound the complete group result. The CLI checks selector syntax and rejects aggregate selectors with `--top` before starting the fixture.
+
+For an aggregate that spans messages, run `db aggregate Entry --select category,count --limit 8 --page-size 2`. The console advances the job and follows its output cursors. Here `--limit 8` caps the selected groups and `--page-size 2` requests two per response. For retained DISTINCT keys, use `--select distinct:amount --page-size 2` and leave `--limit` at its default. [Rust retained-job API](runtime.md#retained-aggregate-jobs)
+
 For repeated commands, launch `db` without arguments. Wait for `db>`, then enter
 `count Document`, `query Entry` or `aggregate Entry --select count --work 2`.
 The same temporary canister stays open until `quit` or end of input, with a
@@ -53,7 +57,7 @@ continues to accept multiple command lines.
 `Entry` is the default entity. Copy the returned hexadecimal cursor into `--after`
 with the same entity, filters, order and projection. The old `--after ID` syntax
 is retired. Limits may change: `--limit` bounds returned rows (1–32), `--work`
-bounds examined candidates (1–512). IC DB applies its output bound automatically. An empty page can still have a next cursor. `--order-by` uses a complete
+bounds examined candidates (1–512). IC DB applies its output bound automatically. An empty page can still have a next cursor. A sorted page that cannot continue returns an error when there are more matches than fit. Use `--top N` for an intentional ranked subset or an index-backed order to follow pages. `--order-by` uses a complete
 ordered path or the bounded complete sort above; `--desc` reverses the whole order.
 Each field accepts `:asc` or `:desc`; omitted directions and the implicit primary
 tie-breaker are ascending. The fluent equivalent is

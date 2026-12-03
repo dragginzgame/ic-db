@@ -196,9 +196,16 @@ fn fixture_routes(fixture: Fixture) -> Router {
         .with_state(fixture)
 }
 
+#[derive(clap::Parser)]
+#[command(about = "Browse the local IC DB fixture")]
+struct Args {
+    #[arg(value_enum, default_value = "browser")]
+    mode: server::Mode,
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mode = std::env::args().nth(1).unwrap_or_else(|| "browser".into());
+    let mode = <Args as clap::Parser>::parse().mode;
     let wasm = match std::env::var_os("IC_DB_EXPLORER_WASM") {
         Some(path) => std::fs::read(path)?,
         None => include_bytes!("../bundle/fixture.wasm").to_vec(),
@@ -216,7 +223,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             pic: pic.clone(),
             canister,
         }),
-        &mode,
+        mode,
     )
     .await;
     Arc::into_inner(pic)

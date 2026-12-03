@@ -315,7 +315,8 @@ fn bytes_agree_across_indexes_pages_filters_and_aggregates() {
             q = q.using_index("payload,id", &[]);
         }
         let actual: std::collections::BTreeSet<_> = q
-            .fetch_as::<Payload>()
+            .select_as::<Payload>()
+            .fetch()
             .unwrap()
             .rows
             .into_iter()
@@ -573,7 +574,7 @@ fn blob_suffixes_and_substrings_match_raw_bytes_without_matching_inside_zero_esc
                                 q = q.using_index(index, &[]);
                             }
                             if descending {
-                                q = q.descending();
+                                q = q.reverse_order();
                             }
                             q = q.after(cursor.as_ref());
                             let page = q.fetch().unwrap();
@@ -721,7 +722,7 @@ fn blob_prefixes_match_raw_bytes_on_scans_indexes_and_sparse_pages() {
                             q = q.using_index(index, &[]);
                         }
                         if descending {
-                            q = q.descending();
+                            q = q.reverse_order();
                         }
 
                         q
@@ -776,7 +777,8 @@ fn blob_prefixes_match_raw_bytes_on_scans_indexes_and_sparse_pages() {
             };
             let actual = query()
                 .distinct()
-                .fetch_as::<Optional>()
+                .select_as::<Optional>()
+                .fetch()
                 .unwrap()
                 .rows
                 .into_iter()

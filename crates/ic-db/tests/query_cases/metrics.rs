@@ -34,7 +34,7 @@ fn metrics_adapter_shares_one_recorder_across_reattachment() {
     initialize_with_metrics(storage.clone()).unwrap();
     let runtime = host(VectorMemory::default());
     let db = create(&runtime, 2);
-    db.query::<Entry>().first_as::<Summary>().unwrap();
+    db.query::<Entry>().select_as::<Summary>().first().unwrap();
     initialize_with_metrics(storage.clone()).unwrap();
     assert_eq!(initialize_with_metrics(Rc::default()), Err(StorageConflict));
     assert_eq!(storage.snapshot(), snapshot());

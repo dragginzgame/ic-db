@@ -94,16 +94,26 @@ fn job_values_start((operation, limit): (u8, u32)) -> Result<Vec<u8>, String> {
         .limit(limit as usize)
         .order_groups(GroupOrder::AggregateDescending);
     let result = match operation {
-        0 => query.start_group_min::<EntryId, Note>(&mut jobs, now, expires),
-        1 => query.start_group_max::<EntryId, Note>(&mut jobs, now, expires),
+        0 => query
+            .retained()
+            .group_min::<EntryId, Note>()
+            .start(&mut jobs, now, expires),
+        1 => query
+            .retained()
+            .group_max::<EntryId, Note>()
+            .start(&mut jobs, now, expires),
         2 => db
             .query::<EnvelopeRow>()
             .limit(limit as usize)
-            .start_group_max::<IdText, Text>(&mut jobs, now, expires),
+            .retained()
+            .group_max::<IdText, Text>()
+            .start(&mut jobs, now, expires),
         3 => db
             .query::<BinaryObject>()
             .limit(limit as usize)
-            .start_group_max::<Id, Payload>(&mut jobs, now, expires),
+            .retained()
+            .group_max::<Id, Payload>()
+            .start(&mut jobs, now, expires),
         _ => Err(ic_db::Error::InvalidQuery),
     };
 
@@ -197,16 +207,22 @@ fn advance(
         .order_groups(GroupOrder::AggregateDescending)
         .work_limit(work as usize)
         .test_output_limit(output_bytes as usize)
-        .group_page(size as usize, cursor.as_ref());
+        .retained();
 
     // Map already-completed typed results to passive bytes for the independent
     // native oracle. No fixture-side comparison, sorting or aggregation.
     match operation {
         0 | 1 => {
             let step = if operation == 0 {
-                query.resume_group_min::<EntryId, Note>(&mut jobs, &handle, sequence, now)?
+                query
+                    .group_min::<EntryId, Note>()
+                    .page(size as usize, cursor.as_ref())
+                    .resume(&mut jobs, &handle, sequence, now)?
             } else {
-                query.resume_group_max::<EntryId, Note>(&mut jobs, &handle, sequence, now)?
+                query
+                    .group_max::<EntryId, Note>()
+                    .page(size as usize, cursor.as_ref())
+                    .resume(&mut jobs, &handle, sequence, now)?
             };
 
             Ok(response(step, |page| {
@@ -229,8 +245,10 @@ fn advance(
                 .limit(limit as usize)
                 .work_limit(work as usize)
                 .test_output_limit(output_bytes as usize)
-                .group_page(size as usize, cursor.as_ref())
-                .resume_group_max::<IdText, Text>(&mut jobs, &handle, sequence, now)?,
+                .retained()
+                .group_max::<IdText, Text>()
+                .page(size as usize, cursor.as_ref())
+                .resume(&mut jobs, &handle, sequence, now)?,
             |page| {
                 (
                     page.rows
@@ -246,8 +264,10 @@ fn advance(
                 .limit(limit as usize)
                 .work_limit(work as usize)
                 .test_output_limit(output_bytes as usize)
-                .group_page(size as usize, cursor.as_ref())
-                .resume_group_max::<Id, Payload>(&mut jobs, &handle, sequence, now)?,
+                .retained()
+                .group_max::<Id, Payload>()
+                .page(size as usize, cursor.as_ref())
+                .resume(&mut jobs, &handle, sequence, now)?,
             |page| {
                 (
                     page.rows

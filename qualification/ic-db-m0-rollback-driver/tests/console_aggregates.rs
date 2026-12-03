@@ -18,7 +18,7 @@ use ic_db_qualification_transport::{DisplayPage, RetainedPhase, RetainedProgress
 fn retained_selection(entity: &str, select: impl Into<String>) -> Selection {
     Selection {
         entity: entity.into(),
-        select: select.into(),
+        select: select.into().parse().unwrap(),
         entity_filters: Default::default(),
         limit: 32,
         group_bounds: Default::default(),
@@ -895,10 +895,10 @@ async fn retained_blobs_preserve_values_binding_and_cleanup_after_upgrade() {
             .unwrap();
         assert_eq!(pic.get_stable_memory(canister).await, before);
         for (selection, handle, expected) in jobs {
-            if selection.select == "min:payload" {
+            if selection.select == "min:payload".parse().unwrap() {
                 let before = pic.get_stable_memory(canister).await;
                 let mut changed = selection.clone();
-                changed.select = "max:payload".into();
+                changed.select = "max:payload".parse().unwrap();
                 assert!(advance(&changed, &handle, 1, 4096).await.is_err());
                 assert!(advance(&selection, &handle, 1, 1).await.is_err());
                 assert_eq!(pic.get_stable_memory(canister).await, before);
@@ -1061,7 +1061,7 @@ async fn retained_blobs_preserve_values_binding_and_cleanup_after_upgrade() {
     cancel_job(pic, canister, &handle).await.unwrap();
     let before = pic.get_stable_memory(canister).await;
     let mut invalid = selection;
-    invalid.select = "sum:payload".into();
+    invalid.select = "sum:payload".parse().unwrap();
     assert!(start_job(pic, canister, &invalid).await.is_err());
     assert_eq!(pic.get_stable_memory(canister).await, before);
     owned.drop().await;

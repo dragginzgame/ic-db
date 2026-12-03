@@ -247,22 +247,30 @@ fn publication_refuses_source_cursors_and_jobs_for_an_unchanged_entity() {
     let now = Timestamp::from_millis;
     let running = db
         .query::<Other>()
-        .start_count(&mut jobs, now(0), now(100))
+        .retained()
+        .count()
+        .start(&mut jobs, now(0), now(100))
         .unwrap();
     let first = db
         .query::<Other>()
         .work_limit(2)
-        .resume_count(&mut jobs, &running, 0, now(1))
+        .retained()
+        .count()
+        .resume(&mut jobs, &running, 0, now(1))
         .unwrap();
     assert_eq!(first.examined, 2);
     assert!(matches!(first.outcome, JobOutcome::Running));
     let completed = db
         .query::<Other>()
-        .start_count(&mut jobs, now(0), now(50))
+        .retained()
+        .count()
+        .start(&mut jobs, now(0), now(50))
         .unwrap();
     let done = db
         .query::<Other>()
-        .resume_count(&mut jobs, &completed, 0, now(1))
+        .retained()
+        .count()
+        .resume(&mut jobs, &completed, 0, now(1))
         .unwrap();
     assert!(matches!(done.outcome, JobOutcome::Complete(5)));
     drop(jobs);
@@ -311,7 +319,9 @@ fn publication_refuses_source_cursors_and_jobs_for_an_unchanged_entity() {
     for (handle, sequence) in [(&running, first.sequence), (&completed, done.sequence)] {
         assert!(matches!(
             db.query::<Other>()
-                .resume_count(&mut jobs, handle, sequence, now(2)),
+                .retained()
+                .count()
+                .resume(&mut jobs, handle, sequence, now(2)),
             Err(Error::InvalidJob)
         ));
     }
@@ -326,13 +336,17 @@ fn publication_refuses_source_cursors_and_jobs_for_an_unchanged_entity() {
     assert_eq!(jobs.cleanup_expired(now(50), 1).unwrap(), 1);
     let fresh = db
         .query::<Other>()
-        .start_count(&mut jobs, now(50), now(100))
+        .retained()
+        .count()
+        .start(&mut jobs, now(50), now(100))
         .unwrap();
     assert_ne!(fresh, running);
     assert_ne!(fresh, completed);
     let result = db
         .query::<Other>()
-        .resume_count(&mut jobs, &fresh, 0, now(51))
+        .retained()
+        .count()
+        .resume(&mut jobs, &fresh, 0, now(51))
         .unwrap();
     assert!(matches!(result.outcome, JobOutcome::Complete(5)));
 }
@@ -1784,7 +1798,7 @@ fn populated_listing_index_replacement_resumes_and_preserves_references() {
         .eq(OldDocument::ENTRY_ID, 1_u64)
         .eq(OldDocument::PUBLISHED, true)
         .order_by(&[OldDocument::SCORE, OldDocument::ID])
-        .descending()
+        .reverse_order()
         .limit(1)
         .fetch()
         .unwrap();
@@ -1841,7 +1855,7 @@ fn populated_listing_index_replacement_resumes_and_preserves_references() {
             .eq(NewDocument::ENTRY_ID, 1_u64)
             .eq(NewDocument::PUBLISHED, true)
             .order_by(&[NewDocument::SCORE, NewDocument::ID])
-            .descending()
+            .reverse_order()
             .limit(1)
     };
     assert!(matches!(

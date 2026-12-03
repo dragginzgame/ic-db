@@ -8,6 +8,7 @@ pub mod fixture_codec;
 pub mod inspection;
 #[cfg(feature = "fixture-codec")]
 pub mod relations;
+pub mod selector;
 
 #[cfg(feature = "host")]
 pub mod host;
@@ -75,7 +76,7 @@ pub struct QueryRequest {
     /// Output byte budget.
     pub bytes: u32,
     /// Selected output.
-    pub select: String,
+    pub select: selector::FixtureSelect,
     /// Grouping and predicates.
     pub options: QueryOptions,
 }
@@ -175,11 +176,24 @@ pub enum FixtureGroupOrder {
     AvgDesc,
 }
 
+/// Row operation requested by the local console.
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
+pub enum RowMode {
+    /// A resumable page.
+    Page,
+    /// A page of distinct values.
+    DistinctPage,
+    /// The best rows within the requested limit.
+    Top,
+    /// The best distinct rows within the requested limit.
+    DistinctTop,
+}
+
 /// Options carried together by the query endpoint.
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
 pub struct QueryOptions {
-    /// Request distinct output.
-    pub distinct: bool,
+    /// Row operation and duplicate handling.
+    pub rows: RowMode,
     /// Lower and upper group bounds.
     pub group_bounds: GroupBounds,
     /// Group ordering.
@@ -392,7 +406,7 @@ pub struct RetainedSelection {
     /// Entity name.
     pub entity: String,
     /// Aggregate selection.
-    pub select: String,
+    pub select: selector::FixtureSelect,
     /// Minimum, category and entry ID restrictions.
     pub entity_filters: EntityFilters,
     /// Maximum output groups.

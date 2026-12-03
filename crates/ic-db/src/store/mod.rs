@@ -21,9 +21,10 @@ pub use query::explain;
 pub use query::{
     Aggregate, AggregateJobs, BrowseEntity, BrowseFrom, BrowsePage, BrowseValue, Column,
     Comparison, CountPage, GetMany, GroupCount, GroupCursor, GroupOrder, GroupPage, GroupSummaries,
-    GroupSummary, GroupSummaryPage, GroupValue, JobHandle, JobOutcome, JobStep, OrderTerm, Query,
-    QueryCursor, QueryOperand, QueryPage, SelectColumns, SelectedGetMany, SelectedQuery, Selection,
-    SortDirection, SummaryMeasure,
+    GroupSummary, GroupSummaryPage, GroupValue, JobHandle, JobOutcome, JobStep, NamedRecord,
+    OrderTerm, Query, QueryCursor, QueryOperand, QueryPage, RetainedCount, RetainedGroups,
+    RetainedQuery, RetainedValue, SelectColumns, SelectedGetMany, SelectedQuery, Selection,
+    SortDirection, SummaryMeasure, TopRows,
 };
 use std::collections::{BTreeMap, BTreeSet};
 

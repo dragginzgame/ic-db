@@ -16,6 +16,10 @@ use ic_db::{
     Entity, Error, GroupCount, GroupCursor, GroupPage, GroupValue, JobHandle, JobOutcome, JobStep,
     Timestamp,
 };
+use ic_db_cli::selector::{
+    FixtureSelect::{self, Grouped, Scalar},
+    Operation::*,
+};
 use ic_db_qualification_transport::{
     DisplayPage, RetainedPhase, RetainedProgress as Response, RetainedResume,
     RetainedSelection as Selection,
@@ -87,7 +91,7 @@ enum Paging {
 }
 
 macro_rules! selectors {
-    ($name:ident { $($shape:ident { $($variant:ident => $text:literal),+ $(,)? })+ }) => {
+    ($name:ident { $($shape:ident { $($variant:ident => $text:pat),+ $(,)? })+ }) => {
         #[derive(Clone, Copy, PartialEq, Eq)]
         enum $name { $($($variant,)+)+ }
 
@@ -96,8 +100,8 @@ macro_rules! selectors {
                 match self { $( $(Self::$variant)|+ => Paging::$shape, )+ }
             }
 
-            fn parse(text: &str) -> Result<Self, Error> {
-                match text {
+            fn parse(text: &FixtureSelect) -> Result<Self, Error> {
+                match text.as_ref() {
                     $($($text => Ok(Self::$variant),)+)+
                     _ => Err(Error::InvalidQuery),
                 }
@@ -108,121 +112,121 @@ macro_rules! selectors {
 
 selectors! { EntrySelector {
     Scalar {
-        Count => "count",
-        CountAmount => "count:amount",
-        DistinctCountAmount => "distinct-count:amount",
-        DistinctCountCategory => "distinct-count:category",
-        SumAmount => "sum:amount",
-        AvgAmount => "avg:amount",
-        MinAmount => "min:amount",
-        MaxAmount => "max:amount",
+        Count => Scalar(Count, None),
+        CountAmount => Scalar(Count, Some("amount")),
+        DistinctCountAmount => Scalar(DistinctCount, Some("amount")),
+        DistinctCountCategory => Scalar(DistinctCount, Some("category")),
+        SumAmount => Scalar(Sum, Some("amount")),
+        AvgAmount => Scalar(Avg, Some("amount")),
+        MinAmount => Scalar(Min, Some("amount")),
+        MaxAmount => Scalar(Max, Some("amount")),
     }
     Distinct {
-        DistinctAmount => "distinct:amount",
+        DistinctAmount => Scalar(Distinct, Some("amount")),
     }
     Grouped {
-        CategoryCount => "category,count",
-        CategoryCountAmount => "category,count:amount",
-        CategoryDistinctCountAmount => "category,distinct-count:amount",
-        CategoryDistinctCountCategory => "category,distinct-count:category",
-        CategorySummaryAmount => "category,summary:amount",
-        CategorySumAmount => "category,sum:amount",
-        CategoryAvgAmount => "category,avg:amount",
-        CategoryMinAmount => "category,min:amount",
-        CategoryMaxAmount => "category,max:amount",
+        CategoryCount => Grouped("category", Count, None),
+        CategoryCountAmount => Grouped("category", Count, Some("amount")),
+        CategoryDistinctCountAmount => Grouped("category", DistinctCount, Some("amount")),
+        CategoryDistinctCountCategory => Grouped("category", DistinctCount, Some("category")),
+        CategorySummaryAmount => Grouped("category", Summary, Some("amount")),
+        CategorySumAmount => Grouped("category", Sum, Some("amount")),
+        CategoryAvgAmount => Grouped("category", Avg, Some("amount")),
+        CategoryMinAmount => Grouped("category", Min, Some("amount")),
+        CategoryMaxAmount => Grouped("category", Max, Some("amount")),
     }
 }}
 
 selectors! { DecimalRowSelector {
     Scalar {
-        CountValue => "count:value",
-        DistinctCountValue => "distinct-count:value",
-        CountMaybe => "count:maybe",
-        DistinctCountMaybe => "distinct-count:maybe",
-        Count => "count",
-        MinValue => "min:value",
-        MaxValue => "max:value",
-        MinMaybe => "min:maybe",
-        MaxMaybe => "max:maybe",
-        SumValue => "sum:value",
-        AvgValue => "avg:value",
-        SumMaybe => "sum:maybe",
-        AvgMaybe => "avg:maybe",
+        CountValue => Scalar(Count, Some("value")),
+        DistinctCountValue => Scalar(DistinctCount, Some("value")),
+        CountMaybe => Scalar(Count, Some("maybe")),
+        DistinctCountMaybe => Scalar(DistinctCount, Some("maybe")),
+        Count => Scalar(Count, None),
+        MinValue => Scalar(Min, Some("value")),
+        MaxValue => Scalar(Max, Some("value")),
+        MinMaybe => Scalar(Min, Some("maybe")),
+        MaxMaybe => Scalar(Max, Some("maybe")),
+        SumValue => Scalar(Sum, Some("value")),
+        AvgValue => Scalar(Avg, Some("value")),
+        SumMaybe => Scalar(Sum, Some("maybe")),
+        AvgMaybe => Scalar(Avg, Some("maybe")),
     }
     Grouped {
-        ZoneCountValue => "zone,count:value",
-        ZoneDistinctCountValue => "zone,distinct-count:value",
-        ZoneCountMaybe => "zone,count:maybe",
-        ZoneDistinctCountMaybe => "zone,distinct-count:maybe",
-        ZoneCount => "zone,count",
-        ZoneMinValue => "zone,min:value",
-        ZoneMaxValue => "zone,max:value",
-        ZoneMinMaybe => "zone,min:maybe",
-        ZoneMaxMaybe => "zone,max:maybe",
-        ZoneSummaryValue => "zone,summary:value",
-        ZoneSummaryMaybe => "zone,summary:maybe",
-        ZoneSumValue => "zone,sum:value",
-        ZoneAvgValue => "zone,avg:value",
-        ZoneSumMaybe => "zone,sum:maybe",
-        ZoneAvgMaybe => "zone,avg:maybe",
+        ZoneCountValue => Grouped("zone", Count, Some("value")),
+        ZoneDistinctCountValue => Grouped("zone", DistinctCount, Some("value")),
+        ZoneCountMaybe => Grouped("zone", Count, Some("maybe")),
+        ZoneDistinctCountMaybe => Grouped("zone", DistinctCount, Some("maybe")),
+        ZoneCount => Grouped("zone", Count, None),
+        ZoneMinValue => Grouped("zone", Min, Some("value")),
+        ZoneMaxValue => Grouped("zone", Max, Some("value")),
+        ZoneMinMaybe => Grouped("zone", Min, Some("maybe")),
+        ZoneMaxMaybe => Grouped("zone", Max, Some("maybe")),
+        ZoneSummaryValue => Grouped("zone", Summary, Some("value")),
+        ZoneSummaryMaybe => Grouped("zone", Summary, Some("maybe")),
+        ZoneSumValue => Grouped("zone", Sum, Some("value")),
+        ZoneAvgValue => Grouped("zone", Avg, Some("value")),
+        ZoneSumMaybe => Grouped("zone", Sum, Some("maybe")),
+        ZoneAvgMaybe => Grouped("zone", Avg, Some("maybe")),
     }
 }}
 
 selectors! { DocumentSelector {
     Scalar {
-        Count => "count",
-        CountNote => "count:note",
-        CountPriority => "count:priority",
-        DistinctCountNote => "distinct-count:note",
-        MinNote => "min:note",
-        MaxNote => "max:note",
-        MinPriority => "min:priority",
-        MaxPriority => "max:priority",
-        SumPriority => "sum:priority",
-        SumScore => "sum:score",
+        Count => Scalar(Count, None),
+        CountNote => Scalar(Count, Some("note")),
+        CountPriority => Scalar(Count, Some("priority")),
+        DistinctCountNote => Scalar(DistinctCount, Some("note")),
+        MinNote => Scalar(Min, Some("note")),
+        MaxNote => Scalar(Max, Some("note")),
+        MinPriority => Scalar(Min, Some("priority")),
+        MaxPriority => Scalar(Max, Some("priority")),
+        SumPriority => Scalar(Sum, Some("priority")),
+        SumScore => Scalar(Sum, Some("score")),
     }
     Grouped {
-        EntryIdCount => "entry_id,count",
-        EntryIdCountNote => "entry_id,count:note",
-        EntryIdCountPriority => "entry_id,count:priority",
-        EntryIdDistinctCountNote => "entry_id,distinct-count:note",
-        EntryIdMinNote => "entry_id,min:note",
-        EntryIdMaxNote => "entry_id,max:note",
-        EntryIdMinPriority => "entry_id,min:priority",
-        EntryIdMaxPriority => "entry_id,max:priority",
-        EntryIdSumPriority => "entry_id,sum:priority",
-        EntryIdSumScore => "entry_id,sum:score",
+        EntryIdCount => Grouped("entry_id", Count, None),
+        EntryIdCountNote => Grouped("entry_id", Count, Some("note")),
+        EntryIdCountPriority => Grouped("entry_id", Count, Some("priority")),
+        EntryIdDistinctCountNote => Grouped("entry_id", DistinctCount, Some("note")),
+        EntryIdMinNote => Grouped("entry_id", Min, Some("note")),
+        EntryIdMaxNote => Grouped("entry_id", Max, Some("note")),
+        EntryIdMinPriority => Grouped("entry_id", Min, Some("priority")),
+        EntryIdMaxPriority => Grouped("entry_id", Max, Some("priority")),
+        EntryIdSumPriority => Grouped("entry_id", Sum, Some("priority")),
+        EntryIdSumScore => Grouped("entry_id", Sum, Some("score")),
     }
 }}
 
 selectors! { BinaryObjectSelector {
     Scalar {
-        Count => "count",
-        CountPayload => "count:payload",
-        CountOptional => "count:optional",
-        DistinctCountPayload => "distinct-count:payload",
-        DistinctCountOptional => "distinct-count:optional",
-        MinPayload => "min:payload",
-        MaxPayload => "max:payload",
-        MinOptional => "min:optional",
-        MaxOptional => "max:optional",
+        Count => Scalar(Count, None),
+        CountPayload => Scalar(Count, Some("payload")),
+        CountOptional => Scalar(Count, Some("optional")),
+        DistinctCountPayload => Scalar(DistinctCount, Some("payload")),
+        DistinctCountOptional => Scalar(DistinctCount, Some("optional")),
+        MinPayload => Scalar(Min, Some("payload")),
+        MaxPayload => Scalar(Max, Some("payload")),
+        MinOptional => Scalar(Min, Some("optional")),
+        MaxOptional => Scalar(Max, Some("optional")),
     }
     Grouped {
-        PayloadCount => "payload,count",
-        PayloadCountOptional => "payload,count:optional",
-        OptionalCount => "optional,count",
-        OptionalCountOptional => "optional,count:optional",
+        PayloadCount => Grouped("payload", Count, None),
+        PayloadCountOptional => Grouped("payload", Count, Some("optional")),
+        OptionalCount => Grouped("optional", Count, None),
+        OptionalCountOptional => Grouped("optional", Count, Some("optional")),
     }
 }}
 
-enum RetainedQuery<'a> {
+enum ConfiguredQuery<'a> {
     Entry(EntrySelector, Query<'a, Entry>),
     Document(DocumentSelector, Query<'a, Document>),
     DecimalRow(DecimalRowSelector, Query<'a, DecimalRow>),
     BinaryObject(BinaryObjectSelector, Query<'a, BinaryObject>),
 }
 
-impl<'a> RetainedQuery<'a> {
+impl<'a> ConfiguredQuery<'a> {
     fn build(db: &'a crate::handles::Database, selection: &'a Selection) -> Result<Self, String> {
         macro_rules! configured_entity {
             ($entity:ident, $selector:ident, $query:path) => {{
@@ -279,13 +283,15 @@ pub(super) fn start_at(selection: &Selection, now: Timestamp) -> Result<Vec<u8>,
             .checked_add(60_000)
             .ok_or("clock overflow")?,
     );
-    let result = match RetainedQuery::build(&db, selection)? {
-        RetainedQuery::Entry(selector, query) => selector.start(query, &mut jobs, now, expires),
-        RetainedQuery::Document(selector, query) => selector.start(query, &mut jobs, now, expires),
-        RetainedQuery::DecimalRow(selector, query) => {
+    let result = match ConfiguredQuery::build(&db, selection)? {
+        ConfiguredQuery::Entry(selector, query) => selector.start(query, &mut jobs, now, expires),
+        ConfiguredQuery::Document(selector, query) => {
             selector.start(query, &mut jobs, now, expires)
         }
-        RetainedQuery::BinaryObject(selector, query) => {
+        ConfiguredQuery::DecimalRow(selector, query) => {
+            selector.start(query, &mut jobs, now, expires)
+        }
+        ConfiguredQuery::BinaryObject(selector, query) => {
             selector.start(query, &mut jobs, now, expires)
         }
     };
@@ -386,22 +392,24 @@ pub(super) fn resume_at(request: &RetainedResume, now: Timestamp) -> Result<Resp
         now,
         cursor: cursor.as_ref(),
     };
-    let result = match RetainedQuery::build(&db, &request.selection)? {
-        RetainedQuery::Entry(selector, query) => {
+    let result = match ConfiguredQuery::build(&db, &request.selection)? {
+        ConfiguredQuery::Entry(selector, query) => {
             selector.resume(resume.query(query, selector.paging())?, &mut jobs, &resume)
         }
-        RetainedQuery::Document(selector, query) => {
+        ConfiguredQuery::Document(selector, query) => {
             selector.resume(resume.query(query, selector.paging())?, &mut jobs, &resume)
         }
-        RetainedQuery::DecimalRow(selector, query) => {
+        ConfiguredQuery::DecimalRow(selector, query) => {
             selector.resume(resume.query(query, selector.paging())?, &mut jobs, &resume)
         }
-        RetainedQuery::BinaryObject(selector, query) => {
+        ConfiguredQuery::BinaryObject(selector, query) => {
             selector.resume(resume.query(query, selector.paging())?, &mut jobs, &resume)
         }
     };
     result.map_err(|e| e.to_string())
 }
+
+type RetainedQuery<'a, E> = ic_db::RetainedQuery<'a, E, crate::Backing>;
 
 struct Resume<'a> {
     request: &'a RetainedResume,
@@ -411,21 +419,29 @@ struct Resume<'a> {
 }
 
 impl<'a> Resume<'a> {
+    fn page<E: Entity, T, I>(
+        &self,
+        operation: ic_db::RetainedGroups<'a, E, crate::Backing, T, I>,
+        jobs: &mut AggregateJobs,
+    ) -> Result<JobStep<GroupPage<T>>, Error> {
+        operation
+            .page(self.request.page_size as usize, self.cursor)
+            .resume(jobs, self.handle, self.request.sequence, self.now)
+    }
+
     fn query<E: Entity>(
         &self,
         query: Query<'a, E>,
         paging: Paging,
-    ) -> Result<Query<'a, E>, String> {
+    ) -> Result<RetainedQuery<'a, E>, String> {
         let query = query
             .work_limit(self.request.work as usize)
             .test_output_limit(self.request.bytes as usize);
         match paging {
-            Paging::Grouped => Ok(query.group_page(self.request.page_size as usize, self.cursor)),
-            Paging::Distinct => Ok(query.limit(self.request.page_size as usize)),
             Paging::Scalar if self.cursor.is_some() => {
                 Err("scalar aggregates have no page cursor".into())
             }
-            Paging::Scalar => Ok(query),
+            _ => Ok(query.retained()),
         }
     }
 }
@@ -438,117 +454,127 @@ impl EntrySelector {
         now: Timestamp,
         expires: Timestamp,
     ) -> Result<JobHandle, Error> {
+        let query = query.retained();
         match self {
-            Self::Count => query.start_count(jobs, now, expires),
-            Self::CountAmount => query.start_count_field("amount", jobs, now, expires),
-            Self::DistinctAmount => query.start_distinct::<AmountOnly>(jobs, now, expires),
-            Self::DistinctCountAmount => {
-                query.start_count_distinct::<AmountOnly>(jobs, now, expires)
-            }
-            Self::DistinctCountCategory => {
-                query.start_count_distinct::<CategoryOnly>(jobs, now, expires)
-            }
-            Self::SumAmount => query.start_sum::<TotalAmount>(jobs, now, expires),
-            Self::AvgAmount => query.start_avg::<AverageAmount>(jobs, now, expires),
-            Self::MinAmount => query.start_min::<AmountOnly>(jobs, now, expires),
-            Self::MaxAmount => query.start_max::<AmountOnly>(jobs, now, expires),
-            Self::CategoryCount => query.start_group_count::<CategoryOnly>(jobs, now, expires),
-            Self::CategoryCountAmount => {
-                query.start_group_count_field::<CategoryOnly>("amount", jobs, now, expires)
-            }
-            Self::CategoryDistinctCountAmount => {
-                query.start_group_count_distinct::<CategoryOnly, AmountOnly>(jobs, now, expires)
-            }
-            Self::CategoryDistinctCountCategory => {
-                query.start_group_count_distinct::<CategoryOnly, CategoryOnly>(jobs, now, expires)
-            }
+            Self::Count => query.count().start(jobs, now, expires),
+            Self::CountAmount => query.count_field("amount").start(jobs, now, expires),
+            Self::DistinctAmount => query.distinct::<AmountOnly>().start(jobs, now, expires),
+            Self::DistinctCountAmount => query
+                .count_distinct::<AmountOnly>()
+                .start(jobs, now, expires),
+            Self::DistinctCountCategory => query
+                .count_distinct::<CategoryOnly>()
+                .start(jobs, now, expires),
+            Self::SumAmount => query.sum::<TotalAmount>().start(jobs, now, expires),
+            Self::AvgAmount => query.avg::<AverageAmount>().start(jobs, now, expires),
+            Self::MinAmount => query.min::<AmountOnly>().start(jobs, now, expires),
+            Self::MaxAmount => query.max::<AmountOnly>().start(jobs, now, expires),
+            Self::CategoryCount => query
+                .group_count::<CategoryOnly>()
+                .start(jobs, now, expires),
+            Self::CategoryCountAmount => query
+                .group_count_field::<CategoryOnly>("amount")
+                .start(jobs, now, expires),
+            Self::CategoryDistinctCountAmount => query
+                .group_count_distinct::<CategoryOnly, AmountOnly>()
+                .start(jobs, now, expires),
+            Self::CategoryDistinctCountCategory => query
+                .group_count_distinct::<CategoryOnly, CategoryOnly>()
+                .start(jobs, now, expires),
             Self::CategorySummaryAmount => query
-                .start_group_summary::<CategoryOnly, TotalAmount, AverageAmount>(
-                    jobs, now, expires,
-                ),
-            Self::CategorySumAmount => {
-                query.start_group_sum::<CategoryOnly, TotalAmount>(jobs, now, expires)
-            }
-            Self::CategoryAvgAmount => {
-                query.start_group_avg::<CategoryOnly, AverageAmount>(jobs, now, expires)
-            }
-            Self::CategoryMinAmount => {
-                query.start_group_min::<CategoryOnly, AmountOnly>(jobs, now, expires)
-            }
-            Self::CategoryMaxAmount => {
-                query.start_group_max::<CategoryOnly, AmountOnly>(jobs, now, expires)
-            }
+                .group_summary::<CategoryOnly, TotalAmount, AverageAmount>()
+                .start(jobs, now, expires),
+            Self::CategorySumAmount => query
+                .group_sum::<CategoryOnly, TotalAmount>()
+                .start(jobs, now, expires),
+            Self::CategoryAvgAmount => query
+                .group_avg::<CategoryOnly, AverageAmount>()
+                .start(jobs, now, expires),
+            Self::CategoryMinAmount => query
+                .group_min::<CategoryOnly, AmountOnly>()
+                .start(jobs, now, expires),
+            Self::CategoryMaxAmount => query
+                .group_max::<CategoryOnly, AmountOnly>()
+                .start(jobs, now, expires),
         }
     }
 
     fn resume<'a>(
         self,
-        query: Query<'a, Entry>,
+        query: RetainedQuery<'a, Entry>,
         jobs: &mut AggregateJobs,
         resume: &Resume<'a>,
     ) -> Result<Response, Error> {
         let (handle, sequence, now) = (resume.handle, resume.request.sequence, resume.now);
-        let after = resume.cursor;
         match self {
             Self::Count => query
-                .resume_count(jobs, handle, sequence, now)
+                .count()
+                .resume(jobs, handle, sequence, now)
                 .map(display_count),
             Self::CountAmount => query
-                .resume_count_field("amount", jobs, handle, sequence, now)
+                .count_field("amount")
+                .resume(jobs, handle, sequence, now)
                 .map(display_count),
-            Self::DistinctAmount => query
-                .resume_distinct::<AmountOnly>(jobs, handle, sequence, now, after)
-                .map(|s| {
-                    display(s, |p| {
-                        let rows = p
-                            .rows
-                            .into_iter()
-                            .map(|r| vec![r.amount.to_string()])
-                            .collect();
-                        group_display((vec!["amount".into()], rows), p.next)
-                    })
-                }),
+            Self::DistinctAmount => resume.page(query.distinct::<AmountOnly>(), jobs).map(|s| {
+                display(s, |p| {
+                    let rows = p
+                        .rows
+                        .into_iter()
+                        .map(|r| vec![r.amount.to_string()])
+                        .collect();
+                    group_display((vec!["amount".into()], rows), p.next)
+                })
+            }),
             Self::DistinctCountAmount => query
-                .resume_count_distinct::<AmountOnly>(jobs, handle, sequence, now)
+                .count_distinct::<AmountOnly>()
+                .resume(jobs, handle, sequence, now)
                 .map(display_count),
             Self::DistinctCountCategory => query
-                .resume_count_distinct::<CategoryOnly>(jobs, handle, sequence, now)
+                .count_distinct::<CategoryOnly>()
+                .resume(jobs, handle, sequence, now)
                 .map(display_count),
             Self::SumAmount => query
-                .resume_sum::<TotalAmount>(jobs, handle, sequence, now)
+                .sum::<TotalAmount>()
+                .resume(jobs, handle, sequence, now)
                 .map(|s| display_optional(s, "amount", |r| r.amount.to_string())),
             Self::AvgAmount => query
-                .resume_avg::<AverageAmount>(jobs, handle, sequence, now)
+                .avg::<AverageAmount>()
+                .resume(jobs, handle, sequence, now)
                 .map(|s| display_optional(s, "amount", |r| r.amount.to_string())),
             Self::MinAmount => query
-                .resume_min::<AmountOnly>(jobs, handle, sequence, now)
+                .min::<AmountOnly>()
+                .resume(jobs, handle, sequence, now)
                 .map(|s| display_optional(s, "amount", |r| r.amount.to_string())),
             Self::MaxAmount => query
-                .resume_max::<AmountOnly>(jobs, handle, sequence, now)
+                .max::<AmountOnly>()
+                .resume(jobs, handle, sequence, now)
                 .map(|s| display_optional(s, "amount", |r| r.amount.to_string())),
-            Self::CategoryCount => query
-                .resume_group_count::<CategoryOnly>(jobs, handle, sequence, now)
+            Self::CategoryCount => resume
+                .page(query.group_count::<CategoryOnly>(), jobs)
                 .map(|s| display_counts(s, "category", |k| k.category.to_string())),
-            Self::CategoryCountAmount => query
-                .resume_group_count_field::<CategoryOnly>("amount", jobs, handle, sequence, now)
+            Self::CategoryCountAmount => resume
+                .page(query.group_count_field::<CategoryOnly>("amount"), jobs)
                 .map(|s| display_counts(s, "category", |k| k.category.to_string())),
-            Self::CategoryDistinctCountAmount => query
-                .resume_group_count_distinct::<CategoryOnly, AmountOnly>(
-                    jobs, handle, sequence, now,
+            Self::CategoryDistinctCountAmount => resume
+                .page(
+                    query.group_count_distinct::<CategoryOnly, AmountOnly>(),
+                    jobs,
                 )
                 .map(|s| display_counts(s, "category", |k| k.category.to_string())),
-            Self::CategoryDistinctCountCategory => query
-                .resume_group_count_distinct::<CategoryOnly, CategoryOnly>(
-                    jobs, handle, sequence, now,
+            Self::CategoryDistinctCountCategory => resume
+                .page(
+                    query.group_count_distinct::<CategoryOnly, CategoryOnly>(),
+                    jobs,
                 )
                 .map(|s| display_counts(s, "category", |k| k.category.to_string())),
-            Self::CategorySummaryAmount => query
-                .resume_group_summary::<CategoryOnly, TotalAmount, AverageAmount>(
-                    jobs, handle, sequence, now,
+            Self::CategorySummaryAmount => resume
+                .page(
+                    query.group_summary::<CategoryOnly, TotalAmount, AverageAmount>(),
+                    jobs,
                 )
                 .map(|s| display_summary(s, "category", super::entry_summary_row)),
-            Self::CategorySumAmount => query
-                .resume_group_sum::<CategoryOnly, TotalAmount>(jobs, handle, sequence, now)
+            Self::CategorySumAmount => resume
+                .page(query.group_sum::<CategoryOnly, TotalAmount>(), jobs)
                 .map(|s| {
                     display(s, |p| {
                         values(
@@ -559,8 +585,8 @@ impl EntrySelector {
                         )
                     })
                 }),
-            Self::CategoryAvgAmount => query
-                .resume_group_avg::<CategoryOnly, AverageAmount>(jobs, handle, sequence, now)
+            Self::CategoryAvgAmount => resume
+                .page(query.group_avg::<CategoryOnly, AverageAmount>(), jobs)
                 .map(|s| {
                     display(s, |p| {
                         values(
@@ -571,8 +597,8 @@ impl EntrySelector {
                         )
                     })
                 }),
-            Self::CategoryMinAmount => query
-                .resume_group_min::<CategoryOnly, AmountOnly>(jobs, handle, sequence, now)
+            Self::CategoryMinAmount => resume
+                .page(query.group_min::<CategoryOnly, AmountOnly>(), jobs)
                 .map(|s| {
                     display(s, |p| {
                         values(
@@ -583,8 +609,8 @@ impl EntrySelector {
                         )
                     })
                 }),
-            Self::CategoryMaxAmount => query
-                .resume_group_max::<CategoryOnly, AmountOnly>(jobs, handle, sequence, now)
+            Self::CategoryMaxAmount => resume
+                .page(query.group_max::<CategoryOnly, AmountOnly>(), jobs)
                 .map(|s| {
                     display(s, |p| {
                         values(
@@ -607,100 +633,111 @@ impl DocumentSelector {
         now: Timestamp,
         expires: Timestamp,
     ) -> Result<JobHandle, Error> {
+        let query = query.retained();
         match self {
-            Self::Count => query.start_count(jobs, now, expires),
-            Self::CountNote => query.start_count_field("note", jobs, now, expires),
-            Self::CountPriority => query.start_count_field("priority", jobs, now, expires),
-            Self::DistinctCountNote => query.start_count_distinct::<NoteOnly>(jobs, now, expires),
-            Self::MinNote => query.start_min::<NoteOnly>(jobs, now, expires),
-            Self::MaxNote => query.start_max::<NoteOnly>(jobs, now, expires),
-            Self::MinPriority => query.start_min::<PriorityOnly>(jobs, now, expires),
-            Self::MaxPriority => query.start_max::<PriorityOnly>(jobs, now, expires),
-            Self::SumPriority => query.start_sum::<TotalPriority>(jobs, now, expires),
-            Self::SumScore => query.start_sum::<TotalScore>(jobs, now, expires),
-            Self::EntryIdCount => query.start_group_count::<EntryIdOnly>(jobs, now, expires),
-            Self::EntryIdCountNote => {
-                query.start_group_count_field::<EntryIdOnly>("note", jobs, now, expires)
-            }
-            Self::EntryIdCountPriority => {
-                query.start_group_count_field::<EntryIdOnly>("priority", jobs, now, expires)
-            }
-            Self::EntryIdDistinctCountNote => {
-                query.start_group_count_distinct::<EntryIdOnly, NoteOnly>(jobs, now, expires)
-            }
-            Self::EntryIdMinNote => {
-                query.start_group_min::<EntryIdOnly, NoteOnly>(jobs, now, expires)
-            }
-            Self::EntryIdMaxNote => {
-                query.start_group_max::<EntryIdOnly, NoteOnly>(jobs, now, expires)
-            }
-            Self::EntryIdMinPriority => {
-                query.start_group_min::<EntryIdOnly, PriorityOnly>(jobs, now, expires)
-            }
-            Self::EntryIdMaxPriority => {
-                query.start_group_max::<EntryIdOnly, PriorityOnly>(jobs, now, expires)
-            }
-            Self::EntryIdSumPriority => {
-                query.start_group_sum::<EntryIdOnly, TotalPriority>(jobs, now, expires)
-            }
-            Self::EntryIdSumScore => {
-                query.start_group_sum::<EntryIdOnly, TotalScore>(jobs, now, expires)
-            }
+            Self::Count => query.count().start(jobs, now, expires),
+            Self::CountNote => query.count_field("note").start(jobs, now, expires),
+            Self::CountPriority => query.count_field("priority").start(jobs, now, expires),
+            Self::DistinctCountNote => query.count_distinct::<NoteOnly>().start(jobs, now, expires),
+            Self::MinNote => query.min::<NoteOnly>().start(jobs, now, expires),
+            Self::MaxNote => query.max::<NoteOnly>().start(jobs, now, expires),
+            Self::MinPriority => query.min::<PriorityOnly>().start(jobs, now, expires),
+            Self::MaxPriority => query.max::<PriorityOnly>().start(jobs, now, expires),
+            Self::SumPriority => query.sum::<TotalPriority>().start(jobs, now, expires),
+            Self::SumScore => query.sum::<TotalScore>().start(jobs, now, expires),
+            Self::EntryIdCount => query.group_count::<EntryIdOnly>().start(jobs, now, expires),
+            Self::EntryIdCountNote => query
+                .group_count_field::<EntryIdOnly>("note")
+                .start(jobs, now, expires),
+            Self::EntryIdCountPriority => query
+                .group_count_field::<EntryIdOnly>("priority")
+                .start(jobs, now, expires),
+            Self::EntryIdDistinctCountNote => query
+                .group_count_distinct::<EntryIdOnly, NoteOnly>()
+                .start(jobs, now, expires),
+            Self::EntryIdMinNote => query
+                .group_min::<EntryIdOnly, NoteOnly>()
+                .start(jobs, now, expires),
+            Self::EntryIdMaxNote => query
+                .group_max::<EntryIdOnly, NoteOnly>()
+                .start(jobs, now, expires),
+            Self::EntryIdMinPriority => query
+                .group_min::<EntryIdOnly, PriorityOnly>()
+                .start(jobs, now, expires),
+            Self::EntryIdMaxPriority => query
+                .group_max::<EntryIdOnly, PriorityOnly>()
+                .start(jobs, now, expires),
+            Self::EntryIdSumPriority => query
+                .group_sum::<EntryIdOnly, TotalPriority>()
+                .start(jobs, now, expires),
+            Self::EntryIdSumScore => query
+                .group_sum::<EntryIdOnly, TotalScore>()
+                .start(jobs, now, expires),
         }
     }
 
     fn resume(
         self,
-        query: Query<'_, Document>,
+        query: RetainedQuery<'_, Document>,
         jobs: &mut AggregateJobs,
         resume: &Resume<'_>,
     ) -> Result<Response, Error> {
         let (handle, sequence, now) = (resume.handle, resume.request.sequence, resume.now);
         match self {
             Self::Count => query
-                .resume_count(jobs, handle, sequence, now)
+                .count()
+                .resume(jobs, handle, sequence, now)
                 .map(display_count),
             Self::CountNote => query
-                .resume_count_field("note", jobs, handle, sequence, now)
+                .count_field("note")
+                .resume(jobs, handle, sequence, now)
                 .map(display_count),
             Self::CountPriority => query
-                .resume_count_field("priority", jobs, handle, sequence, now)
+                .count_field("priority")
+                .resume(jobs, handle, sequence, now)
                 .map(display_count),
             Self::DistinctCountNote => query
-                .resume_count_distinct::<NoteOnly>(jobs, handle, sequence, now)
+                .count_distinct::<NoteOnly>()
+                .resume(jobs, handle, sequence, now)
                 .map(display_count),
             Self::MinNote => query
-                .resume_min::<NoteOnly>(jobs, handle, sequence, now)
+                .min::<NoteOnly>()
+                .resume(jobs, handle, sequence, now)
                 .map(|s| display_optional(s, "note", |r| optional(r.note))),
             Self::MaxNote => query
-                .resume_max::<NoteOnly>(jobs, handle, sequence, now)
+                .max::<NoteOnly>()
+                .resume(jobs, handle, sequence, now)
                 .map(|s| display_optional(s, "note", |r| optional(r.note))),
             Self::MinPriority => query
-                .resume_min::<PriorityOnly>(jobs, handle, sequence, now)
+                .min::<PriorityOnly>()
+                .resume(jobs, handle, sequence, now)
                 .map(|s| display_optional(s, "priority", |r| optional(r.priority))),
             Self::MaxPriority => query
-                .resume_max::<PriorityOnly>(jobs, handle, sequence, now)
+                .max::<PriorityOnly>()
+                .resume(jobs, handle, sequence, now)
                 .map(|s| display_optional(s, "priority", |r| optional(r.priority))),
             Self::SumPriority => query
-                .resume_sum::<TotalPriority>(jobs, handle, sequence, now)
+                .sum::<TotalPriority>()
+                .resume(jobs, handle, sequence, now)
                 .map(|s| display_optional(s, "priority", |r| optional(r.priority))),
             Self::SumScore => query
-                .resume_sum::<TotalScore>(jobs, handle, sequence, now)
+                .sum::<TotalScore>()
+                .resume(jobs, handle, sequence, now)
                 .map(|s| display_optional(s, "score", |r| r.score.to_string())),
-            Self::EntryIdCount => query
-                .resume_group_count::<EntryIdOnly>(jobs, handle, sequence, now)
+            Self::EntryIdCount => resume
+                .page(query.group_count::<EntryIdOnly>(), jobs)
                 .map(|s| display_counts(s, "entry_id", |k| k.entry_id.to_string())),
-            Self::EntryIdCountNote => query
-                .resume_group_count_field::<EntryIdOnly>("note", jobs, handle, sequence, now)
+            Self::EntryIdCountNote => resume
+                .page(query.group_count_field::<EntryIdOnly>("note"), jobs)
                 .map(|s| display_counts(s, "entry_id", |k| k.entry_id.to_string())),
-            Self::EntryIdCountPriority => query
-                .resume_group_count_field::<EntryIdOnly>("priority", jobs, handle, sequence, now)
+            Self::EntryIdCountPriority => resume
+                .page(query.group_count_field::<EntryIdOnly>("priority"), jobs)
                 .map(|s| display_counts(s, "entry_id", |k| k.entry_id.to_string())),
-            Self::EntryIdDistinctCountNote => query
-                .resume_group_count_distinct::<EntryIdOnly, NoteOnly>(jobs, handle, sequence, now)
+            Self::EntryIdDistinctCountNote => resume
+                .page(query.group_count_distinct::<EntryIdOnly, NoteOnly>(), jobs)
                 .map(|s| display_counts(s, "entry_id", |k| k.entry_id.to_string())),
-            Self::EntryIdMinNote => query
-                .resume_group_min::<EntryIdOnly, NoteOnly>(jobs, handle, sequence, now)
+            Self::EntryIdMinNote => resume
+                .page(query.group_min::<EntryIdOnly, NoteOnly>(), jobs)
                 .map(|s| {
                     display(s, |p| {
                         values(
@@ -711,8 +748,8 @@ impl DocumentSelector {
                         )
                     })
                 }),
-            Self::EntryIdMaxNote => query
-                .resume_group_max::<EntryIdOnly, NoteOnly>(jobs, handle, sequence, now)
+            Self::EntryIdMaxNote => resume
+                .page(query.group_max::<EntryIdOnly, NoteOnly>(), jobs)
                 .map(|s| {
                     display(s, |p| {
                         values(
@@ -723,8 +760,8 @@ impl DocumentSelector {
                         )
                     })
                 }),
-            Self::EntryIdMinPriority => query
-                .resume_group_min::<EntryIdOnly, PriorityOnly>(jobs, handle, sequence, now)
+            Self::EntryIdMinPriority => resume
+                .page(query.group_min::<EntryIdOnly, PriorityOnly>(), jobs)
                 .map(|s| {
                     display(s, |p| {
                         values(
@@ -735,8 +772,8 @@ impl DocumentSelector {
                         )
                     })
                 }),
-            Self::EntryIdMaxPriority => query
-                .resume_group_max::<EntryIdOnly, PriorityOnly>(jobs, handle, sequence, now)
+            Self::EntryIdMaxPriority => resume
+                .page(query.group_max::<EntryIdOnly, PriorityOnly>(), jobs)
                 .map(|s| {
                     display(s, |p| {
                         values(
@@ -747,8 +784,8 @@ impl DocumentSelector {
                         )
                     })
                 }),
-            Self::EntryIdSumPriority => query
-                .resume_group_sum::<EntryIdOnly, TotalPriority>(jobs, handle, sequence, now)
+            Self::EntryIdSumPriority => resume
+                .page(query.group_sum::<EntryIdOnly, TotalPriority>(), jobs)
                 .map(|s| {
                     display(s, |p| {
                         values(
@@ -759,8 +796,8 @@ impl DocumentSelector {
                         )
                     })
                 }),
-            Self::EntryIdSumScore => query
-                .resume_group_sum::<EntryIdOnly, TotalScore>(jobs, handle, sequence, now)
+            Self::EntryIdSumScore => resume
+                .page(query.group_sum::<EntryIdOnly, TotalScore>(), jobs)
                 .map(|s| {
                     display(s, |p| {
                         values(
@@ -783,73 +820,74 @@ impl DecimalRowSelector {
         now: Timestamp,
         expires: Timestamp,
     ) -> Result<JobHandle, Error> {
+        let query = query.retained();
         match self {
-            Self::CountValue => query.start_count_field("value", jobs, now, expires),
-            Self::DistinctCountValue => {
-                query.start_count_distinct::<TotalDecimal>(jobs, now, expires)
-            }
-            Self::ZoneCountValue => {
-                query.start_group_count_field::<ZoneOnly>("value", jobs, now, expires)
-            }
-            Self::ZoneDistinctCountValue => {
-                query.start_group_count_distinct::<ZoneOnly, TotalDecimal>(jobs, now, expires)
-            }
-            Self::CountMaybe => query.start_count_field("maybe", jobs, now, expires),
-            Self::DistinctCountMaybe => {
-                query.start_count_distinct::<OptionalDecimal>(jobs, now, expires)
-            }
-            Self::ZoneCountMaybe => {
-                query.start_group_count_field::<ZoneOnly>("maybe", jobs, now, expires)
-            }
-            Self::ZoneDistinctCountMaybe => {
-                query.start_group_count_distinct::<ZoneOnly, OptionalDecimal>(jobs, now, expires)
-            }
-            Self::Count => query.start_count(jobs, now, expires),
-            Self::ZoneCount => query.start_group_count::<ZoneOnly>(jobs, now, expires),
-            Self::MinValue => query.start_min::<TotalDecimal>(jobs, now, expires),
-            Self::ZoneMinValue => {
-                query.start_group_min::<ZoneOnly, TotalDecimal>(jobs, now, expires)
-            }
-            Self::MaxValue => query.start_max::<TotalDecimal>(jobs, now, expires),
-            Self::ZoneMaxValue => {
-                query.start_group_max::<ZoneOnly, TotalDecimal>(jobs, now, expires)
-            }
-            Self::MinMaybe => query.start_min::<OptionalDecimal>(jobs, now, expires),
-            Self::ZoneMinMaybe => {
-                query.start_group_min::<ZoneOnly, OptionalDecimal>(jobs, now, expires)
-            }
-            Self::MaxMaybe => query.start_max::<OptionalDecimal>(jobs, now, expires),
-            Self::ZoneMaxMaybe => {
-                query.start_group_max::<ZoneOnly, OptionalDecimal>(jobs, now, expires)
-            }
-            Self::SumValue => query.start_sum::<TotalDecimal>(jobs, now, expires),
+            Self::CountValue => query.count_field("value").start(jobs, now, expires),
+            Self::DistinctCountValue => query
+                .count_distinct::<TotalDecimal>()
+                .start(jobs, now, expires),
+            Self::ZoneCountValue => query
+                .group_count_field::<ZoneOnly>("value")
+                .start(jobs, now, expires),
+            Self::ZoneDistinctCountValue => query
+                .group_count_distinct::<ZoneOnly, TotalDecimal>()
+                .start(jobs, now, expires),
+            Self::CountMaybe => query.count_field("maybe").start(jobs, now, expires),
+            Self::DistinctCountMaybe => query
+                .count_distinct::<OptionalDecimal>()
+                .start(jobs, now, expires),
+            Self::ZoneCountMaybe => query
+                .group_count_field::<ZoneOnly>("maybe")
+                .start(jobs, now, expires),
+            Self::ZoneDistinctCountMaybe => query
+                .group_count_distinct::<ZoneOnly, OptionalDecimal>()
+                .start(jobs, now, expires),
+            Self::Count => query.count().start(jobs, now, expires),
+            Self::ZoneCount => query.group_count::<ZoneOnly>().start(jobs, now, expires),
+            Self::MinValue => query.min::<TotalDecimal>().start(jobs, now, expires),
+            Self::ZoneMinValue => query
+                .group_min::<ZoneOnly, TotalDecimal>()
+                .start(jobs, now, expires),
+            Self::MaxValue => query.max::<TotalDecimal>().start(jobs, now, expires),
+            Self::ZoneMaxValue => query
+                .group_max::<ZoneOnly, TotalDecimal>()
+                .start(jobs, now, expires),
+            Self::MinMaybe => query.min::<OptionalDecimal>().start(jobs, now, expires),
+            Self::ZoneMinMaybe => query
+                .group_min::<ZoneOnly, OptionalDecimal>()
+                .start(jobs, now, expires),
+            Self::MaxMaybe => query.max::<OptionalDecimal>().start(jobs, now, expires),
+            Self::ZoneMaxMaybe => query
+                .group_max::<ZoneOnly, OptionalDecimal>()
+                .start(jobs, now, expires),
+            Self::SumValue => query.sum::<TotalDecimal>().start(jobs, now, expires),
             Self::ZoneSummaryValue => query
-                .start_group_summary::<ZoneOnly, TotalDecimal, TotalDecimal>(jobs, now, expires),
+                .group_summary::<ZoneOnly, TotalDecimal, TotalDecimal>()
+                .start(jobs, now, expires),
             Self::ZoneSummaryMaybe => query
-                .start_group_summary::<ZoneOnly, OptionalDecimal, OptionalDecimal>(
-                    jobs, now, expires,
-                ),
-            Self::ZoneSumValue => {
-                query.start_group_sum::<ZoneOnly, TotalDecimal>(jobs, now, expires)
-            }
-            Self::AvgValue => query.start_avg::<TotalDecimal>(jobs, now, expires),
-            Self::ZoneAvgValue => {
-                query.start_group_avg::<ZoneOnly, TotalDecimal>(jobs, now, expires)
-            }
-            Self::SumMaybe => query.start_sum::<OptionalDecimal>(jobs, now, expires),
-            Self::ZoneSumMaybe => {
-                query.start_group_sum::<ZoneOnly, OptionalDecimal>(jobs, now, expires)
-            }
-            Self::AvgMaybe => query.start_avg::<OptionalDecimal>(jobs, now, expires),
-            Self::ZoneAvgMaybe => {
-                query.start_group_avg::<ZoneOnly, OptionalDecimal>(jobs, now, expires)
-            }
+                .group_summary::<ZoneOnly, OptionalDecimal, OptionalDecimal>()
+                .start(jobs, now, expires),
+            Self::ZoneSumValue => query
+                .group_sum::<ZoneOnly, TotalDecimal>()
+                .start(jobs, now, expires),
+            Self::AvgValue => query.avg::<TotalDecimal>().start(jobs, now, expires),
+            Self::ZoneAvgValue => query
+                .group_avg::<ZoneOnly, TotalDecimal>()
+                .start(jobs, now, expires),
+            Self::SumMaybe => query.sum::<OptionalDecimal>().start(jobs, now, expires),
+            Self::ZoneSumMaybe => query
+                .group_sum::<ZoneOnly, OptionalDecimal>()
+                .start(jobs, now, expires),
+            Self::AvgMaybe => query.avg::<OptionalDecimal>().start(jobs, now, expires),
+            Self::ZoneAvgMaybe => query
+                .group_avg::<ZoneOnly, OptionalDecimal>()
+                .start(jobs, now, expires),
         }
     }
 
     fn resume(
         self,
-        query: Query<'_, DecimalRow>,
+        query: RetainedQuery<'_, DecimalRow>,
         jobs: &mut AggregateJobs,
         resume: &Resume<'_>,
     ) -> Result<Response, Error> {
@@ -877,95 +915,111 @@ impl DecimalRowSelector {
             })
         };
         match self {
-            Self::ZoneSummaryValue => query
-                .resume_group_summary::<ZoneOnly, TotalDecimal, TotalDecimal>(
-                    jobs, handle, sequence, now,
+            Self::ZoneSummaryValue => resume
+                .page(
+                    query.group_summary::<ZoneOnly, TotalDecimal, TotalDecimal>(),
+                    jobs,
                 )
                 .map(|s| display_summary(s, "zone", super::decimal_summary_row)),
-            Self::ZoneSummaryMaybe => query
-                .resume_group_summary::<ZoneOnly, OptionalDecimal, OptionalDecimal>(
-                    jobs, handle, sequence, now,
+            Self::ZoneSummaryMaybe => resume
+                .page(
+                    query.group_summary::<ZoneOnly, OptionalDecimal, OptionalDecimal>(),
+                    jobs,
                 )
                 .map(|s| display_summary(s, "zone", super::optional_summary_row)),
             Self::CountValue => query
-                .resume_count_field("value", jobs, handle, sequence, now)
+                .count_field("value")
+                .resume(jobs, handle, sequence, now)
                 .map(display_count),
             Self::DistinctCountValue => query
-                .resume_count_distinct::<TotalDecimal>(jobs, handle, sequence, now)
+                .count_distinct::<TotalDecimal>()
+                .resume(jobs, handle, sequence, now)
                 .map(display_count),
-            Self::ZoneCountValue => query
-                .resume_group_count_field::<ZoneOnly>("value", jobs, handle, sequence, now)
+            Self::ZoneCountValue => resume
+                .page(query.group_count_field::<ZoneOnly>("value"), jobs)
                 .map(|s| display_counts(s, "zone", |k| k.zone.to_string())),
-            Self::ZoneDistinctCountValue => query
-                .resume_group_count_distinct::<ZoneOnly, TotalDecimal>(jobs, handle, sequence, now)
+            Self::ZoneDistinctCountValue => resume
+                .page(query.group_count_distinct::<ZoneOnly, TotalDecimal>(), jobs)
                 .map(|s| display_counts(s, "zone", |k| k.zone.to_string())),
             Self::CountMaybe => query
-                .resume_count_field("maybe", jobs, handle, sequence, now)
+                .count_field("maybe")
+                .resume(jobs, handle, sequence, now)
                 .map(display_count),
             Self::DistinctCountMaybe => query
-                .resume_count_distinct::<OptionalDecimal>(jobs, handle, sequence, now)
+                .count_distinct::<OptionalDecimal>()
+                .resume(jobs, handle, sequence, now)
                 .map(display_count),
-            Self::ZoneCountMaybe => query
-                .resume_group_count_field::<ZoneOnly>("maybe", jobs, handle, sequence, now)
+            Self::ZoneCountMaybe => resume
+                .page(query.group_count_field::<ZoneOnly>("maybe"), jobs)
                 .map(|s| display_counts(s, "zone", |k| k.zone.to_string())),
-            Self::ZoneDistinctCountMaybe => query
-                .resume_group_count_distinct::<ZoneOnly, OptionalDecimal>(
-                    jobs, handle, sequence, now,
+            Self::ZoneDistinctCountMaybe => resume
+                .page(
+                    query.group_count_distinct::<ZoneOnly, OptionalDecimal>(),
+                    jobs,
                 )
                 .map(|s| display_counts(s, "zone", |k| k.zone.to_string())),
             Self::Count => query
-                .resume_count(jobs, handle, sequence, now)
+                .count()
+                .resume(jobs, handle, sequence, now)
                 .map(display_count),
-            Self::ZoneCount => query
-                .resume_group_count::<ZoneOnly>(jobs, handle, sequence, now)
+            Self::ZoneCount => resume
+                .page(query.group_count::<ZoneOnly>(), jobs)
                 .map(|s| display_counts(s, "zone", |k| k.zone.to_string())),
             Self::SumValue => query
-                .resume_sum::<TotalDecimal>(jobs, handle, sequence, now)
+                .sum::<TotalDecimal>()
+                .resume(jobs, handle, sequence, now)
                 .map(value),
             Self::AvgValue => query
-                .resume_avg::<TotalDecimal>(jobs, handle, sequence, now)
+                .avg::<TotalDecimal>()
+                .resume(jobs, handle, sequence, now)
                 .map(value),
             Self::MinValue => query
-                .resume_min::<TotalDecimal>(jobs, handle, sequence, now)
+                .min::<TotalDecimal>()
+                .resume(jobs, handle, sequence, now)
                 .map(value),
             Self::MaxValue => query
-                .resume_max::<TotalDecimal>(jobs, handle, sequence, now)
+                .max::<TotalDecimal>()
+                .resume(jobs, handle, sequence, now)
                 .map(value),
-            Self::ZoneSumValue => query
-                .resume_group_sum::<ZoneOnly, TotalDecimal>(jobs, handle, sequence, now)
+            Self::ZoneSumValue => resume
+                .page(query.group_sum::<ZoneOnly, TotalDecimal>(), jobs)
                 .map(zone_value),
-            Self::ZoneAvgValue => query
-                .resume_group_avg::<ZoneOnly, TotalDecimal>(jobs, handle, sequence, now)
+            Self::ZoneAvgValue => resume
+                .page(query.group_avg::<ZoneOnly, TotalDecimal>(), jobs)
                 .map(zone_value),
-            Self::ZoneMinValue => query
-                .resume_group_min::<ZoneOnly, TotalDecimal>(jobs, handle, sequence, now)
+            Self::ZoneMinValue => resume
+                .page(query.group_min::<ZoneOnly, TotalDecimal>(), jobs)
                 .map(zone_value),
-            Self::ZoneMaxValue => query
-                .resume_group_max::<ZoneOnly, TotalDecimal>(jobs, handle, sequence, now)
+            Self::ZoneMaxValue => resume
+                .page(query.group_max::<ZoneOnly, TotalDecimal>(), jobs)
                 .map(zone_value),
             Self::SumMaybe => query
-                .resume_sum::<OptionalDecimal>(jobs, handle, sequence, now)
+                .sum::<OptionalDecimal>()
+                .resume(jobs, handle, sequence, now)
                 .map(maybe),
             Self::AvgMaybe => query
-                .resume_avg::<OptionalDecimal>(jobs, handle, sequence, now)
+                .avg::<OptionalDecimal>()
+                .resume(jobs, handle, sequence, now)
                 .map(maybe),
             Self::MinMaybe => query
-                .resume_min::<OptionalDecimal>(jobs, handle, sequence, now)
+                .min::<OptionalDecimal>()
+                .resume(jobs, handle, sequence, now)
                 .map(maybe),
             Self::MaxMaybe => query
-                .resume_max::<OptionalDecimal>(jobs, handle, sequence, now)
+                .max::<OptionalDecimal>()
+                .resume(jobs, handle, sequence, now)
                 .map(maybe),
-            Self::ZoneSumMaybe => query
-                .resume_group_sum::<ZoneOnly, OptionalDecimal>(jobs, handle, sequence, now)
+            Self::ZoneSumMaybe => resume
+                .page(query.group_sum::<ZoneOnly, OptionalDecimal>(), jobs)
                 .map(zone_maybe),
-            Self::ZoneAvgMaybe => query
-                .resume_group_avg::<ZoneOnly, OptionalDecimal>(jobs, handle, sequence, now)
+            Self::ZoneAvgMaybe => resume
+                .page(query.group_avg::<ZoneOnly, OptionalDecimal>(), jobs)
                 .map(zone_maybe),
-            Self::ZoneMinMaybe => query
-                .resume_group_min::<ZoneOnly, OptionalDecimal>(jobs, handle, sequence, now)
+            Self::ZoneMinMaybe => resume
+                .page(query.group_min::<ZoneOnly, OptionalDecimal>(), jobs)
                 .map(zone_maybe),
-            Self::ZoneMaxMaybe => query
-                .resume_group_max::<ZoneOnly, OptionalDecimal>(jobs, handle, sequence, now)
+            Self::ZoneMaxMaybe => resume
+                .page(query.group_max::<ZoneOnly, OptionalDecimal>(), jobs)
                 .map(zone_maybe),
         }
     }
@@ -979,81 +1033,79 @@ impl BinaryObjectSelector {
         now: Timestamp,
         expires: Timestamp,
     ) -> Result<JobHandle, Error> {
+        let query = query.retained();
         match self {
-            Self::Count => query.start_count(jobs, now, expires),
-            Self::CountPayload | Self::CountOptional => query.start_count_field(
-                if self == Self::CountPayload {
+            Self::Count => query.count().start(jobs, now, expires),
+            Self::CountPayload | Self::CountOptional => query
+                .count_field(if self == Self::CountPayload {
                     "payload"
                 } else {
                     "optional"
-                },
-                jobs,
-                now,
-                expires,
-            ),
-            Self::DistinctCountPayload => query.start_count_distinct::<Payload>(jobs, now, expires),
+                })
+                .start(jobs, now, expires),
+            Self::DistinctCountPayload => {
+                query.count_distinct::<Payload>().start(jobs, now, expires)
+            }
             Self::DistinctCountOptional => {
-                query.start_count_distinct::<Optional>(jobs, now, expires)
+                query.count_distinct::<Optional>().start(jobs, now, expires)
             }
-            Self::MinPayload => query.start_min::<Payload>(jobs, now, expires),
-            Self::MaxPayload => query.start_max::<Payload>(jobs, now, expires),
-            Self::MinOptional => query.start_min::<Optional>(jobs, now, expires),
-            Self::MaxOptional => query.start_max::<Optional>(jobs, now, expires),
-            Self::PayloadCount => query.start_group_count::<Payload>(jobs, now, expires),
-            Self::PayloadCountOptional => {
-                query.start_group_count_field::<Payload>("optional", jobs, now, expires)
-            }
-            Self::OptionalCount => query.start_group_count::<Optional>(jobs, now, expires),
-            Self::OptionalCountOptional => {
-                query.start_group_count_field::<Optional>("optional", jobs, now, expires)
-            }
+            Self::MinPayload => query.min::<Payload>().start(jobs, now, expires),
+            Self::MaxPayload => query.max::<Payload>().start(jobs, now, expires),
+            Self::MinOptional => query.min::<Optional>().start(jobs, now, expires),
+            Self::MaxOptional => query.max::<Optional>().start(jobs, now, expires),
+            Self::PayloadCount => query.group_count::<Payload>().start(jobs, now, expires),
+            Self::PayloadCountOptional => query
+                .group_count_field::<Payload>("optional")
+                .start(jobs, now, expires),
+            Self::OptionalCount => query.group_count::<Optional>().start(jobs, now, expires),
+            Self::OptionalCountOptional => query
+                .group_count_field::<Optional>("optional")
+                .start(jobs, now, expires),
         }
     }
 
     fn resume(
         self,
-        query: Query<'_, BinaryObject>,
+        query: RetainedQuery<'_, BinaryObject>,
         jobs: &mut AggregateJobs,
         resume: &Resume<'_>,
     ) -> Result<Response, Error> {
         let (handle, sequence, now) = (resume.handle, resume.request.sequence, resume.now);
         match self {
             Self::Count => query
-                .resume_count(jobs, handle, sequence, now)
+                .count()
+                .resume(jobs, handle, sequence, now)
                 .map(display_count),
             Self::CountPayload | Self::CountOptional => query
-                .resume_count_field(
-                    if self == Self::CountPayload {
-                        "payload"
-                    } else {
-                        "optional"
-                    },
-                    jobs,
-                    handle,
-                    sequence,
-                    now,
-                )
+                .count_field(if self == Self::CountPayload {
+                    "payload"
+                } else {
+                    "optional"
+                })
+                .resume(jobs, handle, sequence, now)
                 .map(display_count),
             Self::DistinctCountPayload => query
-                .resume_count_distinct::<Payload>(jobs, handle, sequence, now)
+                .count_distinct::<Payload>()
+                .resume(jobs, handle, sequence, now)
                 .map(display_count),
             Self::DistinctCountOptional => query
-                .resume_count_distinct::<Optional>(jobs, handle, sequence, now)
+                .count_distinct::<Optional>()
+                .resume(jobs, handle, sequence, now)
                 .map(display_count),
             Self::MinPayload | Self::MaxPayload => {
                 let step = if self == Self::MinPayload {
-                    query.resume_min::<Payload>(jobs, handle, sequence, now)
+                    query.min::<Payload>().resume(jobs, handle, sequence, now)
                 } else {
-                    query.resume_max::<Payload>(jobs, handle, sequence, now)
+                    query.max::<Payload>().resume(jobs, handle, sequence, now)
                 };
 
                 step.map(|s| display_optional(s, "payload", |r| super::hex(&r.payload)))
             }
             Self::MinOptional | Self::MaxOptional => {
                 let step = if self == Self::MinOptional {
-                    query.resume_min::<Optional>(jobs, handle, sequence, now)
+                    query.min::<Optional>().resume(jobs, handle, sequence, now)
                 } else {
-                    query.resume_max::<Optional>(jobs, handle, sequence, now)
+                    query.max::<Optional>().resume(jobs, handle, sequence, now)
                 };
 
                 step.map(|s| {
@@ -1065,17 +1117,17 @@ impl BinaryObjectSelector {
                     })
                 })
             }
-            Self::PayloadCount => query
-                .resume_group_count::<Payload>(jobs, handle, sequence, now)
+            Self::PayloadCount => resume
+                .page(query.group_count::<Payload>(), jobs)
                 .map(|s| display_counts(s, "payload", |k| super::hex(&k.payload))),
-            Self::PayloadCountOptional => query
-                .resume_group_count_field::<Payload>("optional", jobs, handle, sequence, now)
+            Self::PayloadCountOptional => resume
+                .page(query.group_count_field::<Payload>("optional"), jobs)
                 .map(|s| display_counts(s, "payload", |k| super::hex(&k.payload))),
-            Self::OptionalCount => query
-                .resume_group_count::<Optional>(jobs, handle, sequence, now)
+            Self::OptionalCount => resume
+                .page(query.group_count::<Optional>(), jobs)
                 .map(|s| display_counts(s, "optional", |k| blob::optional_hex(k.optional))),
-            Self::OptionalCountOptional => query
-                .resume_group_count_field::<Optional>("optional", jobs, handle, sequence, now)
+            Self::OptionalCountOptional => resume
+                .page(query.group_count_field::<Optional>("optional"), jobs)
                 .map(|s| display_counts(s, "optional", |k| blob::optional_hex(k.optional))),
         }
     }

@@ -18,10 +18,17 @@ async fn shutdown() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(crate) enum Mode {
+    Browser,
+    Desktop,
+    Serve,
+}
+
 pub(crate) async fn serve(
     listener: tokio::net::TcpListener,
     routes: Router,
-    mode: &str,
+    mode: Mode,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let assets = if let Some(directory) = std::env::var_os("IC_DB_EXPLORER_UI") {
         Router::new().fallback_service(ServeDir::new(directory))
@@ -66,7 +73,7 @@ pub(crate) async fn serve(
     println!("IC DB Explorer  {url}");
     let mut desktop = None;
     match mode {
-        "browser" => {
+        Mode::Browser => {
             let opener = if cfg!(target_os = "macos") {
                 "open"
             } else {
@@ -76,7 +83,7 @@ pub(crate) async fn serve(
                 eprintln!("Could not launch the browser ({error}). Open {url}");
             }
         }
-        "desktop" => {
+        Mode::Desktop => {
             desktop = Some(
                 tokio::process::Command::new(std::env::current_exe()?.with_file_name(format!(
                     "ic-db-explorer-desktop{}",
@@ -87,8 +94,7 @@ pub(crate) async fn serve(
                 .spawn()?,
             )
         }
-        "serve" => (),
-        _ => return Err("expected browser, desktop or serve".into()),
+        Mode::Serve => (),
     }
     axum::serve(listener, app)
         .with_graceful_shutdown(async move {

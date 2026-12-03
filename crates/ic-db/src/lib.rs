@@ -131,9 +131,9 @@ pub use store::{
     Aggregate, Batch, BrowseEntity, BrowseFrom, BrowsePage, BrowseValue, Column, Comparison,
     CopyStatus, CopyStep, CountPage, DeletePage, GetMany, GroupCount, GroupCursor, GroupOrder,
     GroupPage, GroupSummaries, GroupSummary, GroupSummaryPage, GroupValue, JobHandle, JobOutcome,
-    JobStep, MANIFEST_FORMAT, OrderTerm, Page, QueryCursor, QueryOperand, QueryPage,
-    SchemaTransition, SelectColumns, SelectedGetMany, SelectedQuery, Selection, SortDirection,
-    SummaryMeasure,
+    JobStep, MANIFEST_FORMAT, NamedRecord, OrderTerm, Page, QueryCursor, QueryOperand, QueryPage,
+    RetainedCount, RetainedGroups, RetainedQuery, RetainedValue, SchemaTransition, SelectColumns,
+    SelectedGetMany, SelectedQuery, Selection, SortDirection, SummaryMeasure, TopRows,
 };
 pub use store_key::MAX_INDEX_KEY_BYTES;
 pub use time::{Duration, TimeParseError, Timestamp};
@@ -236,7 +236,7 @@ pub enum Error {
     InvalidQuery,
     /// A query requiring at most one matching entity found a second.
     MultipleMatches,
-    /// Complete collection proved that the result exceeds the caller’s row cap.
+    /// A complete collection or nonresumable sorted page proved an extra result beyond its row cap.
     TooManyRows,
     /// Malformed continuation or a different database/schema/query boundary.
     InvalidCursor,

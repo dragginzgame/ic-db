@@ -397,17 +397,23 @@ fn duration_totals_round_once_and_survive_job_reopen() {
 
         let now = Timestamp::EPOCH;
         let handle = query()
-            .start_avg::<Delay>(&mut jobs, now, Timestamp::from_millis(100))
+            .retained()
+            .avg::<Delay>()
+            .start(&mut jobs, now, Timestamp::from_millis(100))
             .unwrap();
         let first = query()
             .work_limit(1)
-            .resume_avg::<Delay>(&mut jobs, &handle, 0, now)
+            .retained()
+            .avg::<Delay>()
+            .resume(&mut jobs, &handle, 0, now)
             .unwrap();
         assert!(matches!(first.outcome, JobOutcome::Running));
         drop(jobs);
         let mut jobs = AggregateJobs::open(runtime.open_memory(&job_slot).unwrap()).unwrap();
         let step = query()
-            .resume_avg::<Delay>(&mut jobs, &handle, first.sequence, now)
+            .retained()
+            .avg::<Delay>()
+            .resume(&mut jobs, &handle, first.sequence, now)
             .unwrap();
         let JobOutcome::Complete(value) = step.outcome else {
             panic!("expected completed average")

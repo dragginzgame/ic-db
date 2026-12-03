@@ -1776,6 +1776,7 @@ name = "ic-db-explorer"
 version = "0.7.4"
 dependencies = [
  "axum",
+ "clap",
  "ic-db",
  "ic-db-cli",
  "ic-testkit",
@@ -1790,6 +1791,7 @@ dependencies = [
 name = "ic-db-explorer-desktop"
 version = "0.7.4"
 dependencies = [
+ "clap",
  "tauri",
  "tauri-build",
  "toko-tooling",

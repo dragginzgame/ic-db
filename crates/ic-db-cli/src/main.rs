@@ -244,7 +244,7 @@ enum InputCommand {
     Aggregate(AggregateArgs),
     /// Read one fluent page from a local fixture entity.
     #[command(
-        after_help = "Order defaults to the primary key. --order-by prefers a complete ordered path; otherwise it scans all matches and retains the best requested rows (at most 32, 128 KiB retained buffers). --desc reverses every component.\nComplete sorting applies --limit after scanning; work exhaustion refuses. It has no cursor. Sorted DISTINCT requires an identity result or all varying projected fields first in --order-by (ignore fields fixed by a mandatory literal equality); the sorter keeps the best --limit distinct results. Duplicates consume scan work.\nUse the returned cursor with --after and the same entity, filters, order, projection and DISTINCT setting. An empty page may still continue.\n--limit counts returned rows; --work counts examined candidates, including duplicates.\n--select id works for all four query entities; id,amount and category work for Entry. Filters use the fields' exact declared types.\nCategory DISTINCT uses live pages with --order-by category even when individual rows in a category fail the filters. Without an explicit sort or an eligible live path, it collects one complete result in first-match order: at most 32 values, no --after, and no partial output when work, state, row or output bounds cannot fit.\n--select exists stops at the first validated match; false requires a proven end of input. --select count counts matching rows; category,count groups Entry rows. Aggregates must finish within --work, refuse --after, --distinct and input ordering, and never return partial aggregates. --limit selects completed groups, not input rows. Extrema return no rows when no present value exists."
+        after_help = "Order defaults to the primary key. --order-by prefers an ordered index. A complete in-memory sort can return a page when all matches fit. --desc reverses every component.\nIf more sorted matches exist than fit in --limit, the query returns an error. Use --top N for the best 1–32 matches or an indexed order to page through all results. Sorted DISTINCT requires an identity result or all varying projected fields first in --order-by (ignore fields fixed by a mandatory literal equality); the sorter applies --top after deduplication. Duplicates consume scan work.\nUse the returned cursor with --after and the same entity, filters, order, projection and DISTINCT setting. An empty page may still continue.\n--limit counts returned rows; --work counts examined candidates, including duplicates.\n--select id works for all four query entities; id,amount and category work for Entry. Filters use the fields' exact declared types.\nCategory DISTINCT uses live pages with --order-by category even when individual rows in a category fail the filters. Without an explicit sort or an eligible live path, it collects one complete result in first-match order: at most 32 values, no --after, and no partial output when work, state, row or output bounds cannot fit.\n--select exists stops at the first validated match; false requires a proven end of input. --select count counts matching rows; category,count groups Entry rows. Aggregates must finish within --work, refuse --after, --distinct and input ordering, and never return partial aggregates. --limit selects completed groups, not input rows. Extrema return no rows when no present value exists."
     )]
     Query(QueryArgs),
 }
@@ -274,10 +274,16 @@ impl InputCommand {
     fn into_action(self) -> Result<Action, String> {
         Ok(match self {
             Self::Local(command) => Action::Local(command),
+            Self::Query(args) if args.top.is_some() && !args.select.is_rows() => {
+                return Err("top requires a row projection".into());
+            }
+            Self::Aggregate(args) if args.select.is_rows() => {
+                return Err("aggregate requires an aggregate selector".into());
+            }
             Self::Query(args) => Action::Query(QueryRequest {
                 entity: args.entity,
                 cursor: args.after.map(|cursor| cursor.0),
-                limit: args.limit,
+                limit: args.top.unwrap_or(args.limit),
                 entity_filters: args.entity_filters,
                 order: args.order.order_by,
                 descending: args.order.desc,
@@ -285,7 +291,12 @@ impl InputCommand {
                 bytes: FIXTURE_OUTPUT_BYTES,
                 select: args.select,
                 options: QueryOptions {
-                    distinct: args.distinct,
+                    rows: match (args.top, args.distinct) {
+                        (None, false) => ic_db_cli::RowMode::Page,
+                        (None, true) => ic_db_cli::RowMode::DistinctPage,
+                        (Some(_), false) => ic_db_cli::RowMode::Top,
+                        (Some(_), true) => ic_db_cli::RowMode::DistinctTop,
+                    },
                     group_bounds: args.group_bounds,
                     group_order: args.group_order,
                     filters: args.filters.into_filters()?,
@@ -327,7 +338,7 @@ struct AggregateArgs {
     /// Blob payload bounds filter input before accumulation.
     /// DISTINCT counts include absence; count:optional counts only present values.
     #[arg(long, default_value = "count")]
-    select: String,
+    select: ic_db_cli::selector::FixtureSelect,
     #[command(flatten)]
     filters: FilterArgs,
     #[command(flatten)]
@@ -360,6 +371,9 @@ struct QueryArgs {
     after: Option<CursorArg>,
     #[arg(long, default_value_t=3, value_parser=clap::value_parser!(u32).range(1..=32))]
     limit: u32,
+    /// Return the best N rows as one result, including an unindexed sort.
+    #[arg(long, conflicts_with_all = ["after", "limit"], value_parser=clap::value_parser!(u32).range(1..=32))]
+    top: Option<u32>,
     #[command(flatten)]
     entity_filters: EntityFilters,
     #[command(flatten)]
@@ -388,7 +402,7 @@ struct QueryArgs {
     /// Blob output uses lowercase 0x-prefixed hex; absence displays as —.
     /// DISTINCT counts include absence; count:optional counts only present values.
     #[arg(long, default_value = "full")]
-    select: String,
+    select: ic_db_cli::selector::FixtureSelect,
     /// Deduplicate projections using live indexed pages or a bounded complete result.
     #[arg(long)]
     distinct: bool,

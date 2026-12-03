@@ -2459,7 +2459,11 @@ fn text_indexes_preserve_exact_order_and_component_boundaries() {
     assert_eq!(page.rows[0].first, "😀");
     assert!(page.next.is_none());
     assert_eq!(lookup().first().unwrap().unwrap().first, "😀");
-    let ordered = lookup().order_by(&["bucket"]).descending().fetch().unwrap();
+    let ordered = lookup()
+        .order_by(&["bucket"])
+        .reverse_order()
+        .fetch()
+        .unwrap();
     assert_eq!((ordered.examined, ordered.fetched), (1, 1));
     assert_eq!(ordered.rows, page.rows);
     let explicit = db

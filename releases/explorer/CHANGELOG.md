@@ -1,5 +1,11 @@
 # IC DB Explorer changelog
 
+## [0.7.5] - Unreleased
+
+### 🔄 Changed
+
+- The schema example, fixture browser and desktop launcher provide Clap help and validate arguments before opening the explorer.
+
 ## [0.7.4] - 2026-12-02
 
 ### 🔄 Changed

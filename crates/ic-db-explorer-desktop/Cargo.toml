@@ -14,6 +14,7 @@ ignored = ["toko-tooling"]
 category = "library_app"
 
 [dependencies]
+clap.workspace = true
 tauri = { workspace = true, features = ["wry"] }
 
 [build-dependencies]

@@ -94,6 +94,7 @@ Read the owning design contract before changing its behavior:
 
 ## CLI and qualification
 
+- Use Clap for Rust command-line arguments, including Explorer launchers and schema examples. Share typed value parsers with the fixture when an option crosses the transport boundary.
 - `make db` installs the CLI to `~/.local` (`DB_INSTALL_PREFIX` overrides it);
   it must not launch the console. Put tutorials in `--help`, not normal output.
   Use actual implemented `db` commands for quick starts and identify fixture scope.

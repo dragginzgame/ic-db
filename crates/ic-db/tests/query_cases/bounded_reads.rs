@@ -3,6 +3,56 @@ use super::*;
 use ic_db::design::prelude::*;
 
 #[test]
+fn ranked_reads_prove_winners_without_exposing_a_partial_page() {
+    let runtime = host(VectorMemory::default());
+    let db = create(&runtime, 1);
+    let indexed = || db.query::<Entry>().order_asc(Entry::ID);
+    let sorted = || {
+        db.query::<Entry>()
+            .order_by(&[Entry::AMOUNT, Entry::CATEGORY])
+    };
+    let page = indexed().limit(2).fetch().unwrap();
+    let cursor = page.next.unwrap();
+    assert_eq!(
+        indexed()
+            .work_limit(2)
+            .select(|r| r.id)
+            .top(2)
+            .unwrap()
+            .rows,
+        [1, 2]
+    );
+    assert!(matches!(indexed().work_limit(1).top(2), Err(Error::Limit)));
+    assert!(matches!(
+        indexed().after(&cursor).top(2),
+        Err(Error::InvalidQuery)
+    ));
+    assert!(matches!(indexed().limit(0).top(1), Err(Error::Limit)));
+    for n in [0, 33] {
+        assert!(matches!(indexed().top(n), Err(Error::Limit)));
+    }
+    assert!(matches!(
+        sorted().limit(2).select(|r| r.id).fetch(),
+        Err(Error::TooManyRows)
+    ));
+    let complete = sorted().limit(8).select(|r| r.id).fetch().unwrap();
+    assert!(complete.next.is_none());
+    assert_eq!(
+        sorted().select(|r| r.id).top(2).unwrap().rows,
+        complete.rows[..2]
+    );
+    assert_eq!(
+        ids(&indexed()
+            .reverse_order()
+            .reverse_order()
+            .top(2)
+            .unwrap()
+            .rows),
+        [1, 2]
+    );
+}
+
+#[test]
 fn complete_collection_checks_rows_work_bytes_and_projection() {
     let runtime = host(VectorMemory::default());
     let db = create(&runtime, 1);
@@ -36,7 +86,10 @@ fn complete_collection_checks_rows_work_bytes_and_projection() {
         q().select(|e| e.id).collect_bounded(8).unwrap(),
         (1..=8).rev().collect::<Vec<_>>()
     );
-    assert_eq!(q().collect_bounded_as::<Summary>(8).unwrap()[0].amount, 80);
+    assert_eq!(
+        q().select_as::<Summary>().collect_bounded(8).unwrap()[0].amount,
+        80
+    );
     assert!(matches!(
         db.query::<Entry>()
             .order_by(&[Entry::CATEGORY, Entry::ID])
@@ -79,7 +132,10 @@ fn complete_collection_distinguishes_a_late_match_from_overflow() {
         [300]
     );
     assert!(matches!(
-        query().work_limit(300).collect_bounded_as::<Summary>(0),
+        query()
+            .work_limit(300)
+            .select_as::<Summary>()
+            .collect_bounded(0),
         Err(Error::TooManyRows)
     ));
 }

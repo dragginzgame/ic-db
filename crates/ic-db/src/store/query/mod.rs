@@ -22,12 +22,15 @@ mod sort;
 mod union;
 use crate::member::ResolvedField;
 use crate::store_key::StoreKey;
-pub use select::{Column, SelectColumns, SelectedQuery, Selection};
+pub use select::{Column, NamedRecord, SelectColumns, SelectedQuery, Selection};
 
 pub use aggregate::{
     Aggregate, CountPage, GroupCount, GroupOrder, GroupSummaries, GroupSummary, GroupSummaryPage,
     GroupValue, SummaryMeasure,
-    jobs::{AggregateJobs, GroupCursor, GroupPage, JobHandle, JobOutcome, JobStep},
+    jobs::{
+        AggregateJobs, GroupCursor, GroupPage, JobHandle, JobOutcome, JobStep, RetainedCount,
+        RetainedGroups, RetainedValue,
+    },
 };
 
 use super::{
@@ -324,6 +327,30 @@ pub struct QueryPage<T> {
     pub output_bytes: usize,
 }
 
+/// Bounded winners and the cost of establishing their rank.
+#[derive(Debug)]
+pub struct TopRows<T> {
+    /// Up to the requested number of rows in query order.
+    pub rows: Vec<T>,
+    /// Primary or index candidates examined.
+    pub examined: usize,
+    /// Owner rows read.
+    pub fetched: usize,
+    /// Encoded result bytes.
+    pub output_bytes: usize,
+}
+
+impl<T> QueryPage<T> {
+    fn into_top(self) -> TopRows<T> {
+        TopRows {
+            rows: self.rows,
+            examined: self.examined,
+            fetched: self.fetched,
+            output_bytes: self.output_bytes,
+        }
+    }
+}
+
 impl QueryPage<Vec<u8>> {
     #[inline(never)]
     pub(super) fn decode_rows<R>(
@@ -531,6 +558,7 @@ impl<'a> Predicate<'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RowGoal {
     Page,
+    Top,
     First,
     Only,
     Complete(usize),
@@ -542,13 +570,17 @@ impl RowGoal {
             return Err(Error::Limit);
         }
         match self {
-            Self::Page => Ok(requested),
+            Self::Page | Self::Top => Ok(requested),
             Self::First => Ok(1),
             Self::Only => Ok(2),
             // Keep one extra sorted winner to prove overflow.
             Self::Complete(max) if max <= MAX_WORK => Ok(max + 1),
             Self::Complete(_) => Err(Error::Limit),
         }
+    }
+
+    fn filled_ordered_result(self, rows: usize, budget: usize) -> bool {
+        matches!(self, Self::First | Self::Top) && rows == budget
     }
 
     // Check a proven result before charging its bytes to the response.
@@ -828,9 +860,9 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// returns `Limit` if work, result count or combined bytes cannot fit; it
     /// never returns a partial result. An individually oversized row returns
     /// `RowTooLarge`. Comparison keys are bounded to 4096 bytes.
-    /// For enumeration across calls, [`Self::start_distinct`] and [`Self::resume_distinct`]
+    /// For enumeration across calls, [`RetainedQuery::distinct`] jobs
     /// retain up to 255 tuples within a 16 KiB job frame, then page the completed result.
-    /// Non-identity sorted DISTINCT retains the best `limit` distinct tuples. Its order
+    /// For `top(n)`, sorted DISTINCT retains the best `n` distinct tuples. Its order
     /// must lead with all varying projected fields. A mandatory literal equality
     /// fixes a field. Remove duplicates before applying `limit` and output bytes.
     #[must_use]
@@ -1127,10 +1159,10 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// A direct record member can be selected with [`crate::field_path!`].
     /// An explicitly listed primary key must be last. Bare names sort ascending. Pass (field, SortDirection) pairs for mixed directions.
     /// An empty slice needs an element type, e.g. `&[] as &[&str]`, and refuses at execution.
-    /// `descending` reverses the entire order. Prefer a complete ordered path.
-    /// Otherwise scan to completion while retaining the best `limit` rows within
-    /// 128 KiB of key/output buffers, then sort them. Non-identity DISTINCT retains
-    /// the best `limit` distinct tuples. Work exhaustion refuses; no
+    /// `reverse_order` reverses the entire order. Prefer a complete ordered path.
+    /// An in-memory sort uses up to 128 KiB of key/output buffers. With `fetch`,
+    /// the complete result must fit one page. With `top(n)`, retain the best `n`
+    /// results after duplicate removal. Work exhaustion refuses; no
     /// cursor is supported by this fallback. DISTINCT requires an identity result
     /// or an order led by all varying projected fields. Equality terms may fix
     /// leading index components. With `using_index`, require that path's order.
@@ -1142,20 +1174,20 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         self
     }
 
-    /// Reverse the complete result order, including its unique tie-breaker.
+    /// Reverse the complete result order, including its unique tie-breaker. Two reversals cancel.
     #[must_use]
-    pub fn descending(mut self) -> Self {
-        self.request.descending = true;
+    pub fn reverse_order(mut self) -> Self {
+        self.request.descending = !self.request.descending;
 
         self
     }
 
     /// Return at most 1..=32 matching rows in this page.
     /// Complete-collection DISTINCT refuses if the full result exceeds this cap.
-    /// Complete sorting examines the entire admitted input and retains at most
-    /// the requested number of winners, even when many more rows match.
+    /// A complete sort that proves an extra result returns `TooManyRows`.
+    /// To request a ranked subset, call [`Self::top`].
     /// For grouped aggregates, cap the complete selected result instead; use
-    /// `group_page` to set a retained grouped response's page size separately.
+    /// `page` on the retained operation to set a retained grouped response's page size separately.
     #[must_use]
     // Share the by-value builder step across repeated typed call sites.
     #[inline(never)]
@@ -1196,10 +1228,19 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// # Errors
     /// Refuses unsupported shapes, inexact operands, limits, invalid cursors and corruption.
     /// A selected output row larger than the whole byte allowance returns `RowTooLarge`.
+    /// An in-memory sort with more results than the page can hold
+    /// returns `TooManyRows`. Use an indexed order to paginate or [`Self::top`] for ranked winners.
     /// # Panics
     /// Supplier corruption traps without repair, as for direct record reads.
     pub fn fetch(self) -> Result<QueryPage<E>, Error> {
         observe!(query, { self.entity_page() })
+    }
+
+    /// Return the first 1..=32 winners in query order, including an in-memory sort when needed.
+    /// # Errors
+    /// Refuses a cursor or invalid count. Inconclusive work or byte exhaustion returns an error.
+    pub fn top(self, n: usize) -> Result<TopRows<E>, Error> {
+        self.top_page(n, Self::entity_page).map(QueryPage::into_top)
     }
 
     /// Fetch a page of typed primary keys. Covered scans trust the physical index
@@ -1231,14 +1272,6 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
             .map(|page| page.rows)
     }
 
-    /// Collect a complete named-record projection under the same bounds.
-    /// # Errors
-    /// Returns ordinary projection and complete-collection admission errors.
-    pub fn collect_bounded_as<R: Value>(self, max_rows: usize) -> Result<Vec<R>, Error> {
-        self.terminal_page(RowGoal::Complete(max_rows), Self::projected_page::<R>)
-            .map(|page| page.rows)
-    }
-
     /// Return the first matching entity in query order, or `None` on a proven miss.
     /// Uses a one-row page. For partial pages with resumable progress use `fetch`.
     /// # Errors
@@ -1246,14 +1279,6 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// if the work budget ends before a match or exhaustion is established.
     pub fn first(self) -> Result<Option<E>, Error> {
         self.terminal_page(RowGoal::First, Self::entity_page)
-            .map(|mut page| page.rows.pop())
-    }
-
-    /// Return the first projected record in query order.
-    /// # Errors
-    /// Applies the projection checks of [`Self::fetch_as`] and the work bound of [`Self::first`].
-    pub fn first_as<R: Value>(self) -> Result<Option<R>, Error> {
-        self.terminal_page(RowGoal::First, Self::projected_page::<R>)
             .map(|mut page| page.rows.pop())
     }
 
@@ -1268,14 +1293,16 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
             .map(|mut page| page.rows.pop())
     }
 
-    /// Return the sole projected result, or `None` on a proven miss.
-    /// With DISTINCT, a literal equality or fixed index prefix covering every
-    /// projected field lets an ordered traversal finish at the first match.
-    /// # Errors
-    /// Applies the projection checks of [`Self::fetch_as`] and the cardinality checks of [`Self::try_one`].
-    pub fn try_one_as<R: Value>(self) -> Result<Option<R>, Error> {
-        self.terminal_page(RowGoal::Only, Self::projected_page::<R>)
-            .map(|mut page| page.rows.pop())
+    fn top_page<R>(
+        mut self,
+        n: usize,
+        fetch: impl FnOnce(Self) -> Result<QueryPage<R>, Error>,
+    ) -> Result<QueryPage<R>, Error> {
+        // Preserve an invalid explicit page limit for ordinary terminal admission.
+        if (1..=super::MAX_PAGE_ROWS).contains(&self.request.rows) {
+            self.request.rows = n;
+        }
+        self.terminal_page(RowGoal::Top, fetch)
     }
 
     fn terminal_page<R>(
@@ -1284,45 +1311,33 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         fetch: impl FnOnce(Self) -> Result<QueryPage<R>, Error>,
     ) -> Result<QueryPage<R>, Error> {
         observe!(query, {
-            if matches!(terminal, RowGoal::Only | RowGoal::Complete(_))
-                && self.request.cursor.is_some()
+            if matches!(
+                terminal,
+                RowGoal::Top | RowGoal::Only | RowGoal::Complete(_)
+            ) && self.request.cursor.is_some()
             {
                 return Err(Error::InvalidQuery);
             }
             self.request.rows = terminal.row_budget(self.request.rows)?;
             self.request.goal = terminal;
             let page = fetch(self)?;
-            if matches!(terminal, RowGoal::Complete(_)) && page.next.is_some() {
+            if matches!(terminal, RowGoal::Top | RowGoal::Complete(_)) && page.next.is_some() {
                 return Err(Error::Limit);
             }
             Ok(page)
         })
     }
 
-    /// Project matching top-level fields into an existing `#[record]` type.
-    /// Names, optionality and complete value definitions must match exactly.
-    /// The record is an output shape, not a new stored entity or schema entry.
-    /// Byte limits count projected bytes; all source fields still undergo validation.
-    /// # Errors
-    /// Refuses non-record/empty or incompatible output shapes, and the same failures
-    /// as `fetch`. A continuation must use the same selected field shape.
-    /// # Panics
-    /// Supplier corruption traps without repair, as for direct record reads.
-    pub fn fetch_as<R: Value>(self) -> Result<QueryPage<R>, Error> {
-        observe!(query, { self.projected_page() })
+    /// Access revision-bound aggregate jobs for this query.
+    #[must_use]
+    pub fn retained(self) -> RetainedQuery<'a, E, M> {
+        RetainedQuery { query: self }
     }
+}
 
-    fn projected_page<R: Value>(self) -> Result<QueryPage<R>, Error> {
-        let raw = fetch_rows(
-            &self.db,
-            E::SCHEMA,
-            self.request,
-            Some(Projection::Record(R::definition())),
-        )?
-        .page;
-
-        raw.decode_rows(decode_record)
-    }
+/// A query for starting or resuming a retained aggregate.
+pub struct RetainedQuery<'a, E, M: Memory = ic_storage::DefaultMemoryImpl> {
+    query: Query<'a, E, M>,
 }
 
 #[derive(Clone, Copy)]
@@ -1966,7 +1981,7 @@ impl<'a> Plan<'a> {
             plan.selected |= entity.key_fields();
             plan.union = prefixes;
         }
-        if !matches!(request.goal, RowGoal::Complete(_)) {
+        if !matches!(request.goal, RowGoal::Top | RowGoal::Complete(_)) {
             plan.bind_cursor(entity, request, schema, incarnation, projection)?;
         }
 
@@ -2276,7 +2291,10 @@ fn execute_inner<M: Memory>(
                 ScanOutput::Distinct(collection) => {
                     collection.push(entity, request, &values, &bytes, &spans, &mut component)?;
                     // First occurrences follow traversal order, so first() can finish here.
-                    if request.goal == RowGoal::First {
+                    if request
+                        .goal
+                        .filled_ordered_result(collection.rows.len(), request.rows)
+                    {
                         break;
                     }
                 }
@@ -2303,7 +2321,9 @@ fn execute_inner<M: Memory>(
                     };
                     page.output_bytes += row.len();
                     page.rows.push(row);
-                    if request.goal == RowGoal::First
+                    if request
+                        .goal
+                        .filled_ordered_result(page.rows.len(), request.rows)
                         || plan.distinct.finishes_on_match(plan.fixed_components)
                     {
                         return Ok(page);

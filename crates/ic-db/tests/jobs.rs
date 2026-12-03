@@ -123,10 +123,14 @@ fn retained_blob_groups_and_distinct_merge_across_sparse_reopens_and_pages() {
                 .limit(3)
                 .filter_groups(Comparison::Ge, 7_u64)
                 .order_groups(GroupOrder::AggregateDescending)
-                .start_group_count::<Payload>(&mut jobs, time(0), time(100))
+                .retained()
+                .group_count::<Payload>()
+                .start(&mut jobs, time(0), time(100))
                 .unwrap();
             let unique = query()
-                .start_count_distinct::<Payload>(&mut jobs, time(0), time(100))
+                .retained()
+                .count_distinct::<Payload>()
+                .start(&mut jobs, time(0), time(100))
                 .unwrap();
             drop((db, jobs, runtime));
             let mut sequence = 0;
@@ -163,32 +167,30 @@ fn retained_blob_groups_and_distinct_merge_across_sparse_reopens_and_pages() {
                         q
                     }
                 };
-                let groups = || {
+                let groups = |bytes| {
                     query()
                         .limit(3)
                         .filter_groups(Comparison::Ge, 7_u64)
                         .order_groups(GroupOrder::AggregateDescending)
-                        .group_page(2, cursor.as_ref())
+                        .test_output_limit(bytes)
+                        .retained()
+                        .group_count::<Payload>()
+                        .page(2, cursor.as_ref())
                 };
                 let saved = backing.borrow().clone();
                 if cursor.is_some() {
                     assert!(matches!(
-                        groups().test_output_limit(1).resume_group_count::<Payload>(
-                            &mut jobs,
-                            &grouped,
-                            sequence,
-                            time(1)
-                        ),
+                        groups(1).resume(&mut jobs, &grouped, sequence, time(1)),
                         Err(Error::RowTooLarge)
                     ));
                     assert_eq!(*backing.borrow(), saved);
                 }
-                let step = groups()
-                    .resume_group_count::<Payload>(&mut jobs, &grouped, sequence, time(1))
+                let step = groups(128 * 1024)
+                    .resume(&mut jobs, &grouped, sequence, time(1))
                     .unwrap();
                 let checkpoint = backing.borrow().clone();
-                let retry = groups()
-                    .resume_group_count::<Payload>(&mut jobs, &grouped, sequence, time(1))
+                let retry = groups(128 * 1024)
+                    .resume(&mut jobs, &grouped, sequence, time(1))
                     .unwrap();
                 assert_eq!(
                     (retry.sequence, retry.examined),
@@ -218,7 +220,9 @@ fn retained_blob_groups_and_distinct_merge_across_sparse_reopens_and_pages() {
                 assert_eq!(*backing.borrow(), checkpoint);
                 if cursor.is_none() {
                     let count = query()
-                        .resume_count_distinct::<Payload>(&mut jobs, &unique, sequence, time(1))
+                        .retained()
+                        .count_distinct::<Payload>()
+                        .resume(&mut jobs, &unique, sequence, time(1))
                         .unwrap();
                     assert_eq!(
                         (count.sequence, count.examined),
@@ -307,9 +311,15 @@ fn retained_blob_group_prefix_selection_waits_for_final_winners_and_pages() {
                 query = query.using_index("flag", &[]);
             }
             let handle = if maximum {
-                query.start_group_max::<Flag, Payload>(&mut jobs, time(0), time(100))
+                query
+                    .retained()
+                    .group_max::<Flag, Payload>()
+                    .start(&mut jobs, time(0), time(100))
             } else {
-                query.start_group_min::<Flag, Payload>(&mut jobs, time(0), time(100))
+                query
+                    .retained()
+                    .group_min::<Flag, Payload>()
+                    .start(&mut jobs, time(0), time(100))
             }
             .unwrap();
             drop((db, jobs, runtime));
@@ -339,51 +349,30 @@ fn retained_blob_group_prefix_selection_waits_for_final_winners_and_pages() {
                         .filter_groups(Comparison::StartsWith, prefix)
                         .order_groups(GroupOrder::AggregateDescending)
                         .limit(2)
-                        .work_limit(1)
-                        .group_page(1, cursor.as_ref());
+                        .work_limit(1);
 
-                    if indexed {
+                    let query = if indexed {
                         q.using_index("flag", &[])
                     } else {
                         q
                     }
+                    .retained();
+                    let operation = if maximum {
+                        query.group_max::<Flag, Payload>()
+                    } else {
+                        query.group_min::<Flag, Payload>()
+                    };
+                    operation.page(1, cursor.as_ref())
                 };
                 if sequence == 1 {
                     let saved = backing.borrow().clone();
-                    let changed = if maximum {
-                        query(&[255]).resume_group_max::<Flag, Payload>(
-                            &mut jobs,
-                            &handle,
-                            sequence,
-                            time(1),
-                        )
-                    } else {
-                        query(&[255]).resume_group_min::<Flag, Payload>(
-                            &mut jobs,
-                            &handle,
-                            sequence,
-                            time(1),
-                        )
-                    };
+                    let changed = query(&[255]).resume(&mut jobs, &handle, sequence, time(1));
                     assert!(matches!(changed, Err(Error::InvalidJob)));
                     assert_eq!(*backing.borrow(), saved);
                 }
-                let step = if maximum {
-                    query(&[0]).resume_group_max::<Flag, Payload>(
-                        &mut jobs,
-                        &handle,
-                        sequence,
-                        time(1),
-                    )
-                } else {
-                    query(&[0]).resume_group_min::<Flag, Payload>(
-                        &mut jobs,
-                        &handle,
-                        sequence,
-                        time(1),
-                    )
-                }
-                .unwrap();
+                let step = query(&[0])
+                    .resume(&mut jobs, &handle, sequence, time(1))
+                    .unwrap();
                 sequence = step.sequence;
 
                 match step.outcome {
@@ -477,10 +466,14 @@ fn retained_optional_blob_groups_preserve_absence_across_chunks() {
             }
         };
         let groups = query()
-            .start_group_count_field::<Key>("bytes", &mut jobs, time(0), time(100))
+            .retained()
+            .group_count_field::<Key>("bytes")
+            .start(&mut jobs, time(0), time(100))
             .unwrap();
         let distinct = query()
-            .start_count_distinct::<Key>(&mut jobs, time(0), time(100))
+            .retained()
+            .count_distinct::<Key>()
+            .start(&mut jobs, time(0), time(100))
             .unwrap();
         drop((db, jobs, runtime));
         let mut sequence = 0;
@@ -510,10 +503,14 @@ fn retained_optional_blob_groups_preserve_absence_across_chunks() {
                 }
             };
             let g = query()
-                .resume_group_count_field::<Key>("bytes", &mut jobs, &groups, sequence, time(1))
+                .retained()
+                .group_count_field::<Key>("bytes")
+                .resume(&mut jobs, &groups, sequence, time(1))
                 .unwrap();
             let d = query()
-                .resume_count_distinct::<Key>(&mut jobs, &distinct, sequence, time(1))
+                .retained()
+                .count_distinct::<Key>()
+                .resume(&mut jobs, &distinct, sequence, time(1))
                 .unwrap();
             assert_eq!((g.sequence, g.examined), (d.sequence, d.examined));
             sequence = g.sequence;
@@ -595,13 +592,17 @@ fn retained_blob_pattern_reopen(comparison: Comparison, pattern: &[u8]) {
     let job = db
         .query::<Row>()
         .filter("payload", comparison, pattern)
-        .start_count(&mut jobs, time(0), time(100))
+        .retained()
+        .count()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let step = db
         .query::<Row>()
         .filter("payload", comparison, pattern)
         .work_limit(1)
-        .resume_count(&mut jobs, &job, 0, time(1))
+        .retained()
+        .count()
+        .resume(&mut jobs, &job, 0, time(1))
         .unwrap();
     assert!(matches!(step.outcome, JobOutcome::Running));
     drop((db, jobs, runtime));
@@ -624,7 +625,9 @@ fn retained_blob_pattern_reopen(comparison: Comparison, pattern: &[u8]) {
         db.query::<Row>()
             .filter("payload", comparison, [0].as_slice())
             .work_limit(1)
-            .resume_count(&mut jobs, &job, step.sequence, time(1)),
+            .retained()
+            .count()
+            .resume(&mut jobs, &job, step.sequence, time(1)),
         Err(Error::InvalidJob)
     ));
     assert_eq!(*backing.borrow(), saved);
@@ -635,7 +638,9 @@ fn retained_blob_pattern_reopen(comparison: Comparison, pattern: &[u8]) {
             .query::<Row>()
             .filter("payload", comparison, pattern)
             .work_limit(1)
-            .resume_count(&mut jobs, &job, sequence, time(1))
+            .retained()
+            .count()
+            .resume(&mut jobs, &job, sequence, time(1))
             .unwrap();
         sequence = step.sequence;
 
@@ -685,10 +690,16 @@ fn range_counts_resume_after_reopen_without_visiting_outside_rows() {
                 query
             }
         };
-        let handle = query().start_count(&mut jobs, time(0), time(100)).unwrap();
+        let handle = query()
+            .retained()
+            .count()
+            .start(&mut jobs, time(0), time(100))
+            .unwrap();
         let first = query()
             .work_limit(2)
-            .resume_count(&mut jobs, &handle, 0, time(1))
+            .retained()
+            .count()
+            .resume(&mut jobs, &handle, 0, time(1))
             .unwrap();
         assert_eq!(first.examined, 2);
         assert!(matches!(first.outcome, JobOutcome::Running));
@@ -721,13 +732,17 @@ fn range_counts_resume_after_reopen_without_visiting_outside_rows() {
         };
         let second = query()
             .work_limit(2)
-            .resume_count(&mut jobs, &handle, first.sequence, time(2))
+            .retained()
+            .count()
+            .resume(&mut jobs, &handle, first.sequence, time(2))
             .unwrap();
         assert_eq!(second.examined, 4);
         assert!(matches!(second.outcome, JobOutcome::Complete(4)));
         let retry = query()
             .work_limit(1)
-            .resume_count(&mut jobs, &handle, first.sequence, time(3))
+            .retained()
+            .count()
+            .resume(&mut jobs, &handle, first.sequence, time(3))
             .unwrap();
         assert_eq!(retry.examined, 4);
         assert!(matches!(retry.outcome, JobOutcome::Complete(4)));
@@ -746,25 +761,33 @@ fn group_or_jobs_bind_clauses_and_resume_completed_pages_after_reopen() {
     let handle = db
         .query::<Row>()
         .filter_groups_any(&alternatives)
-        .start_group_count::<Flag>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_count::<Flag>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let first = db
         .query::<Row>()
         .filter_groups_any(&alternatives)
         .work_limit(2)
-        .resume_group_count::<Flag>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .group_count::<Flag>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert!(matches!(first.outcome, JobOutcome::Running));
     // Singleton clauses retain ordinary conjunction identities.
     let singleton = db
         .query::<Row>()
         .filter_groups(Comparison::Ge, 0_u64)
-        .start_group_count::<Flag>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_count::<Flag>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     assert!(matches!(
         db.query::<Row>()
             .filter_groups_any(&[(Comparison::Ge, 0_u64.into())])
-            .resume_group_count::<Flag>(&mut jobs, &singleton, 0, time(1))
+            .retained()
+            .group_count::<Flag>()
+            .resume(&mut jobs, &singleton, 0, time(1))
             .unwrap()
             .outcome,
         JobOutcome::Complete(_)
@@ -789,15 +812,19 @@ fn group_or_jobs_bind_clauses_and_resume_completed_pages_after_reopen() {
         db.query::<Row>()
             .filter_groups(Comparison::Eq, 0_u64)
             .filter_groups(Comparison::Eq, 3_u64)
-            .resume_group_count::<Flag>(&mut jobs, &handle, first.sequence, time(2)),
+            .retained()
+            .group_count::<Flag>()
+            .resume(&mut jobs, &handle, first.sequence, time(2)),
         Err(Error::InvalidJob)
     ));
     assert_eq!(*backing.borrow(), saved);
     let result = db
         .query::<Row>()
         .filter_groups_any(&alternatives)
-        .group_page(1, None)
-        .resume_group_count::<Flag>(&mut jobs, &handle, first.sequence, time(2))
+        .retained()
+        .group_count::<Flag>()
+        .page(1, None)
+        .resume(&mut jobs, &handle, first.sequence, time(2))
         .unwrap();
     let JobOutcome::Complete(page) = result.outcome else {
         panic!("expected completion");
@@ -807,8 +834,10 @@ fn group_or_jobs_bind_clauses_and_resume_completed_pages_after_reopen() {
     let result = db
         .query::<Row>()
         .filter_groups_any(&alternatives)
-        .group_page(1, Some(&cursor))
-        .resume_group_count::<Flag>(&mut jobs, &handle, result.sequence, time(3))
+        .retained()
+        .group_count::<Flag>()
+        .page(1, Some(&cursor))
+        .resume(&mut jobs, &handle, result.sequence, time(3))
         .unwrap();
     let JobOutcome::Complete(page) = result.outcome else {
         panic!("expected second page");
@@ -833,7 +862,11 @@ fn range_helpers_resume_exact_counts_through_explicit_comparisons_after_reopen()
         } else {
             query.filter_between("amount", 20_i128, 30_i128)
         };
-        let handle = query.start_count(&mut jobs, time(0), time(100)).unwrap();
+        let handle = query
+            .retained()
+            .count()
+            .start(&mut jobs, time(0), time(100))
+            .unwrap();
         drop((db, jobs, runtime));
         let mut sequence = 0;
         let mut completed = false;
@@ -868,7 +901,9 @@ fn range_helpers_resume_exact_counts_through_explicit_comparisons_after_reopen()
             };
             let step = query
                 .work_limit(1)
-                .resume_count(&mut jobs, &handle, sequence, time(1))
+                .retained()
+                .count()
+                .resume(&mut jobs, &handle, sequence, time(1))
                 .unwrap();
             sequence = step.sequence;
 
@@ -895,7 +930,9 @@ fn exclusion_jobs_share_inequality_identity_and_exact_counts() {
     let handle = db
         .query::<Row>()
         .filter_not_in("amount", &values)
-        .start_count(&mut jobs, time(0), time(100))
+        .retained()
+        .count()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let mut sequence = 0;
     for _ in 0..4 {
@@ -905,7 +942,9 @@ fn exclusion_jobs_share_inequality_identity_and_exact_counts() {
             .filter("amount", Comparison::Ne, 10_i128)
             .filter("amount", Comparison::Ne, 10_i128)
             .work_limit(2)
-            .resume_count(&mut jobs, &handle, sequence, time(1))
+            .retained()
+            .count()
+            .resume(&mut jobs, &handle, sequence, time(1))
             .unwrap();
         sequence = step.sequence;
 
@@ -931,7 +970,9 @@ fn membership_jobs_share_equality_clause_identity_and_exact_counts() {
     let handle = db
         .query::<Row>()
         .filter_in("amount", &values)
-        .start_count(&mut jobs, time(0), time(100))
+        .retained()
+        .count()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let alternatives = values.map(|value| ("amount", Comparison::Eq, value));
     let mut sequence = 0;
@@ -940,7 +981,9 @@ fn membership_jobs_share_equality_clause_identity_and_exact_counts() {
             .query::<Row>()
             .filter_any(&alternatives)
             .work_limit(2)
-            .resume_count(&mut jobs, &handle, sequence, time(1))
+            .retained()
+            .count()
+            .resume(&mut jobs, &handle, sequence, time(1))
             .unwrap();
         sequence = step.sequence;
 
@@ -968,9 +1011,15 @@ fn any_clauses_resume_exact_counts_and_refuse_changed_boolean_structure() {
         ("amount", Comparison::Ge, 30_i128.into()),
     ];
     let query = || db.query::<Row>().filter_any(&alternatives).work_limit(1);
-    let handle = query().start_count(&mut jobs, time(0), time(100)).unwrap();
+    let handle = query()
+        .retained()
+        .count()
+        .start(&mut jobs, time(0), time(100))
+        .unwrap();
     let first = query()
-        .resume_count(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .count()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert!(matches!(first.outcome, JobOutcome::Running));
     let saved = backing.borrow().clone();
@@ -978,12 +1027,16 @@ fn any_clauses_resume_exact_counts_and_refuse_changed_boolean_structure() {
         db.query::<Row>()
             .filter("id", Comparison::Lt, 2_u64)
             .filter("amount", Comparison::Ge, 30_i128)
-            .resume_count(&mut jobs, &handle, first.sequence, time(1)),
+            .retained()
+            .count()
+            .resume(&mut jobs, &handle, first.sequence, time(1)),
         Err(Error::InvalidJob)
     ));
     assert_eq!(*backing.borrow(), saved);
     let retry = query()
-        .resume_count(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .count()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert_eq!(retry.sequence, first.sequence);
     assert_eq!(retry.examined, first.examined);
@@ -1011,7 +1064,9 @@ fn any_clauses_resume_exact_counts_and_refuse_changed_boolean_structure() {
             .query::<Row>()
             .filter_any(&alternatives)
             .work_limit(1)
-            .resume_count(&mut jobs, &handle, sequence, time(2))
+            .retained()
+            .count()
+            .resume(&mut jobs, &handle, sequence, time(2))
             .unwrap();
         sequence = step.sequence;
 
@@ -1091,18 +1146,29 @@ fn retained_length_filter_binds_threshold_and_resumes_the_same_clause() {
             ("id", Comparison::Eq, Literal(2_u64.into())),
         ])
     };
-    let handle = query(4).start_count(&mut jobs, time(0), time(100)).unwrap();
+    let handle = query(4)
+        .retained()
+        .count()
+        .start(&mut jobs, time(0), time(100))
+        .unwrap();
     let first = query(4)
         .work_limit(1)
-        .resume_count(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .count()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert!(matches!(first.outcome, JobOutcome::Running));
     assert!(matches!(
-        query(5).resume_count(&mut jobs, &handle, first.sequence, time(1)),
+        query(5)
+            .retained()
+            .count()
+            .resume(&mut jobs, &handle, first.sequence, time(1)),
         Err(Error::InvalidJob)
     ));
     let finished = query(4)
-        .resume_count(&mut jobs, &handle, first.sequence, time(1))
+        .retained()
+        .count()
+        .resume(&mut jobs, &handle, first.sequence, time(1))
         .unwrap();
     assert!(matches!(finished.outcome, JobOutcome::Complete(1)));
 }
@@ -1116,11 +1182,15 @@ fn retained_index_count_preserves_checkpoint_on_invalid_owner() {
         db.query::<Row>().using_index("flag", &[0_u8.into()])
     }
     let handle = query(&db)
-        .start_count(&mut jobs, time(0), time(100))
+        .retained()
+        .count()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let first = query(&db)
         .work_limit(1)
-        .resume_count(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .count()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert!(matches!(first.outcome, JobOutcome::Running));
     assert_eq!(first.examined, 1);
@@ -1149,9 +1219,12 @@ fn retained_index_count_preserves_checkpoint_on_invalid_owner() {
         assert_eq!(query(&db).count().unwrap().value, 3);
         let before = backing.borrow().clone();
         assert!(matches!(
-            query(&db)
-                .work_limit(2)
-                .resume_count(&mut jobs, &handle, first.sequence, time(2)),
+            query(&db).work_limit(2).retained().count().resume(
+                &mut jobs,
+                &handle,
+                first.sequence,
+                time(2)
+            ),
             Err(Error::Corrupt)
         ));
         assert_eq!(*backing.borrow(), before);
@@ -1164,7 +1237,9 @@ fn retained_index_count_preserves_checkpoint_on_invalid_owner() {
     let db = reopen();
     let done = query(&db)
         .work_limit(2)
-        .resume_count(&mut jobs, &handle, first.sequence, time(2))
+        .retained()
+        .count()
+        .resume(&mut jobs, &handle, first.sequence, time(2))
         .unwrap();
     assert!(matches!(done.outcome, JobOutcome::Complete(3)));
     assert_eq!((done.sequence, done.examined), (first.sequence + 1, 3));
@@ -1180,11 +1255,15 @@ fn count_and_sum_resume_beyond_synchronous_budget_without_prefix_results() {
     ));
     let count = db
         .query::<Row>()
-        .start_count(&mut jobs, time(0), time(100))
+        .retained()
+        .count()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let sum = db
         .query::<Row>()
-        .start_sum::<Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .sum::<Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let mut sequence = 0;
 
@@ -1192,18 +1271,24 @@ fn count_and_sum_resume_beyond_synchronous_budget_without_prefix_results() {
         let c = db
             .query::<Row>()
             .work_limit(37)
-            .resume_count(&mut jobs, &count, sequence, time(1))
+            .retained()
+            .count()
+            .resume(&mut jobs, &count, sequence, time(1))
             .unwrap();
         let s = db
             .query::<Row>()
             .work_limit(37)
-            .resume_sum::<Amount>(&mut jobs, &sum, sequence, time(1))
+            .retained()
+            .sum::<Amount>()
+            .resume(&mut jobs, &sum, sequence, time(1))
             .unwrap();
         assert_eq!(c.examined, s.examined);
         let retry = db
             .query::<Row>()
             .work_limit(512)
-            .resume_count(&mut jobs, &count, sequence, time(1))
+            .retained()
+            .count()
+            .resume(&mut jobs, &count, sequence, time(1))
             .unwrap();
         assert_eq!(retry.sequence, c.sequence);
         assert_eq!(retry.examined, c.examined);
@@ -1236,7 +1321,11 @@ fn sparse_index_work_and_source_bytes_bound_progress_independently() {
             .using_index("flag", &[0_u8.into()])
             .filter("amount", Comparison::Ge, 60_i128)
     };
-    let handle = query().start_count(&mut jobs, time(0), time(100)).unwrap();
+    let handle = query()
+        .retained()
+        .count()
+        .start(&mut jobs, time(0), time(100))
+        .unwrap();
     let mut sequence = 0;
     let mut previous_bytes = 0;
     let mut previous_examined = 0;
@@ -1244,7 +1333,9 @@ fn sparse_index_work_and_source_bytes_bound_progress_independently() {
     loop {
         let step = query()
             .work_limit(512)
-            .resume_count(&mut jobs, &handle, sequence, time(1))
+            .retained()
+            .count()
+            .resume(&mut jobs, &handle, sequence, time(1))
             .unwrap();
         assert!(step.input_bytes - previous_bytes <= 64 * 1024);
         assert!(step.examined - previous_examined < 32);
@@ -1278,13 +1369,17 @@ fn same_code_reopen_retains_exact_signed_sum_and_absence() {
         );
         handle = db
             .query::<Row>()
-            .start_sum::<Amount>(&mut jobs, time(0), time(100))
+            .retained()
+            .sum::<Amount>()
+            .start(&mut jobs, time(0), time(100))
             .unwrap()
             .to_bytes();
         let step = db
             .query::<Row>()
             .work_limit(2)
-            .resume_sum::<Amount>(
+            .retained()
+            .sum::<Amount>()
+            .resume(
                 &mut jobs,
                 &JobHandle::from_bytes(&handle).unwrap(),
                 0,
@@ -1294,7 +1389,9 @@ fn same_code_reopen_retains_exact_signed_sum_and_absence() {
         assert!(matches!(step.outcome, JobOutcome::Running));
         let replay = db
             .query::<Row>()
-            .resume_sum::<Amount>(
+            .retained()
+            .sum::<Amount>()
+            .resume(
                 &mut jobs,
                 &JobHandle::from_bytes(&handle).unwrap(),
                 0,
@@ -1322,12 +1419,16 @@ fn same_code_reopen_retains_exact_signed_sum_and_absence() {
     let handle = JobHandle::from_bytes(&handle).unwrap();
     assert!(matches!(
         db.query::<Row>()
-            .resume_sum::<Amount>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .sum::<Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::TimestampRegression)
     ));
     let step = db
         .query::<Row>()
-        .resume_sum::<Amount>(&mut jobs, &handle, 1, time(3))
+        .retained()
+        .sum::<Amount>()
+        .resume(&mut jobs, &handle, 1, time(3))
         .unwrap();
     assert_eq!((step.sequence, step.examined), (2, 4));
     let JobOutcome::Complete(Some(value)) = step.outcome else {
@@ -1337,12 +1438,16 @@ fn same_code_reopen_retains_exact_signed_sum_and_absence() {
     let absent = db
         .query::<Row>()
         .filter("id", Comparison::Eq, 2_u64)
-        .start_sum::<Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .sum::<Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     assert!(matches!(
         db.query::<Row>()
             .filter("id", Comparison::Eq, 2_u64)
-            .resume_sum::<Amount>(&mut jobs, &absent, 0, time(1))
+            .retained()
+            .sum::<Amount>()
+            .resume(&mut jobs, &absent, 0, time(1))
             .unwrap()
             .outcome,
         JobOutcome::Complete(None)
@@ -1355,15 +1460,21 @@ fn source_changes_invalidate_but_noops_refusals_other_entities_and_finished_jobs
     let (mut db, mut jobs) = create(&host, &[Some(1), Some(2), Some(3)], 0);
     let handle = db
         .query::<Row>()
-        .start_count(&mut jobs, time(0), time(100))
+        .retained()
+        .count()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let completed = db
         .query::<Row>()
-        .start_count(&mut jobs, time(0), time(100))
+        .retained()
+        .count()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     assert!(matches!(
         db.query::<Row>()
-            .resume_count(&mut jobs, &completed, 0, time(1))
+            .retained()
+            .count()
+            .resume(&mut jobs, &completed, 0, time(1))
             .unwrap()
             .outcome,
         JobOutcome::Complete(3)
@@ -1381,7 +1492,9 @@ fn source_changes_invalidate_but_noops_refusals_other_entities_and_finished_jobs
     assert!(matches!(
         db.query::<Row>()
             .work_limit(1)
-            .resume_count(&mut jobs, &handle, 0, time(1))
+            .retained()
+            .count()
+            .resume(&mut jobs, &handle, 0, time(1))
             .unwrap()
             .outcome,
         JobOutcome::Running
@@ -1397,14 +1510,18 @@ fn source_changes_invalidate_but_noops_refusals_other_entities_and_finished_jobs
     // Even a replay must notice changes; restoring old bytes does not restore a revision.
     assert!(matches!(
         db.query::<Row>()
-            .resume_count(&mut jobs, &handle, 0, time(2))
+            .retained()
+            .count()
+            .resume(&mut jobs, &handle, 0, time(2))
             .unwrap()
             .outcome,
         JobOutcome::Invalidated
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_count(&mut jobs, &completed, 0, time(2))
+            .retained()
+            .count()
+            .resume(&mut jobs, &completed, 0, time(2))
             .unwrap()
             .outcome,
         JobOutcome::Complete(3)
@@ -1418,40 +1535,54 @@ fn query_result_shape_and_sequence_refusals_preserve_progress() {
     let (db, mut jobs) = create(&host, &[Some(1), Some(2)], 0);
     let handle = db
         .query::<Row>()
-        .start_sum::<Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .sum::<Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
         db.query::<Row>()
-            .resume_count(&mut jobs, &handle, 0, time(1)),
+            .retained()
+            .count()
+            .resume(&mut jobs, &handle, 0, time(1)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_sum::<Id>(&mut jobs, &handle, 0, time(1)),
+            .retained()
+            .sum::<Id>()
+            .resume(&mut jobs, &handle, 0, time(1)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
             .filter("id", Comparison::Eq, 1_u64)
-            .resume_sum::<Amount>(&mut jobs, &handle, 0, time(1)),
+            .retained()
+            .sum::<Amount>()
+            .resume(&mut jobs, &handle, 0, time(1)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_sum::<Amount>(&mut jobs, &handle, 1, time(1)),
+            .retained()
+            .sum::<Amount>()
+            .resume(&mut jobs, &handle, 1, time(1)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
             .test_output_limit(1)
-            .resume_sum::<Amount>(&mut jobs, &handle, 0, time(1)),
+            .retained()
+            .sum::<Amount>()
+            .resume(&mut jobs, &handle, 0, time(1)),
         Err(Error::RowTooLarge)
     ));
     assert_eq!(*backing.borrow(), before);
     let step = db
         .query::<Row>()
-        .resume_sum::<Amount>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .sum::<Amount>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     let JobOutcome::Complete(Some(value)) = step.outcome else {
         panic!("missing complete sum")
@@ -1459,7 +1590,9 @@ fn query_result_shape_and_sequence_refusals_preserve_progress() {
     assert_eq!(value.amount, Some(3));
     assert!(matches!(
         db.query::<Row>()
-            .resume_sum::<Amount>(&mut jobs, &handle, 0, time(0)),
+            .retained()
+            .sum::<Amount>()
+            .resume(&mut jobs, &handle, 0, time(0)),
         Err(Error::TimestampRegression)
     ));
 }
@@ -1471,22 +1604,30 @@ fn overflow_refuses_finalization_without_losing_the_checkpoint() {
     let (db, mut jobs) = create(&host, &[Some(i128::MAX), Some(1)], 0);
     let handle = db
         .query::<Row>()
-        .start_sum::<Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .sum::<Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     db.query::<Row>()
         .work_limit(1)
-        .resume_sum::<Amount>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .sum::<Amount>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
         db.query::<Row>()
-            .resume_sum::<Amount>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .sum::<Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::ArithmeticOverflow)
     ));
     assert_eq!(*backing.borrow(), before);
     let retry = db
         .query::<Row>()
-        .resume_sum::<Amount>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .sum::<Amount>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert_eq!(retry.examined, 1);
     assert_eq!(retry.sequence, 1);
@@ -1499,24 +1640,33 @@ fn capacity_expiry_cleanup_and_slot_generation_are_explicit() {
     let (db, mut jobs) = create(&host, &[], 0);
     assert!(matches!(
         db.query::<Row>()
-            .start_count(&mut jobs, time(0), time(3_600_001)),
+            .retained()
+            .count()
+            .start(&mut jobs, time(0), time(3_600_001)),
         Err(Error::Limit)
     ));
     let handles: Vec<_> = (0..16)
         .map(|_| {
             db.query::<Row>()
-                .start_count(&mut jobs, time(0), time(10))
+                .retained()
+                .count()
+                .start(&mut jobs, time(0), time(10))
                 .unwrap()
         })
         .collect();
     assert!(matches!(
-        db.query::<Row>().start_count(&mut jobs, time(0), time(10)),
+        db.query::<Row>()
+            .retained()
+            .count()
+            .start(&mut jobs, time(0), time(10)),
         Err(Error::JobCapacity)
     ));
     assert_eq!(jobs.cleanup_expired(time(9), 16).unwrap(), 0);
     assert!(matches!(
         db.query::<Row>()
-            .resume_count(&mut jobs, &handles[0], 0, time(10))
+            .retained()
+            .count()
+            .resume(&mut jobs, &handles[0], 0, time(10))
             .unwrap()
             .outcome,
         JobOutcome::Expired
@@ -1524,14 +1674,18 @@ fn capacity_expiry_cleanup_and_slot_generation_are_explicit() {
     assert_eq!(jobs.cleanup_expired(time(10), 1).unwrap(), 1);
     let replacement = db
         .query::<Row>()
-        .start_count(&mut jobs, time(10), time(20))
+        .retained()
+        .count()
+        .start(&mut jobs, time(10), time(20))
         .unwrap();
     assert_ne!(replacement, handles[0]);
     assert!(matches!(jobs.cancel(&handles[0]), Err(Error::InvalidJob)));
     assert_eq!(jobs.cleanup_expired(time(10), 16).unwrap(), 15);
     assert!(matches!(
         db.query::<Row>()
-            .resume_count(&mut jobs, &replacement, 0, time(11))
+            .retained()
+            .count()
+            .resume(&mut jobs, &replacement, 0, time(11))
             .unwrap()
             .outcome,
         JobOutcome::Complete(0)
@@ -1547,7 +1701,9 @@ fn foreign_database_and_job_store_cannot_resume_a_handle() {
     let (db, mut jobs) = create(&first_host, &[Some(1)], 0);
     let handle = db
         .query::<Row>()
-        .start_count(&mut jobs, time(0), time(100))
+        .retained()
+        .count()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let second_host = host(VectorMemory::default());
     let other_db = Database::create(
@@ -1568,12 +1724,16 @@ fn foreign_database_and_job_store_cannot_resume_a_handle() {
     assert!(matches!(
         other_db
             .query::<Row>()
-            .resume_count(&mut jobs, &handle, 0, time(1)),
+            .retained()
+            .count()
+            .resume(&mut jobs, &handle, 0, time(1)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_count(&mut other_jobs, &handle, 0, time(1)),
+            .retained()
+            .count()
+            .resume(&mut other_jobs, &handle, 0, time(1)),
         Err(Error::InvalidJob)
     ));
 }
@@ -1631,18 +1791,30 @@ fn new_jobs_preserve_each_initial_checkpoint_encoding() {
     let runtime = host(VectorMemory::default());
     let (db, mut jobs) = create(&runtime, &[], 0);
     let query = || db.query::<Row>();
-    query().start_count(&mut jobs, time(0), time(10)).unwrap();
     query()
-        .start_sum::<Amount>(&mut jobs, time(0), time(10))
+        .retained()
+        .count()
+        .start(&mut jobs, time(0), time(10))
         .unwrap();
     query()
-        .start_min::<Amount>(&mut jobs, time(0), time(10))
+        .retained()
+        .sum::<Amount>()
+        .start(&mut jobs, time(0), time(10))
         .unwrap();
     query()
-        .start_count_distinct::<Id>(&mut jobs, time(0), time(10))
+        .retained()
+        .min::<Amount>()
+        .start(&mut jobs, time(0), time(10))
         .unwrap();
     query()
-        .start_group_count::<Id>(&mut jobs, time(0), time(10))
+        .retained()
+        .count_distinct::<Id>()
+        .start(&mut jobs, time(0), time(10))
+        .unwrap();
+    query()
+        .retained()
+        .group_count::<Id>()
+        .start(&mut jobs, time(0), time(10))
         .unwrap();
     drop(jobs);
 
@@ -1670,11 +1842,15 @@ fn lifecycle_checks_complete_framing_without_interpreting_accumulator_bytes() {
         let runtime = host(backing.clone());
         let (db, mut jobs) = create(&runtime, &[], 0);
         db.query::<Row>()
-            .start_count(&mut jobs, time(0), time(10))
+            .retained()
+            .count()
+            .start(&mut jobs, time(0), time(10))
             .unwrap();
         let handle = db
             .query::<Row>()
-            .start_count(&mut jobs, time(0), time(10))
+            .retained()
+            .count()
+            .start(&mut jobs, time(0), time(10))
             .unwrap();
         drop(jobs);
         let key = StableKey::parse("test.jobs.v1").unwrap();
@@ -1698,7 +1874,9 @@ fn lifecycle_checks_complete_framing_without_interpreting_accumulator_bytes() {
         let before = backing.borrow().clone();
         assert!(matches!(
             db.query::<Row>()
-                .resume_count(&mut jobs, &handle, 0, time(1)),
+                .retained()
+                .count()
+                .resume(&mut jobs, &handle, 0, time(1)),
             Err(Error::Corrupt)
         ));
         assert_eq!(*backing.borrow(), before);
@@ -1730,10 +1908,14 @@ fn unsupported_store_and_malformed_job_refuse_without_cleanup_damage() {
     let host = host(backing.clone());
     let (db, mut jobs) = create(&host, &[], 0);
     db.query::<Row>()
-        .start_count(&mut jobs, time(0), time(10))
+        .retained()
+        .count()
+        .start(&mut jobs, time(0), time(10))
         .unwrap();
     db.query::<Row>()
-        .start_count(&mut jobs, time(0), time(10))
+        .retained()
+        .count()
+        .start(&mut jobs, time(0), time(10))
         .unwrap();
     drop(jobs);
     let key = StableKey::parse("test.jobs.v1").unwrap();
@@ -1823,30 +2005,42 @@ fn decimal_coefficients_and_full_width_unsigned_totals_survive_checkpoints() {
     db.commit(batch).unwrap();
     let decimal = db
         .query::<NumericRow>()
-        .start_sum::<Price>(&mut jobs, time(0), time(100))
+        .retained()
+        .sum::<Price>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let unsigned = db
         .query::<NumericRow>()
-        .start_sum::<Wide>(&mut jobs, time(0), time(100))
+        .retained()
+        .sum::<Wide>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     db.query::<NumericRow>()
         .work_limit(2)
-        .resume_sum::<Price>(&mut jobs, &decimal, 0, time(1))
+        .retained()
+        .sum::<Price>()
+        .resume(&mut jobs, &decimal, 0, time(1))
         .unwrap();
     db.query::<NumericRow>()
         .work_limit(2)
-        .resume_sum::<Wide>(&mut jobs, &unsigned, 0, time(1))
+        .retained()
+        .sum::<Wide>()
+        .resume(&mut jobs, &unsigned, 0, time(1))
         .unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
         db.query::<NumericRow>()
-            .resume_sum::<WrongScale>(&mut jobs, &decimal, 1, time(2)),
+            .retained()
+            .sum::<WrongScale>()
+            .resume(&mut jobs, &decimal, 1, time(2)),
         Err(Error::InvalidQuery)
     ));
     assert_eq!(*backing.borrow(), before);
     let JobOutcome::Complete(Some(value)) = db
         .query::<NumericRow>()
-        .resume_sum::<Price>(&mut jobs, &decimal, 1, time(2))
+        .retained()
+        .sum::<Price>()
+        .resume(&mut jobs, &decimal, 1, time(2))
         .unwrap()
         .outcome
     else {
@@ -1855,7 +2049,9 @@ fn decimal_coefficients_and_full_width_unsigned_totals_survive_checkpoints() {
     assert_eq!(value.price.coefficient_at_scale(2), Some(i128::MAX));
     let JobOutcome::Complete(Some(value)) = db
         .query::<NumericRow>()
-        .resume_sum::<Wide>(&mut jobs, &unsigned, 1, time(2))
+        .retained()
+        .sum::<Wide>()
+        .resume(&mut jobs, &unsigned, 1, time(2))
         .unwrap()
         .outcome
     else {
@@ -1913,14 +2109,18 @@ fn averages_round_once_across_unequal_chunks_and_ignore_absence() {
         for work in [1, 2, 3] {
             let handle = db
                 .query::<Row>()
-                .start_avg::<Average0>(&mut jobs, time(0), time(100))
+                .retained()
+                .avg::<Average0>()
+                .start(&mut jobs, time(0), time(100))
                 .unwrap();
             let mut sequence = 0;
             loop {
                 let step = db
                     .query::<Row>()
                     .work_limit(work)
-                    .resume_avg::<Average0>(&mut jobs, &handle, sequence, time(1))
+                    .retained()
+                    .avg::<Average0>()
+                    .resume(&mut jobs, &handle, sequence, time(1))
                     .unwrap();
 
                 match step.outcome {
@@ -1952,19 +2152,25 @@ fn averages_round_once_across_unequal_chunks_and_ignore_absence() {
     for work in [7, 128, 511] {
         let handle = db
             .query::<Row>()
-            .start_avg::<Average2>(&mut jobs, time(0), time(100))
+            .retained()
+            .avg::<Average2>()
+            .start(&mut jobs, time(0), time(100))
             .unwrap();
         let mut sequence = 0;
         loop {
             let step = db
                 .query::<Row>()
                 .work_limit(work)
-                .resume_avg::<Average2>(&mut jobs, &handle, sequence, time(1))
+                .retained()
+                .avg::<Average2>()
+                .resume(&mut jobs, &handle, sequence, time(1))
                 .unwrap();
             let retry = db
                 .query::<Row>()
                 .work_limit(512)
-                .resume_avg::<Average2>(&mut jobs, &handle, sequence, time(1))
+                .retained()
+                .avg::<Average2>()
+                .resume(&mut jobs, &handle, sequence, time(1))
                 .unwrap();
             assert_eq!(
                 (retry.sequence, retry.examined),
@@ -1994,12 +2200,16 @@ fn average_reopen_preserves_large_canceling_total_and_denominator() {
         let (db, mut jobs) = create(&host, &values, 0);
         handle = db
             .query::<Row>()
-            .start_avg::<Average28>(&mut jobs, time(0), time(100))
+            .retained()
+            .avg::<Average28>()
+            .start(&mut jobs, time(0), time(100))
             .unwrap();
         let step = db
             .query::<Row>()
             .work_limit(512)
-            .resume_avg::<Average28>(&mut jobs, &handle, 0, time(1))
+            .retained()
+            .avg::<Average28>()
+            .resume(&mut jobs, &handle, 0, time(1))
             .unwrap();
         assert!(matches!(step.outcome, JobOutcome::Running));
         assert_eq!(step.examined, 512);
@@ -2018,11 +2228,15 @@ fn average_reopen_preserves_large_canceling_total_and_denominator() {
     .unwrap();
     db.query::<Row>()
         .work_limit(512)
-        .resume_avg::<Average28>(&mut jobs, &handle, 1, time(2))
+        .retained()
+        .avg::<Average28>()
+        .resume(&mut jobs, &handle, 1, time(2))
         .unwrap();
     let step = db
         .query::<Row>()
-        .resume_avg::<Average28>(&mut jobs, &handle, 2, time(3))
+        .retained()
+        .avg::<Average28>()
+        .resume(&mut jobs, &handle, 2, time(3))
         .unwrap();
     let JobOutcome::Complete(Some(value)) = step.outcome else {
         panic!("missing completed average")
@@ -2058,36 +2272,50 @@ fn average_operation_and_scale_bind_without_changing_decimal_sum_semantics() {
         db.commit(batch).unwrap();
         let avg = db
             .query::<NumericRow>()
-            .start_avg::<Price>(&mut jobs, time(0), time(100))
+            .retained()
+            .avg::<Price>()
+            .start(&mut jobs, time(0), time(100))
             .unwrap();
         let sum = db
             .query::<NumericRow>()
-            .start_sum::<Price>(&mut jobs, time(0), time(100))
+            .retained()
+            .sum::<Price>()
+            .start(&mut jobs, time(0), time(100))
             .unwrap();
         let before = backing.borrow().clone();
         assert!(matches!(
             db.query::<NumericRow>()
-                .resume_sum::<Price>(&mut jobs, &avg, 0, time(1)),
+                .retained()
+                .sum::<Price>()
+                .resume(&mut jobs, &avg, 0, time(1)),
             Err(Error::InvalidJob)
         ));
         assert!(matches!(
             db.query::<NumericRow>()
-                .resume_avg::<Price>(&mut jobs, &sum, 0, time(1)),
+                .retained()
+                .avg::<Price>()
+                .resume(&mut jobs, &sum, 0, time(1)),
             Err(Error::InvalidJob)
         ));
         assert!(matches!(
             db.query::<NumericRow>()
-                .resume_avg::<WrongScale>(&mut jobs, &avg, 0, time(1)),
+                .retained()
+                .avg::<WrongScale>()
+                .resume(&mut jobs, &avg, 0, time(1)),
             Err(Error::InvalidJob)
         ));
         assert_eq!(*backing.borrow(), before);
         db.query::<NumericRow>()
             .work_limit(1)
-            .resume_avg::<Price>(&mut jobs, &avg, 0, time(1))
+            .retained()
+            .avg::<Price>()
+            .resume(&mut jobs, &avg, 0, time(1))
             .unwrap();
         let JobOutcome::Complete(Some(value)) = db
             .query::<NumericRow>()
-            .resume_avg::<Price>(&mut jobs, &avg, 1, time(2))
+            .retained()
+            .avg::<Price>()
+            .resume(&mut jobs, &avg, 1, time(2))
             .unwrap()
             .outcome
         else {
@@ -2096,7 +2324,9 @@ fn average_operation_and_scale_bind_without_changing_decimal_sum_semantics() {
         assert_eq!(value.price.coefficient_at_scale(2), Some(expected));
         let JobOutcome::Complete(Some(value)) = db
             .query::<NumericRow>()
-            .resume_sum::<Price>(&mut jobs, &sum, 0, time(2))
+            .retained()
+            .sum::<Price>()
+            .resume(&mut jobs, &sum, 0, time(2))
             .unwrap()
             .outcome
         else {
@@ -2113,46 +2343,64 @@ fn average_finalization_errors_preserve_exact_checkpoint_without_scale_fallback(
     let (db, mut jobs) = create(&host, &[Some(i128::MAX), Some(i128::MAX)], 0);
     let avg = db
         .query::<Row>()
-        .start_avg::<Average0>(&mut jobs, time(0), time(100))
+        .retained()
+        .avg::<Average0>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let overflow = db
         .query::<Row>()
-        .start_avg::<Average28>(&mut jobs, time(0), time(100))
+        .retained()
+        .avg::<Average28>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     db.query::<Row>()
         .work_limit(1)
-        .resume_avg::<Average0>(&mut jobs, &avg, 0, time(1))
+        .retained()
+        .avg::<Average0>()
+        .resume(&mut jobs, &avg, 0, time(1))
         .unwrap();
     db.query::<Row>()
         .work_limit(1)
-        .resume_avg::<Average28>(&mut jobs, &overflow, 0, time(1))
+        .retained()
+        .avg::<Average28>()
+        .resume(&mut jobs, &overflow, 0, time(1))
         .unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
         db.query::<Row>()
             .test_output_limit(1)
-            .resume_avg::<Average0>(&mut jobs, &avg, 1, time(2)),
+            .retained()
+            .avg::<Average0>()
+            .resume(&mut jobs, &avg, 1, time(2)),
         Err(Error::RowTooLarge)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_avg::<Average28>(&mut jobs, &overflow, 1, time(2)),
+            .retained()
+            .avg::<Average28>()
+            .resume(&mut jobs, &overflow, 1, time(2)),
         Err(Error::ArithmeticOverflow)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_avg::<Average0>(&mut jobs, &overflow, 1, time(2)),
+            .retained()
+            .avg::<Average0>()
+            .resume(&mut jobs, &overflow, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert_eq!(*backing.borrow(), before);
     let retry = db
         .query::<Row>()
-        .resume_avg::<Average28>(&mut jobs, &overflow, 0, time(1))
+        .retained()
+        .avg::<Average28>()
+        .resume(&mut jobs, &overflow, 0, time(1))
         .unwrap();
     assert_eq!((retry.sequence, retry.examined), (1, 1));
     let JobOutcome::Complete(Some(value)) = db
         .query::<Row>()
-        .resume_avg::<Average0>(&mut jobs, &avg, 1, time(2))
+        .retained()
+        .avg::<Average0>()
+        .resume(&mut jobs, &avg, 1, time(2))
         .unwrap()
         .outcome
     else {
@@ -2187,16 +2435,22 @@ fn unsigned_average_checks_result_after_division_across_messages() {
         db.commit(batch).unwrap();
         let handle = db
             .query::<NumericRow>()
-            .start_avg::<WideAverage>(&mut jobs, time(0), time(100))
+            .retained()
+            .avg::<WideAverage>()
+            .start(&mut jobs, time(0), time(100))
             .unwrap();
         db.query::<NumericRow>()
             .work_limit(1)
-            .resume_avg::<WideAverage>(&mut jobs, &handle, 0, time(1))
+            .retained()
+            .avg::<WideAverage>()
+            .resume(&mut jobs, &handle, 0, time(1))
             .unwrap();
         let before = backing.borrow().clone();
-        let result =
-            db.query::<NumericRow>()
-                .resume_avg::<WideAverage>(&mut jobs, &handle, 1, time(2));
+        let result = db
+            .query::<NumericRow>()
+            .retained()
+            .avg::<WideAverage>()
+            .resume(&mut jobs, &handle, 1, time(2));
 
         if let Some(expected) = expected {
             let JobOutcome::Complete(Some(value)) = result.unwrap().outcome else {
@@ -2284,11 +2538,15 @@ fn descending_group_keys_select_and_page_after_complete_accumulation() {
         (None, 0)
     );
     let handle = query()
-        .start_group_count::<GroupKey>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_count::<GroupKey>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let first = query()
         .work_limit(2)
-        .resume_group_count::<GroupKey>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .group_count::<GroupKey>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert!(matches!(first.outcome, JobOutcome::Running));
     assert_eq!(first.output_bytes, 0);
@@ -2320,12 +2578,11 @@ fn descending_group_keys_select_and_page_after_complete_accumulation() {
         GroupOrder::AggregateDescending,
     ] {
         assert!(matches!(
-            query().order_groups(order).resume_group_count::<GroupKey>(
-                &mut jobs,
-                &handle,
-                first.sequence,
-                time(2)
-            ),
+            query()
+                .order_groups(order)
+                .retained()
+                .group_count::<GroupKey>()
+                .resume(&mut jobs, &handle, first.sequence, time(2)),
             Err(Error::InvalidJob)
         ));
         assert_eq!(*backing.borrow(), before);
@@ -2336,8 +2593,10 @@ fn descending_group_keys_select_and_page_after_complete_accumulation() {
     for _ in 0..8 {
         let step = query()
             .work_limit(2)
-            .group_page(2, cursor.as_ref())
-            .resume_group_count::<GroupKey>(&mut jobs, &handle, sequence, time(2))
+            .retained()
+            .group_count::<GroupKey>()
+            .page(2, cursor.as_ref())
+            .resume(&mut jobs, &handle, sequence, time(2))
             .unwrap();
         sequence = step.sequence;
 
@@ -2377,14 +2636,28 @@ fn retained_distinct_scans_once_and_pages_all_keys_after_reopen() {
         .collect();
     assert_eq!(expected.len(), 255);
     let (db, mut jobs) = create(&runtime, &values, 0);
+    let before = backing.borrow().clone();
+    assert!(matches!(
+        db.query::<Row>()
+            .limit(5)
+            .retained()
+            .distinct::<Amount>()
+            .start(&mut jobs, time(0), time(100)),
+        Err(Error::InvalidQuery)
+    ));
+    assert_eq!(*backing.borrow(), before);
     let handle = db
         .query::<Row>()
-        .start_distinct::<Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .distinct::<Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let first = db
         .query::<Row>()
         .work_limit(29)
-        .resume_distinct::<Amount>(&mut jobs, &handle, 0, time(1), None)
+        .retained()
+        .distinct::<Amount>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert!(matches!(first.outcome, JobOutcome::Running));
     assert_eq!(first.examined, 29);
@@ -2404,8 +2677,12 @@ fn retained_distinct_scans_once_and_pages_all_keys_after_reopen() {
     )
     .unwrap();
     assert!(matches!(
-        db.query::<Row>()
-            .resume_group_count::<Amount>(&mut jobs, &handle, first.sequence, time(1)),
+        db.query::<Row>().retained().group_count::<Amount>().resume(
+            &mut jobs,
+            &handle,
+            first.sequence,
+            time(1)
+        ),
         Err(Error::InvalidJob)
     ));
     let mut sequence = first.sequence;
@@ -2416,8 +2693,10 @@ fn retained_distinct_scans_once_and_pages_all_keys_after_reopen() {
         let step = db
             .query::<Row>()
             .work_limit(37)
-            .limit(page_size)
-            .resume_distinct::<Amount>(&mut jobs, &handle, sequence, time(1), cursor.as_ref())
+            .retained()
+            .distinct::<Amount>()
+            .page(page_size, cursor.as_ref())
+            .resume(&mut jobs, &handle, sequence, time(1))
             .unwrap();
         sequence = step.sequence;
         match step.outcome {
@@ -2452,21 +2731,29 @@ fn retained_distinct_preserves_first_index_occurrence_and_rejects_duplicate_chec
             .order_groups(GroupOrder::FirstOccurrence)
     };
     let handle = query()
-        .start_distinct::<Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .distinct::<Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let first = query()
         .work_limit(2)
-        .resume_distinct::<Amount>(&mut jobs, &handle, 0, time(1), None)
+        .retained()
+        .distinct::<Amount>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert!(matches!(first.outcome, JobOutcome::Running));
     assert!(matches!(
         query()
             .order_groups(GroupOrder::Key)
-            .resume_distinct::<Amount>(&mut jobs, &handle, first.sequence, time(1), None),
+            .retained()
+            .distinct::<Amount>()
+            .resume(&mut jobs, &handle, first.sequence, time(1)),
         Err(Error::InvalidJob)
     ));
     let step = query()
-        .resume_distinct::<Amount>(&mut jobs, &handle, first.sequence, time(1), None)
+        .retained()
+        .distinct::<Amount>()
+        .resume(&mut jobs, &handle, first.sequence, time(1))
         .unwrap();
     let JobOutcome::Complete(page) = step.outcome else {
         panic!("expected completed DISTINCT keys")
@@ -2489,7 +2776,10 @@ fn retained_distinct_preserves_first_index_occurrence_and_rejects_duplicate_chec
     let mut jobs = AggregateJobs::open(runtime.open_memory(&key).unwrap()).unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
-        query().resume_distinct::<Amount>(&mut jobs, &handle, step.sequence, time(1), None),
+        query()
+            .retained()
+            .distinct::<Amount>()
+            .resume(&mut jobs, &handle, step.sequence, time(1)),
         Err(Error::Corrupt)
     ));
     assert_eq!(*backing.borrow(), before);
@@ -2507,37 +2797,52 @@ fn first_occurrence_selects_an_ordered_index_and_binds_its_direction() {
     assert!(matches!(
         query()
             .order_by(&[Row::AMOUNT])
-            .start_distinct::<Amount>(&mut jobs, time(0), time(100)),
+            .retained()
+            .distinct::<Amount>()
+            .start(&mut jobs, time(0), time(100)),
         Err(Error::InvalidQuery)
     ));
     assert!(matches!(
         db.query::<Row>()
             .order_by(&[Row::FLAG])
-            .start_distinct::<Amount>(&mut jobs, time(0), time(100)),
+            .retained()
+            .distinct::<Amount>()
+            .start(&mut jobs, time(0), time(100)),
         Err(Error::InvalidQuery)
     ));
     assert_eq!(*backing.borrow(), before);
 
     let by_flag = || query().order_by(&[Row::FLAG]);
     let handle = by_flag()
-        .descending()
-        .start_distinct::<Amount>(&mut jobs, time(0), time(100))
+        .reverse_order()
+        .retained()
+        .distinct::<Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let first = by_flag()
-        .descending()
+        .reverse_order()
         .work_limit(1)
-        .resume_distinct::<Amount>(&mut jobs, &handle, 0, time(1), None)
+        .retained()
+        .distinct::<Amount>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert!(matches!(first.outcome, JobOutcome::Running));
     let before = backing.borrow().clone();
     assert!(matches!(
-        by_flag().resume_distinct::<Amount>(&mut jobs, &handle, first.sequence, time(1), None),
+        by_flag().retained().distinct::<Amount>().resume(
+            &mut jobs,
+            &handle,
+            first.sequence,
+            time(1)
+        ),
         Err(Error::InvalidJob)
     ));
     assert_eq!(*backing.borrow(), before);
     let done = by_flag()
-        .descending()
-        .resume_distinct::<Amount>(&mut jobs, &handle, first.sequence, time(1), None)
+        .reverse_order()
+        .retained()
+        .distinct::<Amount>()
+        .resume(&mut jobs, &handle, first.sequence, time(1))
         .unwrap();
     let JobOutcome::Complete(page) = done.outcome else {
         panic!("expected completed keys")
@@ -2558,16 +2863,22 @@ fn retained_distinct_pages_descending_keys_with_their_own_byte_sizes() {
     let (db, mut jobs) = create(&runtime, &[None, Some(9), Some(2), Some(9)], 0);
     let query = || db.query::<Row>().order_groups(GroupOrder::KeyDescending);
     let handle = query()
-        .start_distinct::<Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .distinct::<Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     assert!(matches!(
         db.query::<Row>()
-            .resume_distinct::<Amount>(&mut jobs, &handle, 0, time(1), None),
+            .retained()
+            .distinct::<Amount>()
+            .resume(&mut jobs, &handle, 0, time(1)),
         Err(Error::InvalidJob)
     ));
     let page = query()
         .test_output_limit(17)
-        .resume_distinct::<Amount>(&mut jobs, &handle, 0, time(1), None)
+        .retained()
+        .distinct::<Amount>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     let JobOutcome::Complete(first) = page.outcome else {
         panic!("expected completed keys")
@@ -2579,18 +2890,20 @@ fn retained_distinct_pages_descending_keys_with_their_own_byte_sizes() {
     );
     let cursor = first.next.unwrap();
     assert!(matches!(
-        query().test_output_limit(1).resume_distinct::<Amount>(
-            &mut jobs,
-            &handle,
-            page.sequence,
-            time(1),
-            Some(&cursor)
-        ),
+        query()
+            .test_output_limit(1)
+            .retained()
+            .distinct::<Amount>()
+            .page(32, Some(&cursor))
+            .resume(&mut jobs, &handle, page.sequence, time(1)),
         Err(Error::RowTooLarge)
     ));
     let rest = query()
         .test_output_limit(18)
-        .resume_distinct::<Amount>(&mut jobs, &handle, page.sequence, time(1), Some(&cursor))
+        .retained()
+        .distinct::<Amount>()
+        .page(32, Some(&cursor))
+        .resume(&mut jobs, &handle, page.sequence, time(1))
         .unwrap();
     let JobOutcome::Complete(last) = rest.outcome else {
         panic!("expected remaining keys")
@@ -2622,36 +2935,42 @@ fn retained_distinct_frame_refusal_preserves_checkpoint_and_cleanup() {
     db.commit(batch).unwrap();
     let handle = db
         .query::<Row>()
-        .start_distinct::<Payload>(&mut jobs, time(0), time(100))
+        .retained()
+        .distinct::<Payload>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let step = db
         .query::<Row>()
         .work_limit(4)
-        .resume_distinct::<Payload>(&mut jobs, &handle, 0, time(1), None)
+        .retained()
+        .distinct::<Payload>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert_eq!(step.examined, 4);
     assert!(matches!(step.outcome, JobOutcome::Running));
     let before = backing.borrow().clone();
     assert!(matches!(
-        db.query::<Row>().work_limit(1).resume_distinct::<Payload>(
-            &mut jobs,
-            &handle,
-            step.sequence,
-            time(1),
-            None
-        ),
+        db.query::<Row>()
+            .work_limit(1)
+            .retained()
+            .distinct::<Payload>()
+            .resume(&mut jobs, &handle, step.sequence, time(1)),
         Err(Error::Limit)
     ));
     assert_eq!(*backing.borrow(), before);
     jobs.cancel(&handle).unwrap();
     let smaller = || db.query::<Row>().lte(Row::ID, 4_u64);
     let handle = smaller()
-        .start_distinct::<Payload>(&mut jobs, time(1), time(100))
+        .retained()
+        .distinct::<Payload>()
+        .start(&mut jobs, time(1), time(100))
         .unwrap();
     let step = smaller()
-        .limit(2)
         .test_output_limit(4000)
-        .resume_distinct::<Payload>(&mut jobs, &handle, 0, time(2), None)
+        .retained()
+        .distinct::<Payload>()
+        .page(2, None)
+        .resume(&mut jobs, &handle, 0, time(2))
         .unwrap();
     let JobOutcome::Complete(page) = step.outcome else {
         panic!("expected completed page")
@@ -2663,13 +2982,18 @@ fn retained_distinct_frame_refusal_preserves_checkpoint_and_cleanup() {
     assert!(matches!(
         smaller()
             .test_output_limit(3000)
-            .resume_distinct::<Payload>(&mut jobs, &handle, step.sequence, time(3), Some(&after)),
+            .retained()
+            .distinct::<Payload>()
+            .page(32, Some(&after))
+            .resume(&mut jobs, &handle, step.sequence, time(3)),
         Err(Error::RowTooLarge)
     ));
     assert_eq!(*backing.borrow(), before);
     let retry = smaller()
-        .limit(2)
-        .resume_distinct::<Payload>(&mut jobs, &handle, step.sequence, time(3), Some(&after))
+        .retained()
+        .distinct::<Payload>()
+        .page(2, Some(&after))
+        .resume(&mut jobs, &handle, step.sequence, time(3))
         .unwrap();
     let JobOutcome::Complete(page) = retry.outcome else {
         panic!("expected retry to complete")
@@ -2688,18 +3012,19 @@ fn retained_distinct_refuses_the_256th_key_without_advancing() {
     let (mut db, mut jobs) = create(&runtime, &values, 0);
     let handle = db
         .query::<Row>()
-        .start_distinct::<Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .distinct::<Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let mut sequence = 0;
     loop {
         let before = backing.borrow().clone();
-        let result = db.query::<Row>().work_limit(32).resume_distinct::<Amount>(
-            &mut jobs,
-            &handle,
-            sequence,
-            time(1),
-            None,
-        );
+        let result = db
+            .query::<Row>()
+            .work_limit(32)
+            .retained()
+            .distinct::<Amount>()
+            .resume(&mut jobs, &handle, sequence, time(1));
         match result {
             Ok(step) => {
                 assert!(matches!(step.outcome, JobOutcome::Running));
@@ -2718,7 +3043,9 @@ fn retained_distinct_refuses_the_256th_key_without_advancing() {
     db.commit(batch).unwrap();
     let step = db
         .query::<Row>()
-        .resume_distinct::<Amount>(&mut jobs, &handle, sequence, time(2), None)
+        .retained()
+        .distinct::<Amount>()
+        .resume(&mut jobs, &handle, sequence, time(2))
         .unwrap();
     assert!(matches!(step.outcome, JobOutcome::Invalidated));
     jobs.cancel(&handle).unwrap();
@@ -2734,7 +3061,8 @@ fn scattered_distinct_keys_page_after_scanning_more_than_one_call() {
         db.query::<Row>()
             .distinct()
             .work_limit(512)
-            .fetch_as::<Amount>(),
+            .select_as::<Amount>()
+            .fetch(),
         Err(Error::Limit)
     ));
     let revision = db.revision::<Row>().unwrap();
@@ -2746,15 +3074,19 @@ fn scattered_distinct_keys_page_after_scanning_more_than_one_call() {
                 .filter_between(Row::AMOUNT, lower, lower + 31)
         };
         let handle = query()
-            .start_group_count::<Amount>(&mut jobs, time(0), time(100))
+            .retained()
+            .group_count::<Amount>()
+            .start(&mut jobs, time(0), time(100))
             .unwrap();
         let mut sequence = 0;
         let mut cursor = None;
         for _ in 0..32 {
             let step = query()
                 .work_limit(37)
-                .group_page(5, cursor.as_ref())
-                .resume_group_count::<Amount>(&mut jobs, &handle, sequence, time(1))
+                .retained()
+                .group_count::<Amount>()
+                .page(5, cursor.as_ref())
+                .resume(&mut jobs, &handle, sequence, time(1))
                 .unwrap();
             assert_eq!(step.source_revision, revision);
             sequence = step.sequence;
@@ -2806,17 +3138,23 @@ fn grouped_jobs_count_complete_input_before_filtering_order_and_limit() {
                 .limit(2)
         };
         let handle = query()
-            .start_group_count::<GroupKey>(&mut jobs, time(0), time(100))
+            .retained()
+            .group_count::<GroupKey>()
+            .start(&mut jobs, time(0), time(100))
             .unwrap();
         let mut sequence = 0;
         loop {
             let step = query()
                 .work_limit(work)
-                .resume_group_count::<GroupKey>(&mut jobs, &handle, sequence, time(1))
+                .retained()
+                .group_count::<GroupKey>()
+                .resume(&mut jobs, &handle, sequence, time(1))
                 .unwrap();
             let retry = query()
                 .work_limit(1)
-                .resume_group_count::<GroupKey>(&mut jobs, &handle, sequence, time(1))
+                .retained()
+                .group_count::<GroupKey>()
+                .resume(&mut jobs, &handle, sequence, time(1))
                 .unwrap();
             assert_eq!(
                 (retry.sequence, retry.examined),
@@ -2853,12 +3191,16 @@ fn grouped_jobs_reopen_optional_keys_and_preserve_finished_boundary() {
         let (db, mut jobs) = create(&host, &[Some(1), None, Some(1), Some(2)], 0);
         handle = db
             .query::<Row>()
-            .start_group_count::<Amount>(&mut jobs, time(0), time(100))
+            .retained()
+            .group_count::<Amount>()
+            .start(&mut jobs, time(0), time(100))
             .unwrap();
         let step = db
             .query::<Row>()
             .work_limit(2)
-            .resume_group_count::<Amount>(&mut jobs, &handle, 0, time(1))
+            .retained()
+            .group_count::<Amount>()
+            .resume(&mut jobs, &handle, 0, time(1))
             .unwrap();
         assert!(matches!(step.outcome, JobOutcome::Running));
     }
@@ -2876,7 +3218,9 @@ fn grouped_jobs_reopen_optional_keys_and_preserve_finished_boundary() {
     .unwrap();
     let step = db
         .query::<Row>()
-        .resume_group_count::<Amount>(&mut jobs, &handle, 1, time(2))
+        .retained()
+        .group_count::<Amount>()
+        .resume(&mut jobs, &handle, 1, time(2))
         .unwrap();
     let JobOutcome::Complete(rows) = step.outcome else {
         panic!("missing groups")
@@ -2890,7 +3234,9 @@ fn grouped_jobs_reopen_optional_keys_and_preserve_finished_boundary() {
     );
     let pending = db
         .query::<Row>()
-        .start_group_count::<Amount>(&mut jobs, time(2), time(100))
+        .retained()
+        .group_count::<Amount>()
+        .start(&mut jobs, time(2), time(100))
         .unwrap();
     let mut row = db.get::<Row>(0).unwrap().unwrap();
     row.amount = Some(9);
@@ -2899,14 +3245,18 @@ fn grouped_jobs_reopen_optional_keys_and_preserve_finished_boundary() {
     db.commit(batch).unwrap();
     assert!(matches!(
         db.query::<Row>()
-            .resume_group_count::<Amount>(&mut jobs, &pending, 0, time(3))
+            .retained()
+            .group_count::<Amount>()
+            .resume(&mut jobs, &pending, 0, time(3))
             .unwrap()
             .outcome,
         JobOutcome::Invalidated
     ));
     let JobOutcome::Complete(rows) = db
         .query::<Row>()
-        .resume_group_count::<Amount>(&mut jobs, &handle, 0, time(3))
+        .retained()
+        .group_count::<Amount>()
+        .resume(&mut jobs, &handle, 0, time(3))
         .unwrap()
         .outcome
     else {
@@ -2921,7 +3271,9 @@ fn grouped_jobs_reopen_optional_keys_and_preserve_finished_boundary() {
     );
     assert!(matches!(
         db.query::<Row>()
-            .resume_group_count::<Amount>(&mut jobs, &handle, 0, time(100))
+            .retained()
+            .group_count::<Amount>()
+            .resume(&mut jobs, &handle, 0, time(100))
             .unwrap()
             .outcome,
         JobOutcome::Expired
@@ -2936,57 +3288,77 @@ fn grouped_job_bindings_and_output_refusals_leave_the_checkpoint_intact() {
     let (db, mut jobs) = create(&host, &[Some(1), Some(2), Some(3)], 0);
     let handle = db
         .query::<Row>()
-        .start_group_count::<Flag>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_count::<Flag>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     db.query::<Row>()
         .work_limit(2)
-        .resume_group_count::<Flag>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .group_count::<Flag>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
         db.query::<Row>()
             .limit(1)
-            .resume_group_count::<Flag>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_count::<Flag>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
             .order_groups(GroupOrder::AggregateDescending)
-            .resume_group_count::<Flag>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_count::<Flag>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
             .filter_groups(Comparison::Ge, 1_u64)
-            .resume_group_count::<Flag>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_count::<Flag>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_group_count::<Amount>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_count::<Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_count(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .count()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
             .test_output_limit(8)
-            .resume_group_count::<Flag>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_count::<Flag>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::RowTooLarge)
     ));
     assert!(matches!(
         db.query::<Row>()
             .test_output_limit(9)
-            .resume_group_count::<Flag>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_count::<Flag>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::Limit)
     ));
     assert_eq!(*backing.borrow(), before);
     let JobOutcome::Complete(rows) = db
         .query::<Row>()
-        .resume_group_count::<Flag>(&mut jobs, &handle, 1, time(2))
+        .retained()
+        .group_count::<Flag>()
+        .resume(&mut jobs, &handle, 1, time(2))
         .unwrap()
         .outcome
     else {
@@ -3013,21 +3385,30 @@ fn grouped_job_cardinality_refuses_even_when_output_filters_hide_every_group() {
             .limit(1)
     };
     let handle = query()
-        .start_group_count::<Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_count::<Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let step = query()
         .work_limit(32)
-        .resume_group_count::<Amount>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .group_count::<Amount>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert!(matches!(step.outcome, JobOutcome::Running));
     let before = backing.borrow().clone();
     assert!(matches!(
-        query().resume_group_count::<Amount>(&mut jobs, &handle, 1, time(2)),
+        query()
+            .retained()
+            .group_count::<Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::Limit)
     ));
     assert_eq!(*backing.borrow(), before);
     let retry = query()
-        .resume_group_count::<Amount>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .group_count::<Amount>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert_eq!((retry.sequence, retry.examined), (1, 32));
 }
@@ -3079,22 +3460,31 @@ fn grouped_job_frame_bound_is_independent_of_output_and_synchronous_state_limits
     );
     let query = || db.query::<LabelRow>().limit(1);
     let handle = query()
-        .start_group_count::<Label>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_count::<Label>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     for sequence in 0..11 {
         query()
             .work_limit(1)
-            .resume_group_count::<Label>(&mut jobs, &handle, sequence, time(1))
+            .retained()
+            .group_count::<Label>()
+            .resume(&mut jobs, &handle, sequence, time(1))
             .unwrap();
     }
     let before = backing.borrow().clone();
     assert!(matches!(
-        query().resume_group_count::<Label>(&mut jobs, &handle, 11, time(2)),
+        query()
+            .retained()
+            .group_count::<Label>()
+            .resume(&mut jobs, &handle, 11, time(2)),
         Err(Error::Limit)
     ));
     assert_eq!(*backing.borrow(), before);
     let retry = query()
-        .resume_group_count::<Label>(&mut jobs, &handle, 10, time(1))
+        .retained()
+        .group_count::<Label>()
+        .resume(&mut jobs, &handle, 10, time(1))
         .unwrap();
     assert_eq!((retry.sequence, retry.examined), (11, 11));
     jobs.cancel(&handle).unwrap();
@@ -3112,17 +3502,23 @@ fn grouped_jobs_handle_empty_sparse_and_corrupt_checkpoints() {
             .filter("amount", Comparison::Ge, 6_i128)
     };
     let handle = query()
-        .start_group_count::<Flag>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_count::<Flag>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     for sequence in 0..3 {
         let step = query()
             .work_limit(1)
-            .resume_group_count::<Flag>(&mut jobs, &handle, sequence, time(1))
+            .retained()
+            .group_count::<Flag>()
+            .resume(&mut jobs, &handle, sequence, time(1))
             .unwrap();
         assert!(matches!(step.outcome, JobOutcome::Running));
     }
     let JobOutcome::Complete(rows) = query()
-        .resume_group_count::<Flag>(&mut jobs, &handle, 3, time(2))
+        .retained()
+        .group_count::<Flag>()
+        .resume(&mut jobs, &handle, 3, time(2))
         .unwrap()
         .outcome
     else {
@@ -3137,10 +3533,14 @@ fn grouped_jobs_handle_empty_sparse_and_corrupt_checkpoints() {
     );
     let empty = || db.query::<Row>().filter("id", Comparison::Gt, 100_u64);
     let empty_handle = empty()
-        .start_group_count::<Flag>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_count::<Flag>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let JobOutcome::Complete(rows) = empty()
-        .resume_group_count::<Flag>(&mut jobs, &empty_handle, 0, time(1))
+        .retained()
+        .group_count::<Flag>()
+        .resume(&mut jobs, &empty_handle, 0, time(1))
         .unwrap()
         .outcome
     else {
@@ -3157,7 +3557,10 @@ fn grouped_jobs_handle_empty_sparse_and_corrupt_checkpoints() {
     let mut jobs = AggregateJobs::open(host.open_memory(&key).unwrap()).unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
-        query().resume_group_count::<Flag>(&mut jobs, &handle, 0, time(2)),
+        query()
+            .retained()
+            .group_count::<Flag>()
+            .resume(&mut jobs, &handle, 0, time(2)),
         Err(Error::Corrupt)
     ));
     assert_eq!(*backing.borrow(), before);
@@ -3182,11 +3585,15 @@ fn retained_summary_binds_both_outputs_and_pages_after_reopen() {
         ))
     };
     let handle = query()
-        .start_group_summary::<Flag, Id, MeanId>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_summary::<Flag, Id, MeanId>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let first = query()
         .work_limit(1)
-        .resume_group_summary::<Flag, Id, MeanId>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .group_summary::<Flag, Id, MeanId>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert!(matches!(first.outcome, JobOutcome::Running));
     drop(jobs);
@@ -3207,46 +3614,64 @@ fn retained_summary_binds_both_outputs_and_pages_after_reopen() {
         assert!(matches!(
             db.query::<Row>()
                 .order_groups(GroupOrder::Summary(measure, direction))
-                .resume_group_summary::<Flag, Id, MeanId>(&mut jobs, &handle, 1, time(2)),
+                .retained()
+                .group_summary::<Flag, Id, MeanId>()
+                .resume(&mut jobs, &handle, 1, time(2)),
             Err(Error::InvalidJob)
         ));
     }
     assert!(matches!(
-        query().resume_group_summary::<Flag, WideId, MeanId>(&mut jobs, &handle, 1, time(2)),
+        query()
+            .retained()
+            .group_summary::<Flag, WideId, MeanId>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
-        query().resume_group_summary::<Flag, Id, WholeId>(&mut jobs, &handle, 1, time(2)),
+        query()
+            .retained()
+            .group_summary::<Flag, Id, WholeId>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_group_avg::<Flag, MeanId>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_avg::<Flag, MeanId>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     let retry = query()
-        .resume_group_summary::<Flag, Id, MeanId>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .group_summary::<Flag, Id, MeanId>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert_eq!((retry.sequence, retry.examined), (1, 1));
     assert!(matches!(
         query()
-            .group_page(1, None)
             .test_output_limit(1)
-            .resume_group_summary::<Flag, Id, MeanId>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_summary::<Flag, Id, MeanId>()
+            .page(1, None)
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::RowTooLarge)
     ));
     assert_eq!(*backing.borrow(), before);
     let completed = query()
-        .group_page(1, None)
-        .resume_group_summary::<Flag, Id, MeanId>(&mut jobs, &handle, 1, time(2))
+        .retained()
+        .group_summary::<Flag, Id, MeanId>()
+        .page(1, None)
+        .resume(&mut jobs, &handle, 1, time(2))
         .unwrap();
     let JobOutcome::Complete(first) = completed.outcome else {
         panic!("expected completed summary")
     };
     let cursor = first.next.unwrap();
     let last = query()
-        .group_page(1, Some(&cursor))
-        .resume_group_summary::<Flag, Id, MeanId>(&mut jobs, &handle, completed.sequence, time(3))
+        .retained()
+        .group_summary::<Flag, Id, MeanId>()
+        .page(1, Some(&cursor))
+        .resume(&mut jobs, &handle, completed.sequence, time(3))
         .unwrap();
     let JobOutcome::Complete(last) = last.outcome else {
         panic!("expected final page")
@@ -3291,11 +3716,15 @@ fn grouped_numeric_jobs_complete_large_inputs_with_absent_groups_and_exact_total
     }
     let sum = db
         .query::<Row>()
-        .start_group_sum::<Flag, Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_sum::<Flag, Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let avg = db
         .query::<Row>()
-        .start_group_avg::<Flag, Average2>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_avg::<Flag, Average2>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let mut sequence = 0;
 
@@ -3303,17 +3732,23 @@ fn grouped_numeric_jobs_complete_large_inputs_with_absent_groups_and_exact_total
         let s = db
             .query::<Row>()
             .work_limit(37)
-            .resume_group_sum::<Flag, Amount>(&mut jobs, &sum, sequence, time(1))
+            .retained()
+            .group_sum::<Flag, Amount>()
+            .resume(&mut jobs, &sum, sequence, time(1))
             .unwrap();
         let a = db
             .query::<Row>()
             .work_limit(37)
-            .resume_group_avg::<Flag, Average2>(&mut jobs, &avg, sequence, time(1))
+            .retained()
+            .group_avg::<Flag, Average2>()
+            .resume(&mut jobs, &avg, sequence, time(1))
             .unwrap();
         let retry = db
             .query::<Row>()
             .work_limit(1)
-            .resume_group_avg::<Flag, Average2>(&mut jobs, &avg, sequence, time(1))
+            .retained()
+            .group_avg::<Flag, Average2>()
+            .resume(&mut jobs, &avg, sequence, time(1))
             .unwrap();
         assert_eq!((retry.sequence, retry.examined), (a.sequence, a.examined));
         sequence = s.sequence;
@@ -3370,14 +3805,18 @@ fn grouped_averages_round_per_group_once_and_select_completed_values() {
                     .limit(1)
             };
             let handle = query()
-                .start_group_avg::<Flag, Average0>(&mut jobs, time(0), time(100))
+                .retained()
+                .group_avg::<Flag, Average0>()
+                .start(&mut jobs, time(0), time(100))
                 .unwrap();
             let mut sequence = 0;
 
             loop {
                 let step = query()
                     .work_limit(work)
-                    .resume_group_avg::<Flag, Average0>(&mut jobs, &handle, sequence, time(1))
+                    .retained()
+                    .group_avg::<Flag, Average0>()
+                    .resume(&mut jobs, &handle, sequence, time(1))
                     .unwrap();
                 sequence = step.sequence;
 
@@ -3422,19 +3861,27 @@ fn grouped_numeric_reopen_keeps_cancelling_totals_and_denominators() {
     );
     let sum = db
         .query::<Row>()
-        .start_group_sum::<Flag, Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_sum::<Flag, Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let avg = db
         .query::<Row>()
-        .start_group_avg::<Flag, Average28>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_avg::<Flag, Average28>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     db.query::<Row>()
         .work_limit(4)
-        .resume_group_sum::<Flag, Amount>(&mut jobs, &sum, 0, time(1))
+        .retained()
+        .group_sum::<Flag, Amount>()
+        .resume(&mut jobs, &sum, 0, time(1))
         .unwrap();
     db.query::<Row>()
         .work_limit(4)
-        .resume_group_avg::<Flag, Average28>(&mut jobs, &avg, 0, time(1))
+        .retained()
+        .group_avg::<Flag, Average28>()
+        .resume(&mut jobs, &avg, 0, time(1))
         .unwrap();
     drop((db, jobs, runtime));
     let runtime = host(backing);
@@ -3453,7 +3900,9 @@ fn grouped_numeric_reopen_keeps_cancelling_totals_and_denominators() {
     .unwrap();
     let JobOutcome::Complete(s) = db
         .query::<Row>()
-        .resume_group_sum::<Flag, Amount>(&mut jobs, &sum, 1, time(2))
+        .retained()
+        .group_sum::<Flag, Amount>()
+        .resume(&mut jobs, &sum, 1, time(2))
         .unwrap()
         .outcome
     else {
@@ -3461,7 +3910,9 @@ fn grouped_numeric_reopen_keeps_cancelling_totals_and_denominators() {
     };
     let JobOutcome::Complete(a) = db
         .query::<Row>()
-        .resume_group_avg::<Flag, Average28>(&mut jobs, &avg, 1, time(2))
+        .retained()
+        .group_avg::<Flag, Average28>()
+        .resume(&mut jobs, &avg, 1, time(2))
         .unwrap()
         .outcome
     else {
@@ -3493,59 +3944,84 @@ fn grouped_numeric_bindings_output_and_hidden_overflow_preserve_checkpoints() {
             .limit(1)
     };
     let sum = query()
-        .start_group_sum::<Flag, Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_sum::<Flag, Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let avg = db
         .query::<Row>()
-        .start_group_avg::<Flag, Average0>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_avg::<Flag, Average0>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     query()
         .work_limit(2)
-        .resume_group_sum::<Flag, Amount>(&mut jobs, &sum, 0, time(1))
+        .retained()
+        .group_sum::<Flag, Amount>()
+        .resume(&mut jobs, &sum, 0, time(1))
         .unwrap();
     db.query::<Row>()
         .work_limit(2)
-        .resume_group_avg::<Flag, Average0>(&mut jobs, &avg, 0, time(1))
+        .retained()
+        .group_avg::<Flag, Average0>()
+        .resume(&mut jobs, &avg, 0, time(1))
         .unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
-        query().resume_group_sum::<Flag, Amount>(&mut jobs, &sum, 1, time(2)),
+        query()
+            .retained()
+            .group_sum::<Flag, Amount>()
+            .resume(&mut jobs, &sum, 1, time(2)),
         Err(Error::ArithmeticOverflow)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_group_avg::<Flag, Average2>(&mut jobs, &avg, 1, time(2)),
+            .retained()
+            .group_avg::<Flag, Average2>()
+            .resume(&mut jobs, &avg, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_group_sum::<Flag, Amount>(&mut jobs, &avg, 1, time(2)),
+            .retained()
+            .group_sum::<Flag, Amount>()
+            .resume(&mut jobs, &avg, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_group_count::<Flag>(&mut jobs, &avg, 1, time(2)),
+            .retained()
+            .group_count::<Flag>()
+            .resume(&mut jobs, &avg, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_group_avg::<Id, Average0>(&mut jobs, &avg, 1, time(2)),
+            .retained()
+            .group_avg::<Id, Average0>()
+            .resume(&mut jobs, &avg, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
             .test_output_limit(1)
-            .resume_group_avg::<Flag, Average0>(&mut jobs, &avg, 1, time(2)),
+            .retained()
+            .group_avg::<Flag, Average0>()
+            .resume(&mut jobs, &avg, 1, time(2)),
         Err(Error::RowTooLarge)
     ));
     assert_eq!(*backing.borrow(), before);
     let retry = query()
-        .resume_group_sum::<Flag, Amount>(&mut jobs, &sum, 0, time(1))
+        .retained()
+        .group_sum::<Flag, Amount>()
+        .resume(&mut jobs, &sum, 0, time(1))
         .unwrap();
     assert_eq!((retry.sequence, retry.examined), (1, 2));
     assert!(matches!(
         db.query::<Row>()
-            .resume_group_avg::<Flag, Average0>(&mut jobs, &avg, 1, time(2))
+            .retained()
+            .group_avg::<Flag, Average0>()
+            .resume(&mut jobs, &avg, 1, time(2))
             .unwrap()
             .outcome,
         JobOutcome::Complete(_)
@@ -3571,21 +4047,29 @@ fn grouped_numeric_decimal_rounding_and_u256_survive_multiple_steps() {
     db.commit(batch).unwrap();
     let sum = db
         .query::<NumericRow>()
-        .start_group_sum::<Price, Wide>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_sum::<Price, Wide>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let avg = db
         .query::<NumericRow>()
-        .start_group_avg::<Wide, Price>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_avg::<Wide, Price>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let decimal_sum = db
         .query::<NumericRow>()
-        .start_group_sum::<Wide, Price>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_sum::<Wide, Price>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     for sequence in 0..3 {
         assert!(matches!(
             db.query::<NumericRow>()
                 .work_limit(1)
-                .resume_group_sum::<Price, Wide>(&mut jobs, &sum, sequence, time(1))
+                .retained()
+                .group_sum::<Price, Wide>()
+                .resume(&mut jobs, &sum, sequence, time(1))
                 .unwrap()
                 .outcome,
             JobOutcome::Running
@@ -3593,20 +4077,26 @@ fn grouped_numeric_decimal_rounding_and_u256_survive_multiple_steps() {
         assert!(matches!(
             db.query::<NumericRow>()
                 .work_limit(1)
-                .resume_group_avg::<Wide, Price>(&mut jobs, &avg, sequence, time(1))
+                .retained()
+                .group_avg::<Wide, Price>()
+                .resume(&mut jobs, &avg, sequence, time(1))
                 .unwrap()
                 .outcome,
             JobOutcome::Running
         ));
         db.query::<NumericRow>()
             .work_limit(1)
-            .resume_group_sum::<Wide, Price>(&mut jobs, &decimal_sum, sequence, time(1))
+            .retained()
+            .group_sum::<Wide, Price>()
+            .resume(&mut jobs, &decimal_sum, sequence, time(1))
             .unwrap();
     }
     let JobOutcome::Complete(s) = db
         .query::<NumericRow>()
         .work_limit(1)
-        .resume_group_sum::<Price, Wide>(&mut jobs, &sum, 3, time(2))
+        .retained()
+        .group_sum::<Price, Wide>()
+        .resume(&mut jobs, &sum, 3, time(2))
         .unwrap()
         .outcome
     else {
@@ -3621,7 +4111,9 @@ fn grouped_numeric_decimal_rounding_and_u256_survive_multiple_steps() {
     );
     let JobOutcome::Complete(a) = db
         .query::<NumericRow>()
-        .resume_group_avg::<Wide, Price>(&mut jobs, &avg, 3, time(2))
+        .retained()
+        .group_avg::<Wide, Price>()
+        .resume(&mut jobs, &avg, 3, time(2))
         .unwrap()
         .outcome
     else {
@@ -3636,7 +4128,9 @@ fn grouped_numeric_decimal_rounding_and_u256_survive_multiple_steps() {
     );
     let JobOutcome::Complete(s) = db
         .query::<NumericRow>()
-        .resume_group_sum::<Wide, Price>(&mut jobs, &decimal_sum, 3, time(2))
+        .retained()
+        .group_sum::<Wide, Price>()
+        .resume(&mut jobs, &decimal_sum, 3, time(2))
         .unwrap()
         .outcome
     else {
@@ -3672,22 +4166,31 @@ fn grouped_numeric_frame_refusal_preserves_progress_before_output_selection() {
             .filter_groups(Comparison::Gt, 100_u64)
     };
     let handle = query()
-        .start_group_sum::<Label, Id>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_sum::<Label, Id>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     for sequence in 0..11 {
         query()
             .work_limit(1)
-            .resume_group_sum::<Label, Id>(&mut jobs, &handle, sequence, time(1))
+            .retained()
+            .group_sum::<Label, Id>()
+            .resume(&mut jobs, &handle, sequence, time(1))
             .unwrap();
     }
     let before = backing.borrow().clone();
     assert!(matches!(
-        query().resume_group_sum::<Label, Id>(&mut jobs, &handle, 11, time(2)),
+        query()
+            .retained()
+            .group_sum::<Label, Id>()
+            .resume(&mut jobs, &handle, 11, time(2)),
         Err(Error::Limit)
     ));
     assert_eq!(*backing.borrow(), before);
     let retry = query()
-        .resume_group_sum::<Label, Id>(&mut jobs, &handle, 10, time(1))
+        .retained()
+        .group_sum::<Label, Id>()
+        .resume(&mut jobs, &handle, 10, time(1))
         .unwrap();
     assert_eq!((retry.sequence, retry.examined), (11, 11));
 }
@@ -3699,11 +4202,15 @@ fn grouped_numeric_corrupt_absent_total_refuses_and_remains_cancellable() {
     let (db, mut jobs) = create(&host, &[None, None], 0);
     let handle = db
         .query::<Row>()
-        .start_group_avg::<Flag, Average2>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_avg::<Flag, Average2>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     db.query::<Row>()
         .work_limit(1)
-        .resume_group_avg::<Flag, Average2>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .group_avg::<Flag, Average2>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     drop(jobs);
     let key = StableKey::parse("test.jobs.v1").unwrap();
@@ -3716,7 +4223,9 @@ fn grouped_numeric_corrupt_absent_total_refuses_and_remains_cancellable() {
     let before = backing.borrow().clone();
     assert!(matches!(
         db.query::<Row>()
-            .resume_group_avg::<Flag, Average2>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_avg::<Flag, Average2>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::Corrupt)
     ));
     assert_eq!(*backing.borrow(), before);
@@ -3732,15 +4241,21 @@ fn retained_field_counts_distinguish_rows_presence_and_empty_values() {
     let (db, mut jobs) = create(&host, &values, 0);
     let count = db
         .query::<Row>()
-        .start_count_field("amount", &mut jobs, time(0), time(100))
+        .retained()
+        .count_field("amount")
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let groups = db
         .query::<Row>()
-        .start_group_count_field::<Flag>("amount", &mut jobs, time(0), time(100))
+        .retained()
+        .group_count_field::<Flag>("amount")
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let empty_blob = db
         .query::<Row>()
-        .start_count_field("payload", &mut jobs, time(0), time(100))
+        .retained()
+        .count_field("payload")
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let mut sequence = 0;
 
@@ -3748,22 +4263,30 @@ fn retained_field_counts_distinguish_rows_presence_and_empty_values() {
         let c = db
             .query::<Row>()
             .work_limit(37)
-            .resume_count_field("amount", &mut jobs, &count, sequence, time(1))
+            .retained()
+            .count_field("amount")
+            .resume(&mut jobs, &count, sequence, time(1))
             .unwrap();
         let g = db
             .query::<Row>()
             .work_limit(37)
-            .resume_group_count_field::<Flag>("amount", &mut jobs, &groups, sequence, time(1))
+            .retained()
+            .group_count_field::<Flag>("amount")
+            .resume(&mut jobs, &groups, sequence, time(1))
             .unwrap();
         let b = db
             .query::<Row>()
             .work_limit(37)
-            .resume_count_field("payload", &mut jobs, &empty_blob, sequence, time(1))
+            .retained()
+            .count_field("payload")
+            .resume(&mut jobs, &empty_blob, sequence, time(1))
             .unwrap();
         let retry = db
             .query::<Row>()
             .work_limit(1)
-            .resume_count_field("amount", &mut jobs, &count, sequence, time(1))
+            .retained()
+            .count_field("amount")
+            .resume(&mut jobs, &count, sequence, time(1))
             .unwrap();
         assert_eq!(
             (retry.sequence, retry.examined, &retry.outcome),
@@ -3848,10 +4371,14 @@ fn retained_collection_membership_groups_matches_across_the_synchronous_scan_lim
     };
     assert!(matches!(query().group_count::<Flag>(), Err(Error::Limit)));
     let handle = query()
-        .start_group_count::<Flag>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_count::<Flag>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let first = query()
-        .resume_group_count::<Flag>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .group_count::<Flag>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert!(matches!(first.outcome, JobOutcome::Running));
     assert_eq!(first.examined, 512);
@@ -3875,7 +4402,9 @@ fn retained_collection_membership_groups_matches_across_the_synchronous_scan_lim
     assert!(matches!(
         db.query::<PresenceRow>()
             .filter("items", Comparison::Contains, 1_u8)
-            .resume_group_count::<Flag>(&mut jobs, &handle, first.sequence, time(2)),
+            .retained()
+            .group_count::<Flag>()
+            .resume(&mut jobs, &handle, first.sequence, time(2)),
         Err(Error::InvalidJob)
     ));
     assert_eq!(*backing.borrow(), saved);
@@ -3883,7 +4412,9 @@ fn retained_collection_membership_groups_matches_across_the_synchronous_scan_lim
         .query::<PresenceRow>()
         .filter_fields("items", Comparison::Contains, "flag")
         .work_limit(9)
-        .resume_group_count::<Flag>(&mut jobs, &handle, first.sequence, time(2))
+        .retained()
+        .group_count::<Flag>()
+        .resume(&mut jobs, &handle, first.sequence, time(2))
         .unwrap();
     assert_eq!(complete.examined, 520);
     let JobOutcome::Complete(page) = complete.outcome else {
@@ -3934,40 +4465,52 @@ fn text_job_reopen(comparison: Comparison, needle: &str, expected_count: u64) {
         .query::<PresenceRow>()
         .filter("note", comparison, needle)
         .using_index("note,id", &[])
-        .start_count(&mut jobs, time(0), time(100))
+        .retained()
+        .count()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let count_first = db
         .query::<PresenceRow>()
         .filter("note", comparison, needle)
         .using_index("note,id", &[])
         .work_limit(1)
-        .resume_count(&mut jobs, &count, 0, time(1))
+        .retained()
+        .count()
+        .resume(&mut jobs, &count, 0, time(1))
         .unwrap();
     assert!(matches!(count_first.outcome, JobOutcome::Running));
     let groups = db
         .query::<PresenceRow>()
         .filter_groups(comparison, needle)
-        .start_group_max::<Flag, PresenceNote>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_max::<Flag, PresenceNote>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let first = db
         .query::<PresenceRow>()
         .filter_groups(comparison, needle)
         .work_limit(1)
-        .resume_group_max::<Flag, PresenceNote>(&mut jobs, &groups, 0, time(1))
+        .retained()
+        .group_max::<Flag, PresenceNote>()
+        .resume(&mut jobs, &groups, 0, time(1))
         .unwrap();
     assert!(matches!(first.outcome, JobOutcome::Running));
     let saved = backing.borrow().clone();
     assert!(matches!(
         db.query::<PresenceRow>()
             .filter_groups(comparison, "changed")
-            .resume_group_max::<Flag, PresenceNote>(&mut jobs, &groups, first.sequence, time(1)),
+            .retained()
+            .group_max::<Flag, PresenceNote>()
+            .resume(&mut jobs, &groups, first.sequence, time(1)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<PresenceRow>()
             .filter("note", Comparison::Eq, needle)
             .using_index("note,id", &[])
-            .resume_count(&mut jobs, &count, count_first.sequence, time(1)),
+            .retained()
+            .count()
+            .resume(&mut jobs, &count, count_first.sequence, time(1)),
         Err(Error::InvalidJob)
     ));
     assert_eq!(*backing.borrow(), saved);
@@ -3990,7 +4533,9 @@ fn text_job_reopen(comparison: Comparison, needle: &str, expected_count: u64) {
         .query::<PresenceRow>()
         .filter("note", comparison, needle)
         .using_index("note,id", &[])
-        .resume_count(&mut jobs, &count, count_first.sequence, time(2))
+        .retained()
+        .count()
+        .resume(&mut jobs, &count, count_first.sequence, time(2))
         .unwrap();
     assert_eq!(count.outcome, JobOutcome::Complete(expected_count));
     assert_eq!(
@@ -4007,7 +4552,9 @@ fn text_job_reopen(comparison: Comparison, needle: &str, expected_count: u64) {
             .query::<PresenceRow>()
             .filter_groups(comparison, needle)
             .work_limit(1)
-            .resume_group_max::<Flag, PresenceNote>(&mut jobs, &groups, sequence, time(2))
+            .retained()
+            .group_max::<Flag, PresenceNote>()
+            .resume(&mut jobs, &groups, sequence, time(2))
             .unwrap();
         sequence = step.sequence;
 
@@ -4054,32 +4601,44 @@ fn retained_presence_counts_empty_text_and_collections_and_reopens_zero_groups()
     db.commit(batch).unwrap();
     let count = db
         .query::<PresenceRow>()
-        .start_count_field("items", &mut jobs, time(0), time(100))
+        .retained()
+        .count_field("items")
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let groups = db
         .query::<PresenceRow>()
         .filter_groups(Comparison::Eq, 0_u64)
-        .start_group_count_field::<Flag>("note", &mut jobs, time(0), time(100))
+        .retained()
+        .group_count_field::<Flag>("note")
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     db.query::<PresenceRow>()
         .work_limit(2)
-        .resume_count_field("items", &mut jobs, &count, 0, time(1))
+        .retained()
+        .count_field("items")
+        .resume(&mut jobs, &count, 0, time(1))
         .unwrap();
     db.query::<PresenceRow>()
         .filter_groups(Comparison::Eq, 0_u64)
         .work_limit(2)
-        .resume_group_count_field::<Flag>("note", &mut jobs, &groups, 0, time(1))
+        .retained()
+        .group_count_field::<Flag>("note")
+        .resume(&mut jobs, &groups, 0, time(1))
         .unwrap();
     let selected = db
         .query::<PresenceRow>()
         .filter("items", Comparison::Ne, ic_db::IndexValue::Absent)
-        .start_count(&mut jobs, time(0), time(100))
+        .retained()
+        .count()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let selected_step = db
         .query::<PresenceRow>()
         .filter("items", Comparison::Ne, ic_db::IndexValue::Absent)
         .work_limit(2)
-        .resume_count(&mut jobs, &selected, 0, time(1))
+        .retained()
+        .count()
+        .resume(&mut jobs, &selected, 0, time(1))
         .unwrap();
     assert!(matches!(selected_step.outcome, JobOutcome::Running));
     drop((db, jobs, runtime));
@@ -4100,20 +4659,26 @@ fn retained_presence_counts_empty_text_and_collections_and_reopens_zero_groups()
     assert!(matches!(
         db.query::<PresenceRow>()
             .filter("items", Comparison::Eq, ic_db::IndexValue::Absent)
-            .resume_count(&mut jobs, &selected, selected_step.sequence, time(2)),
+            .retained()
+            .count()
+            .resume(&mut jobs, &selected, selected_step.sequence, time(2)),
         Err(Error::InvalidJob)
     ));
     assert_eq!(
         db.query::<PresenceRow>()
             .filter("items", Comparison::Ne, ic_db::IndexValue::Absent)
-            .resume_count(&mut jobs, &selected, selected_step.sequence, time(2))
+            .retained()
+            .count()
+            .resume(&mut jobs, &selected, selected_step.sequence, time(2))
             .unwrap()
             .outcome,
         JobOutcome::Complete(2)
     );
     assert_eq!(
         db.query::<PresenceRow>()
-            .resume_count_field("items", &mut jobs, &count, 1, time(2))
+            .retained()
+            .count_field("items")
+            .resume(&mut jobs, &count, 1, time(2))
             .unwrap()
             .outcome,
         JobOutcome::Complete(2)
@@ -4121,7 +4686,9 @@ fn retained_presence_counts_empty_text_and_collections_and_reopens_zero_groups()
     let JobOutcome::Complete(rows) = db
         .query::<PresenceRow>()
         .filter_groups(Comparison::Eq, 0_u64)
-        .resume_group_count_field::<Flag>("note", &mut jobs, &groups, 1, time(2))
+        .retained()
+        .group_count_field::<Flag>("note")
+        .resume(&mut jobs, &groups, 1, time(2))
         .unwrap()
         .outcome
     else {
@@ -4143,71 +4710,86 @@ fn retained_field_binding_and_output_refusals_preserve_progress() {
     let (db, mut jobs) = create(&host, &[None, Some(0), None], 0);
     let scalar = db
         .query::<Row>()
-        .start_count_field("id", &mut jobs, time(0), time(100))
+        .retained()
+        .count_field("id")
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let grouped = db
         .query::<Row>()
-        .start_group_count_field::<Flag>("amount", &mut jobs, time(0), time(100))
+        .retained()
+        .group_count_field::<Flag>("amount")
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     db.query::<Row>()
         .work_limit(1)
-        .resume_count_field("id", &mut jobs, &scalar, 0, time(1))
+        .retained()
+        .count_field("id")
+        .resume(&mut jobs, &scalar, 0, time(1))
         .unwrap();
     db.query::<Row>()
         .work_limit(1)
-        .resume_group_count_field::<Flag>("amount", &mut jobs, &grouped, 0, time(1))
+        .retained()
+        .group_count_field::<Flag>("amount")
+        .resume(&mut jobs, &grouped, 0, time(1))
         .unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
         db.query::<Row>()
-            .start_count_field("missing", &mut jobs, time(0), time(100)),
+            .retained()
+            .count_field("missing")
+            .start(&mut jobs, time(0), time(100)),
         Err(Error::InvalidQuery)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_count_field("payload", &mut jobs, &scalar, 1, time(2)),
+            .retained()
+            .count_field("payload")
+            .resume(&mut jobs, &scalar, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_count(&mut jobs, &scalar, 1, time(2)),
+            .retained()
+            .count()
+            .resume(&mut jobs, &scalar, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_group_count::<Flag>(&mut jobs, &grouped, 1, time(2)),
+            .retained()
+            .group_count::<Flag>()
+            .resume(&mut jobs, &grouped, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
-        db.query::<Row>().resume_group_count_field::<Flag>(
-            "payload",
-            &mut jobs,
-            &grouped,
-            1,
-            time(2)
-        ),
+        db.query::<Row>()
+            .retained()
+            .group_count_field::<Flag>("payload")
+            .resume(&mut jobs, &grouped, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
-        db.query::<Row>().test_output_limit(1).resume_count_field(
-            "id",
-            &mut jobs,
-            &scalar,
-            1,
-            time(2)
-        ),
+        db.query::<Row>()
+            .test_output_limit(1)
+            .retained()
+            .count_field("id")
+            .resume(&mut jobs, &scalar, 1, time(2)),
         Err(Error::RowTooLarge)
     ));
     assert!(matches!(
         db.query::<Row>()
             .test_output_limit(9)
-            .resume_group_count_field::<Flag>("amount", &mut jobs, &grouped, 1, time(2)),
+            .retained()
+            .group_count_field::<Flag>("amount")
+            .resume(&mut jobs, &grouped, 1, time(2)),
         Err(Error::Limit)
     ));
     assert_eq!(*backing.borrow(), before);
     assert_eq!(
         db.query::<Row>()
-            .resume_count_field("id", &mut jobs, &scalar, 1, time(2))
+            .retained()
+            .count_field("id")
+            .resume(&mut jobs, &scalar, 1, time(2))
             .unwrap()
             .outcome,
         JobOutcome::Complete(3)
@@ -4233,13 +4815,17 @@ fn retained_distinct_counts_whole_tuples_across_chunks_and_reopen() {
         let handle = db
             .query::<Row>()
             .limit(1)
-            .start_count_distinct::<GroupKey>(&mut jobs, time(0), time(100))
+            .retained()
+            .count_distinct::<GroupKey>()
+            .start(&mut jobs, time(0), time(100))
             .unwrap();
         let first = db
             .query::<Row>()
             .limit(1)
             .work_limit(work)
-            .resume_count_distinct::<GroupKey>(&mut jobs, &handle, 0, time(1))
+            .retained()
+            .count_distinct::<GroupKey>()
+            .resume(&mut jobs, &handle, 0, time(1))
             .unwrap();
         assert!(matches!(first.outcome, JobOutcome::Running));
         drop((db, jobs, runtime));
@@ -4263,12 +4849,16 @@ fn retained_distinct_counts_whole_tuples_across_chunks_and_reopen() {
             let step = db
                 .query::<Row>()
                 .work_limit(work)
-                .resume_count_distinct::<GroupKey>(&mut jobs, &handle, sequence, time(2))
+                .retained()
+                .count_distinct::<GroupKey>()
+                .resume(&mut jobs, &handle, sequence, time(2))
                 .unwrap();
             let retry = db
                 .query::<Row>()
                 .work_limit(1)
-                .resume_count_distinct::<GroupKey>(&mut jobs, &handle, sequence, time(2))
+                .retained()
+                .count_distinct::<GroupKey>()
+                .resume(&mut jobs, &handle, sequence, time(2))
                 .unwrap();
             assert_eq!(
                 (retry.sequence, retry.examined, &retry.outcome),
@@ -4296,7 +4886,9 @@ fn retained_distinct_empty_absent_and_text_keys_keep_exact_equality() {
         let (db, mut jobs) = create(&runtime, &values, 0);
         let handle = db
             .query::<Row>()
-            .start_count_distinct::<Amount>(&mut jobs, time(0), time(100))
+            .retained()
+            .count_distinct::<Amount>()
+            .start(&mut jobs, time(0), time(100))
             .unwrap();
         let mut sequence = 0;
 
@@ -4304,7 +4896,9 @@ fn retained_distinct_empty_absent_and_text_keys_keep_exact_equality() {
             let step = db
                 .query::<Row>()
                 .work_limit(1)
-                .resume_count_distinct::<Amount>(&mut jobs, &handle, sequence, time(1))
+                .retained()
+                .count_distinct::<Amount>()
+                .resume(&mut jobs, &handle, sequence, time(1))
                 .unwrap();
             sequence = step.sequence;
             if let JobOutcome::Complete(count) = step.outcome {
@@ -4333,13 +4927,17 @@ fn retained_distinct_empty_absent_and_text_keys_keep_exact_equality() {
     db.commit(batch).unwrap();
     let handle = db
         .query::<LabelRow>()
-        .start_count_distinct::<Label>(&mut jobs, time(0), time(100))
+        .retained()
+        .count_distinct::<Label>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     for sequence in 0..5 {
         assert!(matches!(
             db.query::<LabelRow>()
                 .work_limit(1)
-                .resume_count_distinct::<Label>(&mut jobs, &handle, sequence, time(1))
+                .retained()
+                .count_distinct::<Label>()
+                .resume(&mut jobs, &handle, sequence, time(1))
                 .unwrap()
                 .outcome,
             JobOutcome::Running
@@ -4348,7 +4946,9 @@ fn retained_distinct_empty_absent_and_text_keys_keep_exact_equality() {
     assert_eq!(
         db.query::<LabelRow>()
             .work_limit(1)
-            .resume_count_distinct::<Label>(&mut jobs, &handle, 5, time(1))
+            .retained()
+            .count_distinct::<Label>()
+            .resume(&mut jobs, &handle, 5, time(1))
             .unwrap()
             .outcome,
         JobOutcome::Complete(3)
@@ -4364,23 +4964,31 @@ fn retained_distinct_cardinality_and_frame_refusals_preserve_saved_sets() {
     let handle = db
         .query::<Row>()
         .limit(1)
-        .start_count_distinct::<Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .count_distinct::<Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     db.query::<Row>()
         .work_limit(32)
-        .resume_count_distinct::<Amount>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .count_distinct::<Amount>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
         db.query::<Row>()
             .limit(1)
-            .resume_count_distinct::<Amount>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .count_distinct::<Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::Limit)
     ));
     assert_eq!(*backing.borrow(), before);
     let retry = db
         .query::<Row>()
-        .resume_count_distinct::<Amount>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .count_distinct::<Amount>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert_eq!((retry.sequence, retry.examined), (1, 32));
 
@@ -4406,16 +5014,22 @@ fn retained_distinct_cardinality_and_frame_refusals_preserve_saved_sets() {
     );
     let handle = db
         .query::<LabelRow>()
-        .start_count_distinct::<Label>(&mut jobs, time(0), time(100))
+        .retained()
+        .count_distinct::<Label>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     db.query::<LabelRow>()
         .work_limit(11)
-        .resume_count_distinct::<Label>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .count_distinct::<Label>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
         db.query::<LabelRow>()
-            .resume_count_distinct::<Label>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .count_distinct::<Label>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::Limit)
     ));
     assert_eq!(*backing.borrow(), before);
@@ -4428,32 +5042,44 @@ fn retained_distinct_binding_output_and_source_revision_are_enforced() {
     let (mut db, mut jobs) = create(&runtime, &[Some(1), None, Some(1)], 0);
     let handle = db
         .query::<Row>()
-        .start_count_distinct::<Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .count_distinct::<Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     db.query::<Row>()
         .work_limit(1)
-        .resume_count_distinct::<Amount>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .count_distinct::<Amount>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
         db.query::<Row>()
-            .resume_count_distinct::<Id>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .count_distinct::<Id>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_count(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .count()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_count_field("amount", &mut jobs, &handle, 1, time(2)),
+            .retained()
+            .count_field("amount")
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
             .test_output_limit(1)
-            .resume_count_distinct::<Amount>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .count_distinct::<Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::RowTooLarge)
     ));
     assert_eq!(*backing.borrow(), before);
@@ -4464,7 +5090,9 @@ fn retained_distinct_binding_output_and_source_revision_are_enforced() {
     db.commit(batch).unwrap();
     assert_eq!(
         db.query::<Row>()
-            .resume_count_distinct::<Amount>(&mut jobs, &handle, 0, time(2))
+            .retained()
+            .count_distinct::<Amount>()
+            .resume(&mut jobs, &handle, 0, time(2))
             .unwrap()
             .outcome,
         JobOutcome::Invalidated
@@ -4479,22 +5107,30 @@ fn retained_distinct_malformed_and_duplicate_keys_refuse_intact() {
         let (db, mut jobs) = create(&runtime, &[None, None], 0);
         let handle = if duplicate {
             db.query::<Row>()
-                .start_count_distinct::<Flag>(&mut jobs, time(0), time(100))
+                .retained()
+                .count_distinct::<Flag>()
+                .start(&mut jobs, time(0), time(100))
                 .unwrap()
         } else {
             db.query::<Row>()
-                .start_count_distinct::<Amount>(&mut jobs, time(0), time(100))
+                .retained()
+                .count_distinct::<Amount>()
+                .start(&mut jobs, time(0), time(100))
                 .unwrap()
         };
         if duplicate {
             db.query::<Row>()
                 .work_limit(2)
-                .resume_count_distinct::<Flag>(&mut jobs, &handle, 0, time(1))
+                .retained()
+                .count_distinct::<Flag>()
+                .resume(&mut jobs, &handle, 0, time(1))
                 .unwrap();
         } else {
             db.query::<Row>()
                 .work_limit(1)
-                .resume_count_distinct::<Amount>(&mut jobs, &handle, 0, time(1))
+                .retained()
+                .count_distinct::<Amount>()
+                .resume(&mut jobs, &handle, 0, time(1))
                 .unwrap();
         }
         drop(jobs);
@@ -4508,10 +5144,14 @@ fn retained_distinct_malformed_and_duplicate_keys_refuse_intact() {
         let before = backing.borrow().clone();
         let result = if duplicate {
             db.query::<Row>()
-                .resume_count_distinct::<Flag>(&mut jobs, &handle, 1, time(2))
+                .retained()
+                .count_distinct::<Flag>()
+                .resume(&mut jobs, &handle, 1, time(2))
         } else {
             db.query::<Row>()
-                .resume_count_distinct::<Amount>(&mut jobs, &handle, 1, time(2))
+                .retained()
+                .count_distinct::<Amount>()
+                .resume(&mut jobs, &handle, 1, time(2))
         };
         assert!(matches!(result, Err(Error::Corrupt)));
         assert_eq!(*backing.borrow(), before);
@@ -4561,7 +5201,9 @@ fn retained_group_distinct_matches_independent_sets_with_overlap_and_selection()
             }
         };
         let handle = query()
-            .start_group_count_distinct::<Flag, GroupKey>(&mut jobs, time(0), time(100))
+            .retained()
+            .group_count_distinct::<Flag, GroupKey>()
+            .start(&mut jobs, time(0), time(100))
             .unwrap();
         let mut expected: Vec<_> = oracle
             .iter()
@@ -4577,21 +5219,15 @@ fn retained_group_distinct_matches_independent_sets_with_overlap_and_selection()
         loop {
             let step = query()
                 .work_limit(19)
-                .resume_group_count_distinct::<Flag, GroupKey>(
-                    &mut jobs,
-                    &handle,
-                    sequence,
-                    time(1),
-                )
+                .retained()
+                .group_count_distinct::<Flag, GroupKey>()
+                .resume(&mut jobs, &handle, sequence, time(1))
                 .unwrap();
             let retry = query()
                 .work_limit(128)
-                .resume_group_count_distinct::<Flag, GroupKey>(
-                    &mut jobs,
-                    &handle,
-                    sequence,
-                    time(1),
-                )
+                .retained()
+                .group_count_distinct::<Flag, GroupKey>()
+                .resume(&mut jobs, &handle, sequence, time(1))
                 .unwrap();
             assert_eq!(
                 (retry.sequence, retry.examined),
@@ -4630,11 +5266,15 @@ fn retained_group_distinct_reopens_sets_and_binds_both_projections_and_selection
     );
     let handle = db
         .query::<Row>()
-        .start_group_count_distinct::<Flag, Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_count_distinct::<Flag, Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     db.query::<Row>()
         .work_limit(2)
-        .resume_group_count_distinct::<Flag, Amount>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .group_count_distinct::<Flag, Amount>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     drop((db, jobs, runtime));
     let runtime = host(backing.clone());
@@ -4654,46 +5294,62 @@ fn retained_group_distinct_reopens_sets_and_binds_both_projections_and_selection
     let before = backing.borrow().clone();
     assert!(matches!(
         db.query::<Row>()
-            .resume_group_count_distinct::<Flag, Id>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_count_distinct::<Flag, Id>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_group_count_distinct::<Amount, Amount>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_count_distinct::<Amount, Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
             .limit(1)
-            .resume_group_count_distinct::<Flag, Amount>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_count_distinct::<Flag, Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
             .order_groups(GroupOrder::AggregateDescending)
-            .resume_group_count_distinct::<Flag, Amount>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_count_distinct::<Flag, Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_group_count::<Flag>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_count::<Flag>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_count_distinct::<Amount>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .count_distinct::<Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
             .test_output_limit(9)
-            .resume_group_count_distinct::<Flag, Amount>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_count_distinct::<Flag, Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::Limit)
     ));
     assert_eq!(*backing.borrow(), before);
     let JobOutcome::Complete(rows) = db
         .query::<Row>()
-        .resume_group_count_distinct::<Flag, Amount>(&mut jobs, &handle, 1, time(2))
+        .retained()
+        .group_count_distinct::<Flag, Amount>()
+        .resume(&mut jobs, &handle, 1, time(2))
         .unwrap()
         .outcome
     else {
@@ -4736,31 +5392,45 @@ fn retained_group_distinct_caps_groups_and_per_group_sets_before_selection() {
                 .limit(1)
         };
         let handle = query()
-            .start_group_count_distinct::<Flag, Amount>(&mut jobs, time(0), time(100))
+            .retained()
+            .group_count_distinct::<Flag, Amount>()
+            .start(&mut jobs, time(0), time(100))
             .unwrap();
         query()
             .work_limit(32)
-            .resume_group_count_distinct::<Flag, Amount>(&mut jobs, &handle, 0, time(1))
+            .retained()
+            .group_count_distinct::<Flag, Amount>()
+            .resume(&mut jobs, &handle, 0, time(1))
             .unwrap();
         let before = backing.borrow().clone();
         assert!(matches!(
-            query().resume_group_count_distinct::<Flag, Amount>(&mut jobs, &handle, 1, time(2)),
+            query()
+                .retained()
+                .group_count_distinct::<Flag, Amount>()
+                .resume(&mut jobs, &handle, 1, time(2)),
             Err(Error::Limit)
         ));
         assert_eq!(*backing.borrow(), before);
         let retry = query()
-            .resume_group_count_distinct::<Flag, Amount>(&mut jobs, &handle, 0, time(1))
+            .retained()
+            .group_count_distinct::<Flag, Amount>()
+            .resume(&mut jobs, &handle, 0, time(1))
             .unwrap();
         assert_eq!((retry.sequence, retry.examined), (1, 32));
         let duplicate = query()
             .work_limit(1)
-            .resume_group_count_distinct::<Flag, Amount>(&mut jobs, &handle, 1, time(2))
+            .retained()
+            .group_count_distinct::<Flag, Amount>()
+            .resume(&mut jobs, &handle, 1, time(2))
             .unwrap();
         assert!(matches!(duplicate.outcome, JobOutcome::Running));
         assert_eq!((duplicate.sequence, duplicate.examined), (2, 33));
         let before = backing.borrow().clone();
         assert!(matches!(
-            query().resume_group_count_distinct::<Flag, Amount>(&mut jobs, &handle, 2, time(3)),
+            query()
+                .retained()
+                .group_count_distinct::<Flag, Amount>()
+                .resume(&mut jobs, &handle, 2, time(3)),
             Err(Error::Limit)
         ));
         assert_eq!(*backing.borrow(), before);
@@ -4796,15 +5466,22 @@ fn retained_group_distinct_frame_limit_covers_all_sets_together() {
             .limit(1)
     };
     let handle = query()
-        .start_group_count_distinct::<Id, Label>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_count_distinct::<Id, Label>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     query()
         .work_limit(11)
-        .resume_group_count_distinct::<Id, Label>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .group_count_distinct::<Id, Label>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
-        query().resume_group_count_distinct::<Id, Label>(&mut jobs, &handle, 1, time(2)),
+        query()
+            .retained()
+            .group_count_distinct::<Id, Label>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::Limit)
     ));
     assert_eq!(*backing.borrow(), before);
@@ -4817,11 +5494,15 @@ fn retained_group_distinct_empty_sparse_and_corrupt_sets_are_explicit() {
     let (db, mut jobs) = create(&runtime, &[None; 4], 0);
     let query = || db.query::<Row>().filter("id", Comparison::Ge, 3_u64);
     let handle = query()
-        .start_group_count_distinct::<Flag, Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_count_distinct::<Flag, Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let step = query()
         .work_limit(1)
-        .resume_group_count_distinct::<Flag, Amount>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .group_count_distinct::<Flag, Amount>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert_eq!(step.examined, 1);
     let JobOutcome::Complete(rows) = step.outcome else {
@@ -4836,10 +5517,14 @@ fn retained_group_distinct_empty_sparse_and_corrupt_sets_are_explicit() {
     );
     let empty = || db.query::<Row>().filter("id", Comparison::Gt, 100_u64);
     let empty_handle = empty()
-        .start_group_count_distinct::<Flag, Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_count_distinct::<Flag, Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let JobOutcome::Complete(rows) = empty()
-        .resume_group_count_distinct::<Flag, Amount>(&mut jobs, &empty_handle, 0, time(1))
+        .retained()
+        .group_count_distinct::<Flag, Amount>()
+        .resume(&mut jobs, &empty_handle, 0, time(1))
         .unwrap()
         .outcome
     else {
@@ -4856,7 +5541,10 @@ fn retained_group_distinct_empty_sparse_and_corrupt_sets_are_explicit() {
     let mut jobs = AggregateJobs::open(runtime.open_memory(&key).unwrap()).unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
-        query().resume_group_count_distinct::<Flag, Amount>(&mut jobs, &handle, 1, time(2)),
+        query()
+            .retained()
+            .group_count_distinct::<Flag, Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::Corrupt)
     ));
     assert_eq!(*backing.borrow(), before);
@@ -4870,15 +5558,21 @@ fn retained_group_distinct_allows_independent_full_sets() {
     let (db, mut jobs) = create(&runtime, &values, 0);
     let handle = db
         .query::<Row>()
-        .start_group_count_distinct::<Flag, Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_count_distinct::<Flag, Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     db.query::<Row>()
         .work_limit(32)
-        .resume_group_count_distinct::<Flag, Amount>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .group_count_distinct::<Flag, Amount>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     let JobOutcome::Complete(rows) = db
         .query::<Row>()
-        .resume_group_count_distinct::<Flag, Amount>(&mut jobs, &handle, 1, time(2))
+        .retained()
+        .group_count_distinct::<Flag, Amount>()
+        .resume(&mut jobs, &handle, 1, time(2))
         .unwrap()
         .outcome
     else {
@@ -4916,14 +5610,18 @@ fn completed_count_pages_keep_order_limit_and_captured_revision() {
         .query::<Row>()
         .order_groups(GroupOrder::AggregateDescending)
         .limit(3)
-        .start_group_count::<Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_count::<Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let first = db
         .query::<Row>()
         .order_groups(GroupOrder::AggregateDescending)
         .limit(3)
-        .group_page(1, None)
-        .resume_group_count::<Amount>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .group_count::<Amount>()
+        .page(1, None)
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     let sequence = first.sequence;
     let revision = first.source_revision;
@@ -4958,8 +5656,10 @@ fn completed_count_pages_keep_order_limit_and_captured_revision() {
             .query::<Row>()
             .order_groups(GroupOrder::AggregateDescending)
             .limit(3)
-            .group_page(2, Some(&cursor))
-            .resume_group_count::<Amount>(&mut jobs, &handle, 0, time(2))
+            .retained()
+            .group_count::<Amount>()
+            .page(2, Some(&cursor))
+            .resume(&mut jobs, &handle, 0, time(2))
             .unwrap();
         assert_eq!(
             (step.sequence, step.source_revision, step.examined),
@@ -4981,8 +5681,10 @@ fn completed_count_pages_keep_order_limit_and_captured_revision() {
         .query::<Row>()
         .order_groups(GroupOrder::AggregateDescending)
         .limit(3)
-        .group_page(2, Some(&cursor))
-        .resume_group_count::<Amount>(&mut jobs, &handle, sequence, time(100))
+        .retained()
+        .group_count::<Amount>()
+        .page(2, Some(&cursor))
+        .resume(&mut jobs, &handle, sequence, time(100))
         .unwrap();
     assert!(matches!(expired.outcome, JobOutcome::Expired));
 }
@@ -5007,13 +5709,17 @@ fn completed_pages_retry_the_group_that_did_not_fit() {
     db.commit(batch).unwrap();
     let handle = db
         .query::<LabelRow>()
-        .start_group_count::<Label>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_count::<Label>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let before = backing.borrow().clone();
     let mut unpaged = |bytes| {
         db.query::<LabelRow>()
             .test_output_limit(bytes)
-            .resume_group_count::<Label>(&mut jobs, &handle, 0, time(1))
+            .retained()
+            .group_count::<Label>()
+            .resume(&mut jobs, &handle, 0, time(1))
     };
     assert!(matches!(unpaged(20), Err(Error::RowTooLarge)));
     assert_eq!(*backing.borrow(), before);
@@ -5022,8 +5728,10 @@ fn completed_pages_retry_the_group_that_did_not_fit() {
     let step = db
         .query::<LabelRow>()
         .test_output_limit(20)
-        .group_page(3, None)
-        .resume_group_count::<Label>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .group_count::<Label>()
+        .page(3, None)
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert!(step.output_bytes <= 20);
     let JobOutcome::Complete(page) = step.outcome else {
@@ -5036,16 +5744,20 @@ fn completed_pages_retry_the_group_that_did_not_fit() {
     assert!(matches!(
         db.query::<LabelRow>()
             .test_output_limit(20)
-            .group_page(3, Some(&cursor))
-            .resume_group_count::<Label>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_count::<Label>()
+            .page(3, Some(&cursor))
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::RowTooLarge)
     ));
     assert_eq!(*backing.borrow(), before);
     let JobOutcome::Complete(page) = db
         .query::<LabelRow>()
         .test_output_limit(200)
-        .group_page(3, Some(&cursor))
-        .resume_group_count::<Label>(&mut jobs, &handle, 1, time(2))
+        .retained()
+        .group_count::<Label>()
+        .page(3, Some(&cursor))
+        .resume(&mut jobs, &handle, 1, time(2))
         .unwrap()
         .outcome
     else {
@@ -5069,11 +5781,15 @@ fn completed_page_cursors_refuse_foreign_pending_and_out_of_range_jobs() {
     let (db, mut jobs) = create(&runtime, &[Some(1); 4], 0);
     let handle = db
         .query::<Row>()
-        .start_group_count::<Flag>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_count::<Flag>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let other = db
         .query::<Row>()
-        .start_group_count::<Flag>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_count::<Flag>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let mut bytes = b"GP1".to_vec();
     bytes.extend(handle.to_bytes());
@@ -5082,15 +5798,19 @@ fn completed_page_cursors_refuse_foreign_pending_and_out_of_range_jobs() {
     let before = backing.borrow().clone();
     assert!(matches!(
         db.query::<Row>()
-            .group_page(1, Some(&pending))
-            .resume_group_count::<Flag>(&mut jobs, &handle, 0, time(1)),
+            .retained()
+            .group_count::<Flag>()
+            .page(1, Some(&pending))
+            .resume(&mut jobs, &handle, 0, time(1)),
         Err(Error::InvalidCursor)
     ));
     assert_eq!(*backing.borrow(), before);
     let JobOutcome::Complete(page) = db
         .query::<Row>()
-        .group_page(1, None)
-        .resume_group_count::<Flag>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .group_count::<Flag>()
+        .page(1, None)
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap()
         .outcome
     else {
@@ -5103,21 +5823,27 @@ fn completed_page_cursors_refuse_foreign_pending_and_out_of_range_jobs() {
     let before = backing.borrow().clone();
     assert!(matches!(
         db.query::<Row>()
-            .group_page(1, Some(&cursor))
-            .resume_group_count::<Flag>(&mut jobs, &other, 0, time(2)),
+            .retained()
+            .group_count::<Flag>()
+            .page(1, Some(&cursor))
+            .resume(&mut jobs, &other, 0, time(2)),
         Err(Error::InvalidCursor)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .group_page(1, Some(&out_of_range))
-            .resume_group_count::<Flag>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_count::<Flag>()
+            .page(1, Some(&out_of_range))
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidCursor)
     ));
     assert!(matches!(
         db.query::<Row>()
             .limit(1)
-            .group_page(1, Some(&cursor))
-            .resume_group_count::<Flag>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_count::<Flag>()
+            .page(1, Some(&cursor))
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert_eq!(*backing.borrow(), before);
@@ -5145,12 +5871,16 @@ fn completed_page_cursors_refuse_foreign_pending_and_out_of_range_jobs() {
     jobs.cancel(&handle).unwrap();
     let replacement = db
         .query::<Row>()
-        .start_group_count::<Flag>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_count::<Flag>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     assert!(matches!(
         db.query::<Row>()
-            .group_page(1, Some(&cursor))
-            .resume_group_count::<Flag>(&mut jobs, &replacement, 0, time(2)),
+            .retained()
+            .group_count::<Flag>()
+            .page(1, Some(&cursor))
+            .resume(&mut jobs, &replacement, 0, time(2)),
         Err(Error::InvalidCursor)
     ));
 }
@@ -5162,35 +5892,29 @@ fn group_paging_is_only_a_retained_output_mode_and_never_hides_overflow() {
     let (db, mut jobs) = create(&runtime, &[Some(1), Some(i128::MAX), Some(1), Some(1)], 0);
     let before = backing.borrow().clone();
     assert!(matches!(
-        db.query::<Row>().group_page(1, None).fetch(),
-        Err(Error::InvalidQuery)
-    ));
-    assert!(matches!(
-        db.query::<Row>().group_page(1, None).count(),
-        Err(Error::InvalidQuery)
-    ));
-    assert!(matches!(
-        db.query::<Row>().group_page(1, None).group_count::<Flag>(),
-        Err(Error::InvalidQuery)
-    ));
-    assert!(matches!(
         db.query::<Row>()
-            .group_page(1, None)
-            .start_group_count::<Flag>(&mut jobs, time(0), time(100)),
+            .retained()
+            .group_count::<Flag>()
+            .page(1, None)
+            .start(&mut jobs, time(0), time(100)),
         Err(Error::InvalidQuery)
     ));
     assert_eq!(*backing.borrow(), before);
     let handle = db
         .query::<Row>()
         .limit(1)
-        .start_group_sum::<Flag, Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_sum::<Flag, Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
         db.query::<Row>()
             .limit(1)
-            .group_page(1, None)
-            .resume_group_sum::<Flag, Amount>(&mut jobs, &handle, 0, time(1)),
+            .retained()
+            .group_sum::<Flag, Amount>()
+            .page(1, None)
+            .resume(&mut jobs, &handle, 0, time(1)),
         Err(Error::ArithmeticOverflow)
     ));
     assert_eq!(*backing.borrow(), before);
@@ -5198,8 +5922,10 @@ fn group_paging_is_only_a_retained_output_mode_and_never_hides_overflow() {
         assert!(matches!(
             db.query::<Row>()
                 .limit(1)
-                .group_page(size, None)
-                .resume_group_sum::<Flag, Amount>(&mut jobs, &handle, 0, time(1)),
+                .retained()
+                .group_sum::<Flag, Amount>()
+                .page(size, None)
+                .resume(&mut jobs, &handle, 0, time(1)),
             Err(Error::Limit)
         ));
     }
@@ -5212,36 +5938,33 @@ fn field_and_distinct_count_pages_use_completed_group_selection() {
         let (db, mut jobs) = create(&runtime, &[None, Some(1), None, Some(2)], 0);
         let handle = if distinct {
             db.query::<Row>()
-                .start_group_count_distinct::<Flag, Amount>(&mut jobs, time(0), time(100))
+                .retained()
+                .group_count_distinct::<Flag, Amount>()
+                .start(&mut jobs, time(0), time(100))
                 .unwrap()
         } else {
             db.query::<Row>()
-                .start_group_count_field::<Flag>("amount", &mut jobs, time(0), time(100))
+                .retained()
+                .group_count_field::<Flag>("amount")
+                .start(&mut jobs, time(0), time(100))
                 .unwrap()
         };
         let mut cursor = None;
         let mut sequence = 0;
         let mut actual = Vec::new();
         loop {
-            let query = db.query::<Row>().group_page(1, cursor.as_ref());
+            let query = db.query::<Row>().retained();
             let step = if distinct {
                 query
-                    .resume_group_count_distinct::<Flag, Amount>(
-                        &mut jobs,
-                        &handle,
-                        sequence,
-                        time(1),
-                    )
+                    .group_count_distinct::<Flag, Amount>()
+                    .page(1, cursor.as_ref())
+                    .resume(&mut jobs, &handle, sequence, time(1))
                     .unwrap()
             } else {
                 query
-                    .resume_group_count_field::<Flag>(
-                        "amount",
-                        &mut jobs,
-                        &handle,
-                        sequence,
-                        time(1),
-                    )
+                    .group_count_field::<Flag>("amount")
+                    .page(1, cursor.as_ref())
+                    .resume(&mut jobs, &handle, sequence, time(1))
                     .unwrap()
             };
             sequence = step.sequence;
@@ -5267,12 +5990,16 @@ fn numeric_pages_keep_absence_rounding_and_completed_order() {
         let handle = if average {
             db.query::<Row>()
                 .order_groups(GroupOrder::AggregateDescending)
-                .start_group_avg::<Flag, Average0>(&mut jobs, time(0), time(100))
+                .retained()
+                .group_avg::<Flag, Average0>()
+                .start(&mut jobs, time(0), time(100))
                 .unwrap()
         } else {
             db.query::<Row>()
                 .order_groups(GroupOrder::AggregateDescending)
-                .start_group_sum::<Flag, Amount>(&mut jobs, time(0), time(100))
+                .retained()
+                .group_sum::<Flag, Amount>()
+                .start(&mut jobs, time(0), time(100))
                 .unwrap()
         };
         let mut cursor = None;
@@ -5282,10 +6009,12 @@ fn numeric_pages_keep_absence_rounding_and_completed_order() {
             let query = db
                 .query::<Row>()
                 .order_groups(GroupOrder::AggregateDescending)
-                .group_page(1, cursor.as_ref());
+                .retained();
             if average {
                 let step = query
-                    .resume_group_avg::<Flag, Average0>(&mut jobs, &handle, sequence, time(1))
+                    .group_avg::<Flag, Average0>()
+                    .page(1, cursor.as_ref())
+                    .resume(&mut jobs, &handle, sequence, time(1))
                     .unwrap();
                 sequence = step.sequence;
                 let JobOutcome::Complete(page) = step.outcome else {
@@ -5300,7 +6029,9 @@ fn numeric_pages_keep_absence_rounding_and_completed_order() {
                 cursor = page.next;
             } else {
                 let step = query
-                    .resume_group_sum::<Flag, Amount>(&mut jobs, &handle, sequence, time(1))
+                    .group_sum::<Flag, Amount>()
+                    .page(1, cursor.as_ref())
+                    .resume(&mut jobs, &handle, sequence, time(1))
                     .unwrap();
                 sequence = step.sequence;
                 let JobOutcome::Complete(page) = step.outcome else {
@@ -5331,12 +6062,16 @@ fn empty_completed_group_page_has_no_continuation() {
     let (db, mut jobs) = create(&runtime, &[Some(1)], 0);
     let query = || db.query::<Row>().filter_groups(Comparison::Gt, 10_u64);
     let handle = query()
-        .start_group_count::<Flag>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_count::<Flag>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let step = query()
-        .group_page(1, None)
         .test_output_limit(1)
-        .resume_group_count::<Flag>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .group_count::<Flag>()
+        .page(1, None)
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert_eq!(step.output_bytes, 0);
     let JobOutcome::Complete(page) = step.outcome else {
@@ -5353,25 +6088,37 @@ fn retained_extrema_cross_chunks_retries_and_reopen_without_prefix_results() {
     let (db, mut jobs) = create(&runtime, &[None, Some(4), Some(-8), Some(99), Some(-8)], 0);
     let min = db
         .query::<Row>()
-        .start_min::<Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .min::<Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let max = db
         .query::<Row>()
-        .start_max::<Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .max::<Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     for (handle, maximum) in [(&min, false), (&max, true)] {
         let query = db.query::<Row>().work_limit(2);
         let step = if maximum {
-            query.resume_max::<Amount>(&mut jobs, handle, 0, time(1))
+            query
+                .retained()
+                .max::<Amount>()
+                .resume(&mut jobs, handle, 0, time(1))
         } else {
-            query.resume_min::<Amount>(&mut jobs, handle, 0, time(1))
+            query
+                .retained()
+                .min::<Amount>()
+                .resume(&mut jobs, handle, 0, time(1))
         }
         .unwrap();
         assert_eq!((step.sequence, step.examined, step.output_bytes), (1, 2, 0));
         assert!(matches!(step.outcome, JobOutcome::Running));
         let retry = db
             .query::<Row>()
-            .resume_min::<Amount>(&mut jobs, &min, 0, time(1))
+            .retained()
+            .min::<Amount>()
+            .resume(&mut jobs, &min, 0, time(1))
             .unwrap();
         assert_eq!((retry.sequence, retry.examined), (1, 2));
         assert!(matches!(retry.outcome, JobOutcome::Running));
@@ -5394,9 +6141,15 @@ fn retained_extrema_cross_chunks_retries_and_reopen_without_prefix_results() {
     for (handle, maximum, expected) in [(&min, false, -8), (&max, true, 99)] {
         let query = db.query::<Row>().limit(1);
         let step = if maximum {
-            query.resume_max::<Amount>(&mut jobs, handle, 1, time(2))
+            query
+                .retained()
+                .max::<Amount>()
+                .resume(&mut jobs, handle, 1, time(2))
         } else {
-            query.resume_min::<Amount>(&mut jobs, handle, 1, time(2))
+            query
+                .retained()
+                .min::<Amount>()
+                .resume(&mut jobs, handle, 1, time(2))
         }
         .unwrap();
         assert_eq!((step.examined, step.output_bytes), (5, 17));
@@ -5417,7 +6170,9 @@ fn retained_extrema_cross_chunks_retries_and_reopen_without_prefix_results() {
     db.commit(batch).unwrap();
     let step = db
         .query::<Row>()
-        .resume_min::<Amount>(&mut jobs, &min, 2, time(3))
+        .retained()
+        .min::<Amount>()
+        .resume(&mut jobs, &min, 2, time(3))
         .unwrap();
     let JobOutcome::Complete(Some(value)) = step.outcome else {
         panic!("lost historical result")
@@ -5425,7 +6180,9 @@ fn retained_extrema_cross_chunks_retries_and_reopen_without_prefix_results() {
     assert_eq!(value.amount, Some(-8));
     assert!(matches!(
         db.query::<Row>()
-            .resume_min::<Amount>(&mut jobs, &min, 2, time(100))
+            .retained()
+            .min::<Amount>()
+            .resume(&mut jobs, &min, 2, time(100))
             .unwrap()
             .outcome,
         JobOutcome::Expired
@@ -5448,22 +6205,30 @@ fn retained_extrema_empty_absent_zero_and_extreme_integers_are_distinct() {
         let (db, mut jobs) = create(&runtime, &values, 0);
         let min = db
             .query::<Row>()
-            .start_min::<Amount>(&mut jobs, time(0), time(100))
+            .retained()
+            .min::<Amount>()
+            .start(&mut jobs, time(0), time(100))
             .unwrap();
         let max = db
             .query::<Row>()
-            .start_max::<Amount>(&mut jobs, time(0), time(100))
+            .retained()
+            .max::<Amount>()
+            .start(&mut jobs, time(0), time(100))
             .unwrap();
         for (step, expected) in [
             (
                 db.query::<Row>()
-                    .resume_min::<Amount>(&mut jobs, &min, 0, time(1))
+                    .retained()
+                    .min::<Amount>()
+                    .resume(&mut jobs, &min, 0, time(1))
                     .unwrap(),
                 expected_min,
             ),
             (
                 db.query::<Row>()
-                    .resume_max::<Amount>(&mut jobs, &max, 0, time(1))
+                    .retained()
+                    .max::<Amount>()
+                    .resume(&mut jobs, &max, 0, time(1))
                     .unwrap(),
                 expected_max,
             ),
@@ -5483,45 +6248,53 @@ fn retained_extrema_bind_operation_field_and_query_and_preserve_refused_progress
     let (mut db, mut jobs) = create(&runtime, &[Some(4), Some(-8)], 0);
     let handle = db
         .query::<Row>()
-        .start_min::<Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .min::<Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     db.query::<Row>()
         .work_limit(1)
-        .resume_min::<Amount>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .min::<Amount>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
         db.query::<Row>()
-            .resume_max::<Amount>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .max::<Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_min::<Id>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .min::<Id>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_sum::<Amount>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .sum::<Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
             .filter("flag", Comparison::Eq, 0_u8)
-            .resume_min::<Amount>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .min::<Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
             .test_output_limit(16)
-            .resume_min::<Amount>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .min::<Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::RowTooLarge)
-    ));
-    assert!(matches!(
-        db.query::<Row>()
-            .group_page(1, None)
-            .resume_min::<Amount>(&mut jobs, &handle, 1, time(2)),
-        Err(Error::InvalidQuery)
     ));
     assert_eq!(*backing.borrow(), before);
     let mut row = db.get::<Row>(0).unwrap().unwrap();
@@ -5531,7 +6304,9 @@ fn retained_extrema_bind_operation_field_and_query_and_preserve_refused_progress
     db.commit(batch).unwrap();
     assert!(matches!(
         db.query::<Row>()
-            .resume_min::<Amount>(&mut jobs, &handle, 0, time(2))
+            .retained()
+            .min::<Amount>()
+            .resume(&mut jobs, &handle, 0, time(2))
             .unwrap()
             .outcome,
         JobOutcome::Invalidated
@@ -5555,22 +6330,30 @@ fn retained_text_extrema_restore_owned_encoding_and_replace_winners() {
     db.commit(batch).unwrap();
     let min = db
         .query::<LabelRow>()
-        .start_min::<Label>(&mut jobs, time(0), time(100))
+        .retained()
+        .min::<Label>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let max = db
         .query::<LabelRow>()
-        .start_max::<Label>(&mut jobs, time(0), time(100))
+        .retained()
+        .max::<Label>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     for sequence in 0..6 {
         let a = db
             .query::<LabelRow>()
             .work_limit(1)
-            .resume_min::<Label>(&mut jobs, &min, sequence, time(1))
+            .retained()
+            .min::<Label>()
+            .resume(&mut jobs, &min, sequence, time(1))
             .unwrap();
         let b = db
             .query::<LabelRow>()
             .work_limit(1)
-            .resume_max::<Label>(&mut jobs, &max, sequence, time(1))
+            .retained()
+            .max::<Label>()
+            .resume(&mut jobs, &max, sequence, time(1))
             .unwrap();
 
         match (a.outcome, b.outcome) {
@@ -5595,10 +6378,14 @@ fn retained_extrema_corrupt_winners_refuse_without_repair_and_remain_cancellable
         let (db, mut jobs) = create(&runtime, &[Some(4), Some(3)], 0);
         let handle = db
             .query::<Row>()
-            .start_min::<Amount>(&mut jobs, time(0), time(100))
+            .retained()
+            .min::<Amount>()
+            .start(&mut jobs, time(0), time(100))
             .unwrap();
         db.query::<Row>()
-            .resume_min::<Amount>(&mut jobs, &handle, 0, time(1))
+            .retained()
+            .min::<Amount>()
+            .resume(&mut jobs, &handle, 0, time(1))
             .unwrap();
         drop(jobs);
         let key = StableKey::parse("test.jobs.v1").unwrap();
@@ -5617,7 +6404,9 @@ fn retained_extrema_corrupt_winners_refuse_without_repair_and_remain_cancellable
         let before = backing.borrow().clone();
         assert!(matches!(
             db.query::<Row>()
-                .resume_min::<Amount>(&mut jobs, &handle, 1, time(2)),
+                .retained()
+                .min::<Amount>()
+                .resume(&mut jobs, &handle, 1, time(2)),
             Err(Error::Corrupt)
         ));
         assert_eq!(*backing.borrow(), before);
@@ -5660,17 +6449,23 @@ fn retained_extrema_state_caps_and_final_output_budgets_are_separate() {
     db.commit(batch).unwrap();
     let max = db
         .query::<WideLabelRow>()
-        .start_max::<WideLabel>(&mut jobs, time(0), time(100))
+        .retained()
+        .max::<WideLabel>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     db.query::<WideLabelRow>()
         .work_limit(1)
-        .resume_max::<WideLabel>(&mut jobs, &max, 0, time(1))
+        .retained()
+        .max::<WideLabel>()
+        .resume(&mut jobs, &max, 0, time(1))
         .unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
         db.query::<WideLabelRow>()
             .test_output_limit(5)
-            .resume_max::<WideLabel>(&mut jobs, &max, 1, time(2)),
+            .retained()
+            .max::<WideLabel>()
+            .resume(&mut jobs, &max, 1, time(2)),
         Err(Error::RowTooLarge)
     ));
     assert_eq!(*backing.borrow(), before);
@@ -5678,7 +6473,9 @@ fn retained_extrema_state_caps_and_final_output_budgets_are_separate() {
     // no longer accidentally constrain the larger enclosing job record.
     let step = db
         .query::<WideLabelRow>()
-        .resume_max::<WideLabel>(&mut jobs, &max, 1, time(2))
+        .retained()
+        .max::<WideLabel>()
+        .resume(&mut jobs, &max, 1, time(2))
         .unwrap();
     let JobOutcome::Complete(Some(value)) = step.outcome else {
         panic!("missing maximum")
@@ -5687,12 +6484,16 @@ fn retained_extrema_state_caps_and_final_output_budgets_are_separate() {
     // The large losing value does not need a durable copy for minimum.
     let min = db
         .query::<WideLabelRow>()
-        .start_min::<WideLabel>(&mut jobs, time(0), time(100))
+        .retained()
+        .min::<WideLabel>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let step = db
         .query::<WideLabelRow>()
         .test_output_limit(5)
-        .resume_min::<WideLabel>(&mut jobs, &min, 0, time(2))
+        .retained()
+        .min::<WideLabel>()
+        .resume(&mut jobs, &min, 0, time(2))
         .unwrap();
     let JobOutcome::Complete(Some(value)) = step.outcome else {
         panic!("missing minimum")
@@ -5710,19 +6511,25 @@ fn retained_extrema_state_caps_and_final_output_budgets_are_separate() {
     let min = db
         .query::<LabelRow>()
         .test_output_limit(5)
-        .start_min::<Label>(&mut jobs, time(0), time(100))
+        .retained()
+        .min::<Label>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let first = db
         .query::<LabelRow>()
         .work_limit(1)
         .test_output_limit(5)
-        .resume_min::<Label>(&mut jobs, &min, 0, time(1))
+        .retained()
+        .min::<Label>()
+        .resume(&mut jobs, &min, 0, time(1))
         .unwrap();
     assert!(matches!(first.outcome, JobOutcome::Running));
     let step = db
         .query::<LabelRow>()
         .test_output_limit(5)
-        .resume_min::<Label>(&mut jobs, &min, 1, time(2))
+        .retained()
+        .min::<Label>()
+        .resume(&mut jobs, &min, 1, time(2))
         .unwrap();
     let JobOutcome::Complete(Some(value)) = step.outcome else {
         panic!("missing final minimum")
@@ -5764,9 +6571,15 @@ fn retained_group_extrema_match_independent_winners_across_reopen_and_pages() {
             .query::<Row>()
             .order_groups(GroupOrder::AggregateAscending);
         let handle = if maximum {
-            query.start_group_max::<Flag, Amount>(&mut jobs, time(0), time(100))
+            query
+                .retained()
+                .group_max::<Flag, Amount>()
+                .start(&mut jobs, time(0), time(100))
         } else {
-            query.start_group_min::<Flag, Amount>(&mut jobs, time(0), time(100))
+            query
+                .retained()
+                .group_min::<Flag, Amount>()
+                .start(&mut jobs, time(0), time(100))
         }
         .unwrap();
         let query = db
@@ -5774,9 +6587,15 @@ fn retained_group_extrema_match_independent_winners_across_reopen_and_pages() {
             .order_groups(GroupOrder::AggregateAscending)
             .work_limit(17);
         let first = if maximum {
-            query.resume_group_max::<Flag, Amount>(&mut jobs, &handle, 0, time(1))
+            query
+                .retained()
+                .group_max::<Flag, Amount>()
+                .resume(&mut jobs, &handle, 0, time(1))
         } else {
-            query.resume_group_min::<Flag, Amount>(&mut jobs, &handle, 0, time(1))
+            query
+                .retained()
+                .group_min::<Flag, Amount>()
+                .resume(&mut jobs, &handle, 0, time(1))
         }
         .unwrap();
         assert_eq!((first.examined, first.sequence), (17, 1));
@@ -5802,11 +6621,21 @@ fn retained_group_extrema_match_independent_winners_across_reopen_and_pages() {
                 .query::<Row>()
                 .order_groups(GroupOrder::AggregateAscending)
                 .work_limit(73)
-                .group_page(1, None);
+                .retained();
             let step = if maximum {
-                query.resume_group_max::<Flag, Amount>(&mut jobs, &handle, sequence, time(2))
+                query.group_max::<Flag, Amount>().page(1, None).resume(
+                    &mut jobs,
+                    &handle,
+                    sequence,
+                    time(2),
+                )
             } else {
-                query.resume_group_min::<Flag, Amount>(&mut jobs, &handle, sequence, time(2))
+                query.group_min::<Flag, Amount>().page(1, None).resume(
+                    &mut jobs,
+                    &handle,
+                    sequence,
+                    time(2),
+                )
             }
             .unwrap();
             sequence = step.sequence;
@@ -5833,11 +6662,17 @@ fn retained_group_extrema_match_independent_winners_across_reopen_and_pages() {
             let query = db
                 .query::<Row>()
                 .order_groups(GroupOrder::AggregateAscending)
-                .group_page(1, Some(&cursor));
+                .retained();
             let step = if maximum {
-                query.resume_group_max::<Flag, Amount>(&mut jobs, &handle, sequence, time(3))
+                query
+                    .group_max::<Flag, Amount>()
+                    .page(1, Some(&cursor))
+                    .resume(&mut jobs, &handle, sequence, time(3))
             } else {
-                query.resume_group_min::<Flag, Amount>(&mut jobs, &handle, sequence, time(3))
+                query
+                    .group_min::<Flag, Amount>()
+                    .page(1, Some(&cursor))
+                    .resume(&mut jobs, &handle, sequence, time(3))
             }
             .unwrap();
             assert_eq!(step.sequence, sequence);
@@ -5883,21 +6718,27 @@ fn retained_group_extrema_filter_order_ties_and_byte_pages_use_final_winners() {
             .limit(2)
     };
     let handle = query()
-        .start_group_max::<Flag, Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_max::<Flag, Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
         query()
-            .group_page(2, None)
             .test_output_limit(17)
-            .resume_group_max::<Flag, Amount>(&mut jobs, &handle, 0, time(1)),
+            .retained()
+            .group_max::<Flag, Amount>()
+            .page(2, None)
+            .resume(&mut jobs, &handle, 0, time(1)),
         Err(Error::RowTooLarge)
     ));
     assert_eq!(*backing.borrow(), before);
     let step = query()
-        .group_page(2, None)
         .test_output_limit(18)
-        .resume_group_max::<Flag, Amount>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .group_max::<Flag, Amount>()
+        .page(2, None)
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     let JobOutcome::Complete(page) = step.outcome else {
         panic!("missing maxima")
@@ -5912,9 +6753,11 @@ fn retained_group_extrema_filter_order_ties_and_byte_pages_use_final_winners() {
     );
     let next = page.next.unwrap();
     let step = query()
-        .group_page(2, Some(&next))
         .test_output_limit(18)
-        .resume_group_max::<Flag, Amount>(&mut jobs, &handle, step.sequence, time(2))
+        .retained()
+        .group_max::<Flag, Amount>()
+        .page(2, Some(&next))
+        .resume(&mut jobs, &handle, step.sequence, time(2))
         .unwrap();
     let JobOutcome::Complete(page) = step.outcome else {
         panic!("missing second page")
@@ -5937,16 +6780,32 @@ fn retained_group_extrema_empty_input_absent_and_overlapping_keys() {
         for maximum in [false, true] {
             let query = db.query::<Row>();
             let handle = if maximum {
-                query.start_group_max::<Amount, Amount>(&mut jobs, time(0), time(100))
+                query
+                    .retained()
+                    .group_max::<Amount, Amount>()
+                    .start(&mut jobs, time(0), time(100))
             } else {
-                query.start_group_min::<Amount, Amount>(&mut jobs, time(0), time(100))
+                query
+                    .retained()
+                    .group_min::<Amount, Amount>()
+                    .start(&mut jobs, time(0), time(100))
             }
             .unwrap();
             let query = db.query::<Row>();
             let step = if maximum {
-                query.resume_group_max::<Amount, Amount>(&mut jobs, &handle, 0, time(1))
+                query.retained().group_max::<Amount, Amount>().resume(
+                    &mut jobs,
+                    &handle,
+                    0,
+                    time(1),
+                )
             } else {
-                query.resume_group_min::<Amount, Amount>(&mut jobs, &handle, 0, time(1))
+                query.retained().group_min::<Amount, Amount>().resume(
+                    &mut jobs,
+                    &handle,
+                    0,
+                    time(1),
+                )
             }
             .unwrap();
             let JobOutcome::Complete(page) = step.outcome else {
@@ -5977,54 +6836,74 @@ fn retained_group_extrema_bind_keys_operands_operation_and_selection() {
     let (db, mut jobs) = create(&runtime, &[Some(7), None, Some(1)], 0);
     let handle = db
         .query::<Row>()
-        .start_group_min::<Flag, Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_min::<Flag, Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     db.query::<Row>()
         .work_limit(1)
-        .resume_group_min::<Flag, Amount>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .group_min::<Flag, Amount>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
         db.query::<Row>()
-            .resume_group_max::<Flag, Amount>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_max::<Flag, Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_group_min::<Amount, Amount>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_min::<Amount, Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_group_min::<Flag, Id>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_min::<Flag, Id>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_group_sum::<Flag, Amount>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_sum::<Flag, Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .resume_min::<Amount>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .min::<Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
             .limit(1)
-            .resume_group_min::<Flag, Amount>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_min::<Flag, Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
             .filter_groups(Comparison::Ge, 0_i128)
-            .resume_group_min::<Flag, Amount>(&mut jobs, &handle, 1, time(2)),
+            .retained()
+            .group_min::<Flag, Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::InvalidJob)
     ));
     assert!(matches!(
         db.query::<Row>()
-            .group_page(1, None)
-            .start_group_min::<Flag, Amount>(&mut jobs, time(0), time(100)),
+            .retained()
+            .group_min::<Flag, Amount>()
+            .page(1, None)
+            .start(&mut jobs, time(0), time(100)),
         Err(Error::InvalidQuery)
     ));
     assert_eq!(*backing.borrow(), before);
@@ -6041,15 +6920,22 @@ fn retained_group_extrema_cardinality_and_frame_caps_ignore_output_selection() {
             .limit(1)
     };
     let handle = query()
-        .start_group_min::<Id, Amount>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_min::<Id, Amount>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     query()
         .work_limit(32)
-        .resume_group_min::<Id, Amount>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .group_min::<Id, Amount>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
-        query().resume_group_min::<Id, Amount>(&mut jobs, &handle, 1, time(2)),
+        query()
+            .retained()
+            .group_min::<Id, Amount>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::Limit)
     ));
     assert_eq!(*backing.borrow(), before);
@@ -6073,15 +6959,22 @@ fn retained_group_extrema_cardinality_and_frame_caps_ignore_output_selection() {
             .limit(1)
     };
     let handle = query()
-        .start_group_max::<Id, Label>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_max::<Id, Label>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     query()
         .work_limit(11)
-        .resume_group_max::<Id, Label>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .group_max::<Id, Label>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
-        query().resume_group_max::<Id, Label>(&mut jobs, &handle, 1, time(2)),
+        query()
+            .retained()
+            .group_max::<Id, Label>()
+            .resume(&mut jobs, &handle, 1, time(2)),
         Err(Error::Limit)
     ));
     assert_eq!(*backing.borrow(), before);
@@ -6095,10 +6988,14 @@ fn retained_group_extrema_corrupt_winner_framing_refuses_intact() {
         let (db, mut jobs) = create(&runtime, &[Some(4)], 0);
         let handle = db
             .query::<Row>()
-            .start_group_min::<Flag, Amount>(&mut jobs, time(0), time(100))
+            .retained()
+            .group_min::<Flag, Amount>()
+            .start(&mut jobs, time(0), time(100))
             .unwrap();
         db.query::<Row>()
-            .resume_group_min::<Flag, Amount>(&mut jobs, &handle, 0, time(1))
+            .retained()
+            .group_min::<Flag, Amount>()
+            .resume(&mut jobs, &handle, 0, time(1))
             .unwrap();
         drop(jobs);
         let key = StableKey::parse("test.jobs.v1").unwrap();
@@ -6116,7 +7013,9 @@ fn retained_group_extrema_corrupt_winner_framing_refuses_intact() {
         let before = backing.borrow().clone();
         assert!(matches!(
             db.query::<Row>()
-                .resume_group_min::<Flag, Amount>(&mut jobs, &handle, 1, time(2)),
+                .retained()
+                .group_min::<Flag, Amount>()
+                .resume(&mut jobs, &handle, 1, time(2)),
             Err(Error::Corrupt)
         ));
         assert_eq!(*backing.borrow(), before);
@@ -6144,12 +7043,16 @@ fn retained_group_text_extrema_restore_winners_and_apply_completed_order() {
             .order_groups(GroupOrder::AggregateAscending)
     };
     let handle = query()
-        .start_group_min::<Id, Label>(&mut jobs, time(0), time(100))
+        .retained()
+        .group_min::<Id, Label>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     for sequence in 0..6 {
         let step = query()
             .work_limit(1)
-            .resume_group_min::<Id, Label>(&mut jobs, &handle, sequence, time(1))
+            .retained()
+            .group_min::<Id, Label>()
+            .resume(&mut jobs, &handle, sequence, time(1))
             .unwrap();
 
         match step.outcome {
@@ -6259,15 +7162,21 @@ fn numeric_newtype_inputs_share_widening_and_retained_decimal_rounding() {
         Some(expected.clone())
     );
     let handle = query()
-        .start_avg::<Price>(&mut jobs, time(0), time(100))
+        .retained()
+        .avg::<Price>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let first = query()
         .work_limit(1)
-        .resume_avg::<Price>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .avg::<Price>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert!(matches!(first.outcome, JobOutcome::Running));
     let rest = query()
-        .resume_avg::<Price>(&mut jobs, &handle, first.sequence, time(2))
+        .retained()
+        .avg::<Price>()
+        .resume(&mut jobs, &handle, first.sequence, time(2))
         .unwrap();
     assert!(matches!(rest.outcome, JobOutcome::Complete(Some(value)) if value == expected));
 }
@@ -6359,19 +7268,28 @@ fn numeric_results_preserve_exact_units_across_job_steps() {
     assert_eq!(groups[0].value.as_ref().unwrap().price, price(124));
 
     let handle = query()
-        .start_avg::<NamedPrice>(&mut jobs, time(0), time(100))
+        .retained()
+        .avg::<NamedPrice>()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     let step = query()
         .work_limit(1)
-        .resume_avg::<NamedPrice>(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .avg::<NamedPrice>()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert!(matches!(step.outcome, JobOutcome::Running));
     assert!(matches!(
-        query().resume_avg::<Price>(&mut jobs, &handle, step.sequence, time(2)),
+        query()
+            .retained()
+            .avg::<Price>()
+            .resume(&mut jobs, &handle, step.sequence, time(2)),
         Err(Error::InvalidJob)
     ));
     let last = query()
-        .resume_avg::<NamedPrice>(&mut jobs, &handle, step.sequence, time(2))
+        .retained()
+        .avg::<NamedPrice>()
+        .resume(&mut jobs, &handle, step.sequence, time(2))
         .unwrap();
     assert!(matches!(last.outcome, JobOutcome::Complete(Some(value)) if value.price == price(124)));
 }
@@ -6383,14 +7301,20 @@ fn metrics_job_calls_keep_lifecycle_separate_from_synchronous_queries() {
     let (db, mut jobs) = create_stores(&runtime, schema());
     let handle = db
         .query::<Row>()
-        .start_count(&mut jobs, time(0), time(100))
+        .retained()
+        .count()
+        .start(&mut jobs, time(0), time(100))
         .unwrap();
     db.query::<Row>()
-        .resume_count(&mut jobs, &handle, 0, time(1))
+        .retained()
+        .count()
+        .resume(&mut jobs, &handle, 0, time(1))
         .unwrap();
     assert!(
         db.query::<Row>()
-            .resume_count(&mut jobs, &handle, 99, time(2))
+            .retained()
+            .count()
+            .resume(&mut jobs, &handle, 99, time(2))
             .is_err()
     );
     let totals = ic_db::metrics::snapshot();
@@ -6427,12 +7351,18 @@ fn retained_count_advances_once_per_maximum_size_row() {
         db.commit(batch).unwrap();
     }
     let query = || db.query::<LargeRow>().work_limit(512);
-    let handle = query().start_count(&mut jobs, time(0), time(100)).unwrap();
+    let handle = query()
+        .retained()
+        .count()
+        .start(&mut jobs, time(0), time(100))
+        .unwrap();
     let mut sequence = 0;
     let mut bytes = 0;
     for examined in 1..=2 {
         let step = query()
-            .resume_count(&mut jobs, &handle, sequence, time(1))
+            .retained()
+            .count()
+            .resume(&mut jobs, &handle, sequence, time(1))
             .unwrap();
         assert_eq!(step.examined, examined);
         assert!((131072..=132096).contains(&(step.input_bytes - bytes)));

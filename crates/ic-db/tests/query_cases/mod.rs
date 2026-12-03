@@ -340,7 +340,7 @@ fn single_result_probes_can_prove_exhaustion_at_the_work_boundary() {
                 .using_index("category", &[0_u8.into()])
                 .work_limit(budget);
             if descending {
-                query.descending()
+                query.reverse_order()
             } else {
                 query
             }
@@ -372,20 +372,23 @@ fn projected_single_matches_share_page_and_cardinality_bounds() {
     let category = || db.query::<Entry>().eq(Entry::CATEGORY, 0_u8);
     let first = category()
         .test_output_limit(16)
-        .first_as::<Summary>()
+        .select_as::<Summary>()
+        .first()
         .unwrap()
         .unwrap();
     assert_eq!((first.id, first.amount), (2, 20));
     let cursor = category()
         .limit(1)
-        .fetch_as::<Summary>()
+        .select_as::<Summary>()
+        .fetch()
         .unwrap()
         .next
         .unwrap();
     assert_eq!(
         category()
             .after(&cursor)
-            .first_as::<Summary>()
+            .select_as::<Summary>()
+            .first()
             .unwrap()
             .unwrap()
             .id,
@@ -397,28 +400,29 @@ fn projected_single_matches_share_page_and_cardinality_bounds() {
         Err(Error::InvalidCursor)
     ));
     assert!(matches!(
-        category().after(&cursor).try_one_as::<Summary>(),
+        category().after(&cursor).select_as::<Summary>().try_one(),
         Err(Error::InvalidQuery)
     ));
     assert!(matches!(
-        category().limit(1).try_one_as::<Summary>(),
+        category().limit(1).select_as::<Summary>().try_one(),
         Err(Error::MultipleMatches)
     ));
     assert!(matches!(
-        category().work_limit(1).try_one_as::<Summary>(),
+        category().work_limit(1).select_as::<Summary>().try_one(),
         Err(Error::Limit)
     ));
     for (id, expected) in [(5_u64, Some(50)), (9, None)] {
         let query = || db.query::<Entry>().eq(Entry::ID, id);
         assert_eq!(
             query()
-                .try_one_as::<Summary>()
+                .select_as::<Summary>()
+                .try_one()
                 .unwrap()
                 .map(|row| row.amount),
             expected
         );
         assert!(matches!(
-            query().first_as::<WrongWidth>(),
+            query().select_as::<WrongWidth>().first(),
             Err(Error::InvalidQuery)
         ));
     }
@@ -436,7 +440,7 @@ fn batch_get_preserves_the_listing_order_and_missing_related_rows() {
     let page = db
         .query::<Entry>()
         .eq("category", 0_u8)
-        .descending()
+        .reverse_order()
         .limit(3)
         .fetch()
         .unwrap();
@@ -587,9 +591,13 @@ fn default_equality_pages_preserve_primary_order() {
         for _ in 0..=4 {
             let mut query = q();
             if descending {
-                query = query.descending();
+                query = query.reverse_order();
             }
-            let page = query.after(cursor.as_ref()).fetch_as::<Summary>().unwrap();
+            let page = query
+                .after(cursor.as_ref())
+                .select_as::<Summary>()
+                .fetch()
+                .unwrap();
             assert_eq!(page.examined, page.rows.len());
             result.extend(page.rows.iter().map(|r| r.id));
             cursor = page.next;
@@ -622,7 +630,7 @@ fn fixed_non_unique_index_seeks_the_owner_key() {
     assert_eq!(after.id, 6);
     let before = category()
         .filter("id", C::Lt, 6_u64)
-        .descending()
+        .reverse_order()
         .first()
         .unwrap()
         .unwrap();
@@ -983,10 +991,18 @@ fn distinct_checks_a_field_operand_that_varies_within_an_index_class() {
             .filter_fields("amount", C::Lt, "id")
             .distinct()
     };
-    let skipped = query().work_limit(4).fetch_as::<AmountOnly>().unwrap();
+    let skipped = query()
+        .work_limit(4)
+        .select_as::<AmountOnly>()
+        .fetch()
+        .unwrap();
     assert!(skipped.rows.is_empty());
     let cursor = skipped.next.unwrap();
-    let resumed = query().after(&cursor).fetch_as::<AmountOnly>().unwrap();
+    let resumed = query()
+        .after(&cursor)
+        .select_as::<AmountOnly>()
+        .fetch()
+        .unwrap();
     assert_eq!(
         resumed
             .rows
@@ -995,7 +1011,7 @@ fn distinct_checks_a_field_operand_that_varies_within_an_index_class() {
             .collect::<Vec<_>>(),
         [4]
     );
-    let page = query().fetch_as::<AmountOnly>().unwrap();
+    let page = query().select_as::<AmountOnly>().fetch().unwrap();
     assert_eq!(page.examined, 8);
     assert!(page.next.is_none());
     assert_eq!(page.rows.iter().map(|r| r.amount).collect::<Vec<_>>(), [4]);
@@ -1062,7 +1078,7 @@ fn compound_index_ranges_include_whole_duplicate_classes_and_respect_fixed_prefi
                     }
                     let mut query = query();
                     if descending {
-                        query = query.descending();
+                        query = query.reverse_order();
                     }
                     let page = query.fetch().unwrap();
                     assert_eq!(
@@ -1129,10 +1145,10 @@ fn explicit_index_seeks_past_filter_fixed_components() {
         assert_eq!((page.examined, page.fetched), (2, 2));
         let count = query().count().unwrap();
         assert_eq!((count.value, count.examined, count.fetched), (2, 2, 0));
-        let first = query().descending().limit(1).fetch().unwrap();
+        let first = query().reverse_order().limit(1).fetch().unwrap();
         assert_eq!(ids(&first.rows), [8]);
         let rest = query()
-            .descending()
+            .reverse_order()
             .after(&first.next.unwrap())
             .fetch()
             .unwrap();
@@ -1325,10 +1341,10 @@ fn optional_text_index_ranges_preserve_absence_escaped_bytes_and_duplicate_value
                 .test_output_limit(8)
                 .work_limit(32);
             if descending {
-                query = query.descending();
+                query = query.reverse_order();
             }
             query = query.after(cursor.as_ref());
-            let page = query.fetch_as::<PresenceId>().unwrap();
+            let page = query.select_as::<PresenceId>().fetch().unwrap();
             rows.extend(page.rows.into_iter().map(|r| r.id));
             cursor = page.next;
             if cursor.is_none() {
@@ -1590,7 +1606,7 @@ fn primary_ranges_match_integer_oracle_and_only_examine_the_intersection() {
                         .filter("id", left, a)
                         .filter("id", right, b);
                     if descending {
-                        query = query.descending();
+                        query = query.reverse_order();
                     }
                     let page = query.fetch().unwrap();
                     let mut expected = expected.clone();
@@ -2240,7 +2256,7 @@ fn text_matches_rust_oracle_across_pages_and_distinct_classes() {
                 .filter_fields(TextRow::TEXT, C::Eq, TextRow::REQUIRED)
                 .limit(1)
                 .work_limit(1);
-            if reverse { q.descending() } else { q }
+            if reverse { q.reverse_order() } else { q }
         };
         let first = query().fetch().unwrap();
         let second = query().after(first.next.as_ref().unwrap()).fetch().unwrap();
@@ -2283,7 +2299,7 @@ fn text_matches_rust_oracle_across_pages_and_distinct_classes() {
                         .work_limit(1)
                         .test_output_limit(80);
                     if descending {
-                        query = query.descending();
+                        query = query.reverse_order();
                     }
                     query = query.after(cursor.as_ref());
                     let page = query.fetch().unwrap();
@@ -2325,7 +2341,7 @@ fn text_matches_rust_oracle_across_pages_and_distinct_classes() {
                     .distinct()
                     .work_limit(1)
                     .after(cursor.as_ref());
-                let page = query.fetch_as::<TextOnly>().unwrap();
+                let page = query.select_as::<TextOnly>().fetch().unwrap();
                 examined += page.examined;
                 actual.extend(page.rows.into_iter().map(|r| r.text));
                 cursor = page.next;
@@ -2488,7 +2504,7 @@ fn exclusion_matches_optional_value_oracle_and_inequality_cursors() {
                     .filter_not_in("maybe", &excluded)
                     .work_limit(1);
                 if descending {
-                    query = query.descending();
+                    query = query.reverse_order();
                 }
                 query = query.after(cursor.as_ref());
                 let page = query.fetch().unwrap();
@@ -2599,7 +2615,7 @@ fn inclusive_ranges_preserve_endpoints_absence_index_order_and_continuation() {
                 query = query.using_index("maybe", &[]);
             }
             if descending {
-                query = query.descending();
+                query = query.reverse_order();
             }
             let expected = if descending {
                 vec![7, 5, 4, 2]
@@ -2759,7 +2775,7 @@ fn outside_ranges_preserve_sparse_progress_absence_and_or_cursor_identity() {
                         query = query.using_index("maybe", &[]);
                     }
                     if descending {
-                        query = query.descending();
+                        query = query.reverse_order();
                     }
                     query = query.after(cursor.as_ref());
                     let page = query.fetch().unwrap();
@@ -2829,14 +2845,14 @@ fn secondary_membership_seeks_the_interval_and_keeps_every_owner_at_its_end() {
     assert_eq!((count.value, count.examined, count.fetched), (3, 4, 4));
     let first = query()
         .order_asc(Entry::AMOUNT)
-        .descending()
+        .reverse_order()
         .limit(1)
         .fetch()
         .unwrap();
     assert_eq!(ids(&first.rows), [9]);
     let rest = query()
         .order_asc(Entry::AMOUNT)
-        .descending()
+        .reverse_order()
         .after(&first.next.unwrap())
         .fetch()
         .unwrap();
@@ -2880,10 +2896,10 @@ fn primary_membership_seeks_to_the_requested_interval_and_checks_its_gaps() {
         (checked.value, checked.examined, checked.fetched),
         (2, 2, 2)
     );
-    let first = query().descending().limit(1).fetch().unwrap();
+    let first = query().reverse_order().limit(1).fetch().unwrap();
     assert_eq!(ids(&first.rows), [8]);
     let rest = query()
-        .descending()
+        .reverse_order()
         .after(&first.next.unwrap())
         .fetch()
         .unwrap();
@@ -3289,10 +3305,10 @@ fn any_clauses_compose_with_and_and_progress_without_duplicate_rows() {
                     .work_limit(work)
                     .test_output_limit(16);
                 if descending {
-                    query = query.descending();
+                    query = query.reverse_order();
                 }
                 query = query.after(cursor.as_ref());
-                let page = query.fetch_as::<Summary>().unwrap();
+                let page = query.select_as::<Summary>().fetch().unwrap();
                 assert!(page.examined <= work);
                 assert!(page.output_bytes <= 16);
                 actual.extend(page.rows.into_iter().map(|r| r.id));
@@ -3340,7 +3356,7 @@ fn ordered_primary_equality_seeks_one_row_before_checking_secondary_predicates()
                     .work_limit(1);
 
                 if descending {
-                    query.descending()
+                    query.reverse_order()
                 } else {
                     query
                 }
@@ -3348,7 +3364,11 @@ fn ordered_primary_equality_seeks_one_row_before_checking_secondary_predicates()
             let page = query().fetch().unwrap();
             assert_eq!(ids(&page.rows), expected.into_iter().collect::<Vec<_>>());
             assert_eq!((page.examined, page.fetched), (examined, examined));
-            let projected = query().distinct().fetch_as::<CategoryOnly>().unwrap();
+            let projected = query()
+                .distinct()
+                .select_as::<CategoryOnly>()
+                .fetch()
+                .unwrap();
             assert_eq!(
                 projected.rows,
                 expected.map(|_| CategoryOnly { category }).as_slice()
@@ -3403,7 +3423,8 @@ fn any_equalities_cannot_claim_fixed_order_or_index_membership() {
         .filter_any(&alternatives)
         .order_by(&["category"])
         .distinct()
-        .fetch_as::<CategoryOnly>()
+        .select_as::<CategoryOnly>()
+        .fetch()
         .unwrap();
     assert_eq!(
         groups.rows.iter().map(|r| r.category).collect::<Vec<_>>(),
@@ -3430,7 +3451,8 @@ fn any_equalities_cannot_claim_fixed_order_or_index_membership() {
         ])
         .order_by(&["category"])
         .distinct()
-        .fetch_as::<CategoryOnly>()
+        .select_as::<CategoryOnly>()
+        .fetch()
         .unwrap();
     assert_eq!(
         mixed.rows.iter().map(|r| r.category).collect::<Vec<_>>(),
@@ -3816,7 +3838,7 @@ fn existence_admits_every_operand_and_refuses_incompatible_modifiers() {
         Err(Error::InvalidQuery)
     ));
     assert!(matches!(
-        db.query::<Entry>().descending().exists(),
+        db.query::<Entry>().reverse_order().exists(),
         Err(Error::InvalidQuery)
     ));
     assert!(matches!(
@@ -3895,7 +3917,8 @@ fn unselected_corruption_is_not_hidden_by_a_false_predicate() {
     assert!(
         db.query::<Entry>()
             .eq("id", 1_u64)
-            .explain_as::<Summary>()
+            .select_as::<Summary>()
+            .explain()
             .is_ok()
     );
     assert!(matches!(
@@ -3910,16 +3933,16 @@ fn unselected_corruption_is_not_hidden_by_a_false_predicate() {
         Err(Error::Corrupt)
     ));
     assert!(matches!(
-        db.query::<Entry>().fetch_as::<Summary>(),
+        db.query::<Entry>().select_as::<Summary>().fetch(),
         Err(Error::Corrupt)
     ));
     // A late corrupt row cannot be hidden by the sorted output limit.
     assert!(matches!(
         db.query::<Entry>()
             .order_by(&["amount", "category"])
-            .descending()
-            .limit(1)
-            .fetch_as::<Summary>(),
+            .reverse_order()
+            .select_as::<Summary>()
+            .top(1),
         Err(Error::Corrupt)
     ));
     // Descending category order emits category 1 before reaching corrupt row 1.
@@ -3927,16 +3950,18 @@ fn unselected_corruption_is_not_hidden_by_a_false_predicate() {
     assert!(matches!(
         db.query::<Entry>()
             .order_by(&["category"])
-            .descending()
+            .reverse_order()
             .distinct()
-            .fetch_as::<CategoryOnly>(),
+            .select_as::<CategoryOnly>()
+            .fetch(),
         Err(Error::Corrupt)
     ));
     assert!(matches!(
         db.query::<Entry>()
-            .descending()
+            .reverse_order()
             .distinct()
-            .fetch_as::<CategoryOnly>(),
+            .select_as::<CategoryOnly>()
+            .fetch(),
         Err(Error::Corrupt)
     ));
     assert!(matches!(
@@ -4130,10 +4155,10 @@ fn projection_uses_result_bytes_and_preserves_bounded_continuation() {
                 .test_output_limit(31)
                 .work_limit(2);
             if descending {
-                query = query.descending();
+                query = query.reverse_order();
             }
             query = query.after(cursor.as_ref());
-            let page = query.fetch_as::<Summary>().unwrap();
+            let page = query.select_as::<Summary>().fetch().unwrap();
             assert!(page.examined <= 2);
             assert_eq!(page.output_bytes, 16 * page.rows.len());
             rows.extend(page.rows.into_iter().map(|row| (row.id, row.amount)));
@@ -4154,13 +4179,15 @@ fn projection_uses_result_bytes_and_preserves_bounded_continuation() {
     assert!(matches!(
         db.query::<Entry>()
             .test_output_limit(15)
-            .fetch_as::<Summary>(),
+            .select_as::<Summary>()
+            .fetch(),
         Err(Error::RowTooLarge)
     ));
     let page = db
         .query::<Entry>()
         .test_output_limit(31)
-        .fetch_as::<Summary>()
+        .select_as::<Summary>()
+        .fetch()
         .unwrap();
     assert_eq!(
         (page.rows[0].id, page.examined, page.output_bytes),
@@ -4170,7 +4197,8 @@ fn projection_uses_result_bytes_and_preserves_bounded_continuation() {
     let page = db
         .query::<Entry>()
         .after(&cursor)
-        .fetch_as::<Summary>()
+        .select_as::<Summary>()
+        .fetch()
         .unwrap();
     assert_eq!(
         page.rows.iter().map(|r| r.id).collect::<Vec<_>>(),
@@ -4183,27 +4211,31 @@ fn projection_uses_result_bytes_and_preserves_bounded_continuation() {
     assert!(matches!(
         db.query::<Entry>()
             .after(&cursor)
-            .fetch_as::<OptionalOnly>(),
+            .select_as::<OptionalOnly>()
+            .fetch(),
         Err(Error::InvalidCursor)
     ));
     let absent = db
         .query::<Entry>()
         .filter("maybe", C::Eq, IndexValue::Absent)
         .test_output_limit(1)
-        .fetch_as::<OptionalOnly>()
+        .select_as::<OptionalOnly>()
+        .fetch()
         .unwrap();
     assert_eq!(absent.rows, [OptionalOnly { maybe: None }]);
     assert_eq!(absent.output_bytes, 1);
     let present = db
         .query::<Entry>()
         .limit(1)
-        .fetch_as::<OptionalOnly>()
+        .select_as::<OptionalOnly>()
+        .fetch()
         .unwrap();
     assert_eq!(present.rows, [OptionalOnly { maybe: Some(1) }]);
     let blob = db
         .query::<Entry>()
         .limit(1)
-        .fetch_as::<PayloadOnly>()
+        .select_as::<PayloadOnly>()
+        .fetch()
         .unwrap();
     assert_eq!(blob.rows[0].payload, vec![7; 100]);
     assert_eq!(blob.output_bytes, 104);
@@ -4211,23 +4243,24 @@ fn projection_uses_result_bytes_and_preserves_bounded_continuation() {
     assert!(matches!(
         db.query::<Entry>()
             .filter("id", C::Eq, 0_u64)
-            .fetch_as::<WrongWidth>(),
+            .select_as::<WrongWidth>()
+            .fetch(),
         Err(Error::InvalidQuery)
     ));
     assert!(matches!(
-        db.query::<Entry>().fetch_as::<WrongPresence>(),
+        db.query::<Entry>().select_as::<WrongPresence>().fetch(),
         Err(Error::InvalidQuery)
     ));
     assert!(matches!(
-        db.query::<Entry>().fetch_as::<WrongBound>(),
+        db.query::<Entry>().select_as::<WrongBound>().fetch(),
         Err(Error::InvalidQuery)
     ));
     assert!(matches!(
-        db.query::<Entry>().fetch_as::<Missing>(),
+        db.query::<Entry>().select_as::<Missing>().fetch(),
         Err(Error::InvalidQuery)
     ));
     assert!(matches!(
-        db.query::<Entry>().fetch_as::<Empty>(),
+        db.query::<Entry>().select_as::<Empty>().fetch(),
         Err(Error::InvalidQuery)
     ));
     assert_eq!(*backing.borrow(), before);
@@ -4492,7 +4525,8 @@ fn presence_filters_cover_optional_stored_types_and_keep_empty_values_present() 
         let page = db
             .query::<PresenceData>()
             .filter(field, C::Contains, if field == "set" { 7_u8 } else { 0 })
-            .fetch_as::<PresenceId>()
+            .select_as::<PresenceId>()
+            .fetch()
             .unwrap();
         assert_eq!(page.rows.iter().map(|row| row.id).collect::<Vec<_>>(), [2]);
         assert_eq!(
@@ -4540,7 +4574,8 @@ fn presence_filters_cover_optional_stored_types_and_keep_empty_values_present() 
             let page = db
                 .query::<PresenceData>()
                 .filter_length(field, comparison, len)
-                .fetch_as::<PresenceId>()
+                .select_as::<PresenceId>()
+                .fetch()
                 .unwrap();
             assert_eq!(
                 page.rows.iter().map(|row| row.id).collect::<Vec<_>>(),
@@ -4592,10 +4627,10 @@ fn presence_filters_cover_optional_stored_types_and_keep_empty_values_present() 
                         .test_output_limit(8)
                         .distinct();
                     if descending {
-                        query = query.descending();
+                        query = query.reverse_order();
                     }
                     query = query.after(cursor.as_ref());
-                    let page = query.fetch_as::<PresenceId>().unwrap();
+                    let page = query.select_as::<PresenceId>().fetch().unwrap();
                     actual.extend(page.rows.into_iter().map(|r| r.id));
                     cursor = page.next;
                     if cursor.is_none() {
@@ -4662,7 +4697,8 @@ fn presence_filters_cover_optional_stored_types_and_keep_empty_values_present() 
             ("blob", C::Eq, IndexValue::Absent),
             ("items", C::Ne, IndexValue::Absent),
         ])
-        .fetch_as::<PresenceId>()
+        .select_as::<PresenceId>()
+        .fetch()
         .unwrap();
     assert_eq!(
         page.rows.iter().map(|r| r.id).collect::<Vec<_>>(),
@@ -4741,7 +4777,8 @@ fn presence_filters_validate_skipped_values_and_optional_tags() {
             assert!(matches!(
                 db.query::<PresenceData>()
                     .filter("blob", comparison, IndexValue::Absent)
-                    .fetch_as::<PresenceId>(),
+                    .select_as::<PresenceId>()
+                    .fetch(),
                 Err(Error::Corrupt)
             ));
         }
@@ -4894,17 +4931,18 @@ fn projection_checks_transitive_types_and_decodes_nested_values() {
         .unwrap();
     db.commit(batch).unwrap();
     assert!(matches!(
-        db.query::<Rich>().fetch_as::<IncompatibleOutput>(),
+        db.query::<Rich>().select_as::<IncompatibleOutput>().fetch(),
         Err(Error::InvalidQuery)
     ));
     assert!(matches!(
-        db.query::<Rich>().fetch_as::<Details>(),
+        db.query::<Rich>().select_as::<Details>().fetch(),
         Err(Error::InvalidQuery)
     ));
     let page = db
         .query::<Rich>()
         .test_output_limit(19)
-        .fetch_as::<RichOutput>()
+        .select_as::<RichOutput>()
+        .fetch()
         .unwrap();
     assert_eq!(
         page.rows,
@@ -4952,10 +4990,10 @@ fn automatic_order_matches_a_full_sort_with_ties_and_sparse_pages() {
                     query = query.filter("category", C::Eq, category);
                 }
                 if descending {
-                    query = query.descending();
+                    query = query.reverse_order();
                 }
                 query = query.after(cursor.as_ref());
-                let page = query.fetch_as::<Summary>().unwrap();
+                let page = query.select_as::<Summary>().fetch().unwrap();
                 assert!(page.examined <= 1);
                 examined += page.examined;
                 actual.extend(page.rows.into_iter().map(|r| (r.amount, r.id)));
@@ -5169,7 +5207,7 @@ fn a_field_equality_seeks_the_primary_key_and_checks_the_owner() {
             };
             for reverse in [false, true] {
                 let q = query();
-                let page = if reverse { q.descending() } else { q }.fetch().unwrap();
+                let page = if reverse { q.reverse_order() } else { q }.fetch().unwrap();
                 assert_eq!(ids(&page.rows), expected.into_iter().collect::<Vec<_>>());
                 assert_eq!(page.examined, examined);
                 assert!(page.next.is_none());
@@ -5364,7 +5402,7 @@ fn sparse_membership_uses_filter_presence_without_changing_order_or_distinct() {
                         query = query.using_index("maybe", &[]);
                     }
                     if descending {
-                        query = query.descending();
+                        query = query.reverse_order();
                     }
                     query = query.after(cursor.as_ref());
                     let page = query.fetch().unwrap();
@@ -5399,7 +5437,8 @@ fn sparse_membership_uses_filter_presence_without_changing_order_or_distinct() {
         .filter_in("maybe", &values)
         .order_by(&["maybe"])
         .distinct()
-        .fetch_as::<OptionalOnly>()
+        .select_as::<OptionalOnly>()
+        .fetch()
         .unwrap();
     assert_eq!(
         distinct.rows,
@@ -5714,7 +5753,7 @@ fn ordering_refuses_incomplete_paths_and_binds_continuations() {
     assert!(matches!(
         db.query::<Entry>()
             .order_by(&["amount"])
-            .descending()
+            .reverse_order()
             .after(&cursor)
             .fetch(),
         Err(Error::InvalidCursor)
@@ -5844,7 +5883,7 @@ fn automatic_optional_order_retains_absence_and_primary_ties() {
         loop {
             let mut query = db.query::<OptionalOrdered>().order_by(&["value"]).limit(1);
             if descending {
-                query = query.descending();
+                query = query.reverse_order();
             }
             query = query.after(cursor.as_ref());
             let page = query.fetch().unwrap();
@@ -5867,9 +5906,9 @@ fn automatic_optional_order_retains_absence_and_primary_ties() {
             .order_by(&["value"])
             .distinct();
         if descending {
-            query = query.descending();
+            query = query.reverse_order();
         }
-        let page = query.fetch_as::<OptionalValue>().unwrap();
+        let page = query.select_as::<OptionalValue>().fetch().unwrap();
         assert_eq!(
             page.rows.into_iter().map(|r| r.value).collect::<Vec<_>>(),
             if descending {
@@ -5890,10 +5929,10 @@ fn automatic_optional_order_retains_absence_and_primary_ties() {
                     .distinct()
                     .work_limit(1);
                 if descending {
-                    query = query.descending();
+                    query = query.reverse_order();
                 }
                 query = query.after(cursor.as_ref());
-                let page = query.fetch_as::<OptionalValue>().unwrap();
+                let page = query.select_as::<OptionalValue>().fetch().unwrap();
                 actual.extend(page.rows.into_iter().map(|r| r.value));
                 examined += page.examined;
                 assert!(examined <= 5);
@@ -5928,10 +5967,10 @@ fn distinct_prefixes_span_work_pages_and_retry_output_bytes() {
                 .limit(1)
                 .work_limit(1);
             if descending {
-                query = query.descending();
+                query = query.reverse_order();
             }
             query = query.after(cursor.as_ref());
-            let page = query.fetch_as::<CategoryOnly>().unwrap();
+            let page = query.select_as::<CategoryOnly>().fetch().unwrap();
             examined += page.examined;
             assert_eq!(page.output_bytes, page.rows.len());
             if page.rows.is_empty() && page.next.is_some() {
@@ -5954,9 +5993,9 @@ fn distinct_prefixes_span_work_pages_and_retry_output_bytes() {
             .distinct()
             .test_output_limit(1);
         if descending {
-            q = q.descending();
+            q = q.reverse_order();
         }
-        let first = q.fetch_as::<CategoryOnly>().unwrap();
+        let first = q.select_as::<CategoryOnly>().fetch().unwrap();
         assert_eq!(first.rows[0].category, u8::from(descending));
         let cursor = first.next.unwrap();
         let mut q = db
@@ -5965,9 +6004,9 @@ fn distinct_prefixes_span_work_pages_and_retry_output_bytes() {
             .distinct()
             .after(&cursor);
         if descending {
-            q = q.descending();
+            q = q.reverse_order();
         }
-        let next = q.fetch_as::<CategoryOnly>().unwrap();
+        let next = q.select_as::<CategoryOnly>().fetch().unwrap();
         assert_eq!(next.rows[0].category, u8::from(!descending));
         assert_eq!(next.rows.len(), 1);
     }
@@ -5975,7 +6014,8 @@ fn distinct_prefixes_span_work_pages_and_retry_output_bytes() {
         .query::<Entry>()
         .using_index("category,amount,id", &[1_u8.into()])
         .distinct()
-        .fetch_as::<CategoryOnly>()
+        .select_as::<CategoryOnly>()
+        .fetch()
         .unwrap();
     assert_eq!(constant.rows, [CategoryOnly { category: 1 }]);
     let first = db
@@ -5983,14 +6023,16 @@ fn distinct_prefixes_span_work_pages_and_retry_output_bytes() {
         .order_by(&["category"])
         .distinct()
         .limit(1)
-        .fetch_as::<CategoryOnly>()
+        .select_as::<CategoryOnly>()
+        .fetch()
         .unwrap();
     let cursor = first.next.unwrap();
     assert!(matches!(
         db.query::<Entry>()
             .order_by(&["category"])
             .after(&cursor)
-            .fetch_as::<CategoryOnly>(),
+            .select_as::<CategoryOnly>()
+            .fetch(),
         Err(Error::InvalidCursor)
     ));
     let mut batch = Batch::new();
@@ -6001,7 +6043,8 @@ fn distinct_prefixes_span_work_pages_and_retry_output_bytes() {
         .order_by(&["category"])
         .distinct()
         .after(&cursor)
-        .fetch_as::<CategoryOnly>()
+        .select_as::<CategoryOnly>()
+        .fetch()
         .unwrap();
     assert_eq!(page.rows, [CategoryOnly { category: 1 }]); // no reread of deleted cursor row
 }
@@ -6023,7 +6066,8 @@ fn distinct_uses_the_projected_tuple_and_collects_nonadjacent_classes() {
         .query::<Entry>()
         .using_index("category,amount,id", &[])
         .distinct()
-        .fetch_as::<CategoryAmount>()
+        .select_as::<CategoryAmount>()
+        .fetch()
         .unwrap();
     assert_eq!(
         page.rows
@@ -6044,7 +6088,7 @@ fn distinct_uses_the_projected_tuple_and_collects_nonadjacent_classes() {
         if let Some(order) = order {
             query = query.order_by(std::slice::from_ref(&order));
         }
-        let page = query.fetch_as::<CategoryOnly>().unwrap();
+        let page = query.select_as::<CategoryOnly>().fetch().unwrap();
         assert_eq!(
             page.rows.iter().map(|r| r.category).collect::<Vec<_>>(),
             expected
@@ -6056,7 +6100,8 @@ fn distinct_uses_the_projected_tuple_and_collects_nonadjacent_classes() {
         .query::<Entry>()
         .filter("amount", C::Ge, 1_u64)
         .distinct()
-        .fetch_as::<Summary>()
+        .select_as::<Summary>()
+        .fetch()
         .unwrap();
     assert_eq!(
         page.rows.iter().map(|r| r.id).collect::<Vec<_>>(),
@@ -6097,10 +6142,10 @@ fn distinct_filters_reject_or_emit_whole_classes_across_pages() {
                         .work_limit(work)
                         .test_output_limit(1);
                     if descending {
-                        query = query.descending();
+                        query = query.reverse_order();
                     }
                     query = query.after(cursor.as_ref());
-                    let page = query.fetch_as::<CategoryOnly>().unwrap();
+                    let page = query.select_as::<CategoryOnly>().fetch().unwrap();
                     assert!(page.examined <= work);
                     actual.extend(page.rows.into_iter().map(|r| r.category));
                     examined += page.examined;
@@ -6188,7 +6233,7 @@ fn distinct_pages_a_complete_unique_tuple_only_when_all_matches_are_indexed() {
             .eq(Seat::MAYBE, 18_u64)
             .work_limit(1)
     };
-    let hit = exact().fetch_as::<OptionalOnly>().unwrap();
+    let hit = exact().select_as::<OptionalOnly>().fetch().unwrap();
     assert_eq!(hit.rows, [OptionalOnly { maybe: Some(18) }]);
     assert_eq!(hit.examined, 1);
     assert!(hit.next.is_none());
@@ -6196,21 +6241,24 @@ fn distinct_pages_a_complete_unique_tuple_only_when_all_matches_are_indexed() {
         .using_index("category,maybe", &[1_u8.into(), 18_u64.into()])
         .order_desc(Seat::ID)
         .work_limit(1)
-        .fetch_as::<OptionalOnly>()
+        .select_as::<OptionalOnly>()
+        .fetch()
         .unwrap();
     assert_eq!(hinted.rows, hit.rows);
     assert_eq!(hinted.examined, 1);
     assert!(hinted.next.is_none());
     let rejected = exact()
         .lt(Seat::ID, 37_u64)
-        .fetch_as::<OptionalOnly>()
+        .select_as::<OptionalOnly>()
+        .fetch()
         .unwrap();
     assert!(rejected.rows.is_empty() && rejected.next.is_none());
     let missing = distinct()
         .eq(Seat::CATEGORY, 1_u8)
         .eq(Seat::MAYBE, 19_u64)
         .work_limit(1)
-        .fetch_as::<OptionalOnly>()
+        .select_as::<OptionalOnly>()
+        .fetch()
         .unwrap();
     assert_eq!(missing.examined, 0);
     assert!(missing.rows.is_empty() && missing.next.is_none());
@@ -6219,7 +6267,7 @@ fn distinct_pages_a_complete_unique_tuple_only_when_all_matches_are_indexed() {
     let mut seen = Vec::new();
     for _ in 0..=38 {
         let query = present().limit(3).work_limit(4).after(after.as_ref());
-        let page = query.fetch_as::<Assignment>().unwrap();
+        let page = query.select_as::<Assignment>().fetch().unwrap();
         assert!(page.rows.len() <= 3 && page.examined <= 4);
         seen.extend(page.rows);
         after = page.next;
@@ -6248,7 +6296,7 @@ fn distinct_pages_a_complete_unique_tuple_only_when_all_matches_are_indexed() {
                     query = query.using_index("category,maybe", &[]);
                 }
                 if reverse {
-                    query = query.descending();
+                    query = query.reverse_order();
                 }
                 query = query.after(after.as_ref());
                 let page = query.fetch().unwrap();
@@ -6295,13 +6343,17 @@ fn distinct_pages_a_complete_unique_tuple_only_when_all_matches_are_indexed() {
             }
         };
         let query = || scoped().limit(3).work_limit(8);
-        let first = query().fetch_as::<OptionalOnly>().unwrap();
+        let first = query().select_as::<OptionalOnly>().fetch().unwrap();
         assert_eq!(
             first.rows.iter().map(|row| row.maybe).collect::<Vec<_>>(),
             [Some(1), Some(2), Some(3)]
         );
         let cursor = first.next.unwrap();
-        let next = query().after(&cursor).fetch_as::<OptionalOnly>().unwrap();
+        let next = query()
+            .after(&cursor)
+            .select_as::<OptionalOnly>()
+            .fetch()
+            .unwrap();
         assert_eq!(
             next.rows.iter().map(|row| row.maybe).collect::<Vec<_>>(),
             [Some(4), Some(5), Some(6)]
@@ -6311,23 +6363,26 @@ fn distinct_pages_a_complete_unique_tuple_only_when_all_matches_are_indexed() {
         present()
             .filter_in(Seat::CATEGORY, &[0_u8, 1])
             .limit(3)
-            .fetch_as::<OptionalOnly>(),
+            .select_as::<OptionalOnly>()
+            .fetch(),
         Err(Error::Limit)
     ));
     // A present prefix on a different index also proves sparse membership.
     let seat = [1_u64.into()];
     let sections = || distinct().using_index("maybe", &seat).limit(1);
-    let first = sections().fetch_as::<CategoryOnly>().unwrap();
+    let first = sections().select_as::<CategoryOnly>().fetch().unwrap();
     assert_eq!(first.rows[0].category, 0);
     let second = sections()
         .after(&first.next.unwrap())
-        .fetch_as::<CategoryOnly>()
+        .select_as::<CategoryOnly>()
+        .fetch()
         .unwrap();
     assert_eq!(second.rows[0].category, 1);
     let absent = distinct()
         .using_index("maybe", &[IndexValue::Absent])
         .limit(1)
-        .fetch_as::<CategoryOnly>()
+        .select_as::<CategoryOnly>()
+        .fetch()
         .unwrap();
     assert_eq!(absent.rows, [CategoryOnly { category: 0 }]);
     assert!(absent.next.is_none());
@@ -6335,8 +6390,8 @@ fn distinct_pages_a_complete_unique_tuple_only_when_all_matches_are_indexed() {
     let sorted = present()
         .order_asc(Seat::MAYBE)
         .order_desc(Seat::ID)
-        .limit(3)
-        .fetch_as::<Assignment>()
+        .select_as::<Assignment>()
+        .top(3)
         .unwrap();
     assert_eq!(
         sorted.rows,
@@ -6346,15 +6401,15 @@ fn distinct_pages_a_complete_unique_tuple_only_when_all_matches_are_indexed() {
             expected[3].clone()
         ]
     );
-    assert!(sorted.next.is_none());
     // The two absent rows have the same projection. The sparse index omits both.
     assert!(matches!(
-        distinct().limit(3).fetch_as::<Assignment>(),
+        distinct().limit(3).select_as::<Assignment>().fetch(),
         Err(Error::Limit)
     ));
     let unassigned = distinct()
         .filter_absent(Seat::MAYBE)
-        .fetch_as::<Assignment>()
+        .select_as::<Assignment>()
+        .fetch()
         .unwrap();
     assert_eq!(
         unassigned.rows,
@@ -6365,7 +6420,7 @@ fn distinct_pages_a_complete_unique_tuple_only_when_all_matches_are_indexed() {
     );
     // The seat number alone repeats in different sections.
     assert!(matches!(
-        present().limit(3).fetch_as::<OptionalOnly>(),
+        present().limit(3).select_as::<OptionalOnly>().fetch(),
         Err(Error::Limit)
     ));
 }
@@ -6413,7 +6468,11 @@ fn complete_distinct_returns_fixed_fields_without_charging_them_as_comparison_ke
         query().work_limit(1).count_distinct::<PayloadOnly>(),
         Err(Error::Limit)
     ));
-    let page = query().distinct().fetch_as::<CategoryPayload>().unwrap();
+    let page = query()
+        .distinct()
+        .select_as::<CategoryPayload>()
+        .fetch()
+        .unwrap();
     assert_eq!(
         page.rows.iter().map(|r| r.category).collect::<Vec<_>>(),
         [1, 0]
@@ -6425,11 +6484,15 @@ fn complete_distinct_returns_fixed_fields_without_charging_them_as_comparison_ke
         query()
             .distinct()
             .test_output_limit(2048)
-            .fetch_as::<CategoryPayload>(),
+            .select_as::<CategoryPayload>()
+            .fetch(),
         Err(Error::RowTooLarge)
     ));
     assert!(matches!(
-        db.query::<Entry>().distinct().fetch_as::<CategoryPayload>(),
+        db.query::<Entry>()
+            .distinct()
+            .select_as::<CategoryPayload>()
+            .fetch(),
         Err(Error::Limit)
     ));
     // 2,047 zero bytes encode to exactly 4 KiB. Appending even the one-byte
@@ -6467,9 +6530,9 @@ fn complete_distinct_never_returns_a_prefix_or_changes_storage() {
             .test_output_limit(2)
             .work_limit(8);
         if descending {
-            query = query.descending();
+            query = query.reverse_order();
         }
-        let page = query.fetch_as::<CategoryOnly>().unwrap();
+        let page = query.select_as::<CategoryOnly>().fetch().unwrap();
         assert_eq!(
             page.rows.iter().map(|r| r.category).collect::<Vec<_>>(),
             if descending { [0, 1] } else { [1, 0] }
@@ -6482,7 +6545,8 @@ fn complete_distinct_never_returns_a_prefix_or_changes_storage() {
             db.query::<Entry>()
                 .distinct()
                 .work_limit(work)
-                .fetch_as::<CategoryOnly>(),
+                .select_as::<CategoryOnly>()
+                .fetch(),
             Err(Error::Limit)
         ));
     }
@@ -6490,27 +6554,31 @@ fn complete_distinct_never_returns_a_prefix_or_changes_storage() {
         db.query::<Entry>()
             .distinct()
             .limit(1)
-            .fetch_as::<CategoryOnly>(),
+            .select_as::<CategoryOnly>()
+            .fetch(),
         Err(Error::Limit)
     ));
     assert!(matches!(
         db.query::<Entry>()
             .distinct()
             .test_output_limit(1)
-            .fetch_as::<CategoryOnly>(),
+            .select_as::<CategoryOnly>()
+            .fetch(),
         Err(Error::Limit)
     ));
     assert!(matches!(
         db.query::<Entry>()
             .distinct()
             .test_output_limit(1)
-            .fetch_as::<AmountOnly>(),
+            .select_as::<AmountOnly>()
+            .fetch(),
         Err(Error::RowTooLarge)
     ));
     assert!(
         db.query::<Entry>()
             .distinct()
-            .fetch_as::<PayloadOnly>()
+            .select_as::<PayloadOnly>()
+            .fetch()
             .is_ok()
     );
     let cursor = db
@@ -6518,7 +6586,8 @@ fn complete_distinct_never_returns_a_prefix_or_changes_storage() {
         .order_by(&["category"])
         .distinct()
         .limit(1)
-        .fetch_as::<CategoryOnly>()
+        .select_as::<CategoryOnly>()
+        .fetch()
         .unwrap()
         .next
         .unwrap();
@@ -6526,7 +6595,8 @@ fn complete_distinct_never_returns_a_prefix_or_changes_storage() {
         db.query::<Entry>()
             .distinct()
             .after(&cursor)
-            .fetch_as::<CategoryOnly>(),
+            .select_as::<CategoryOnly>()
+            .fetch(),
         Err(Error::InvalidQuery)
     ));
     // Early rows fail within both classes; the first later match still emits each class.
@@ -6535,7 +6605,8 @@ fn complete_distinct_never_returns_a_prefix_or_changes_storage() {
         .filter("id", C::Ge, 4_u64)
         .order_by(&["category"])
         .distinct()
-        .fetch_as::<CategoryOnly>()
+        .select_as::<CategoryOnly>()
+        .fetch()
         .unwrap();
     assert_eq!(
         filtered.rows.iter().map(|r| r.category).collect::<Vec<_>>(),
@@ -6545,7 +6616,8 @@ fn complete_distinct_never_returns_a_prefix_or_changes_storage() {
         .query::<Entry>()
         .filter("amount", C::Eq, 0_u64)
         .distinct()
-        .fetch_as::<CategoryOnly>()
+        .select_as::<CategoryOnly>()
+        .fetch()
         .unwrap();
     assert!(empty.rows.is_empty() && empty.next.is_none());
     assert_eq!(empty.examined, 8);
@@ -6566,7 +6638,8 @@ fn complete_distinct_never_returns_a_prefix_or_changes_storage() {
     let at_cap = db
         .query::<Entry>()
         .distinct()
-        .fetch_as::<AmountOnly>()
+        .select_as::<AmountOnly>()
+        .fetch()
         .unwrap();
     assert_eq!(at_cap.rows.len(), 32);
     assert!(at_cap.next.is_none());
@@ -6575,7 +6648,10 @@ fn complete_distinct_never_returns_a_prefix_or_changes_storage() {
     new_tuple.insert(&row(34)).unwrap();
     db.commit(new_tuple).unwrap();
     assert!(matches!(
-        db.query::<Entry>().distinct().fetch_as::<AmountOnly>(),
+        db.query::<Entry>()
+            .distinct()
+            .select_as::<AmountOnly>()
+            .fetch(),
         Err(Error::Limit)
     ));
 }
@@ -6588,7 +6664,8 @@ fn distinct_single_result_probes_stop_on_proof() {
     assert_eq!(
         query()
             .work_limit(1)
-            .first_as::<AmountOnly>()
+            .select_as::<AmountOnly>()
+            .first()
             .unwrap()
             .unwrap()
             .amount,
@@ -6596,20 +6673,21 @@ fn distinct_single_result_probes_stop_on_proof() {
     );
     assert_eq!(
         query()
-            .descending()
+            .reverse_order()
             .work_limit(1)
-            .first_as::<AmountOnly>()
+            .select_as::<AmountOnly>()
+            .first()
             .unwrap()
             .unwrap()
             .amount,
         80
     );
     assert!(matches!(
-        query().work_limit(2).try_one_as::<AmountOnly>(),
+        query().work_limit(2).select_as::<AmountOnly>().try_one(),
         Err(Error::MultipleMatches)
     ));
     assert!(matches!(
-        query().work_limit(1).try_one_as::<AmountOnly>(),
+        query().work_limit(1).select_as::<AmountOnly>().try_one(),
         Err(Error::Limit)
     ));
     // A fixed projection has only one possible class; existence still depends on the row.
@@ -6620,13 +6698,14 @@ fn distinct_single_result_probes_stop_on_proof() {
             .gte(Entry::AMOUNT, 20_u64)
     };
     assert!(matches!(
-        fixed().work_limit(1).try_one_as::<PayloadOnly>(),
+        fixed().work_limit(1).select_as::<PayloadOnly>().try_one(),
         Err(Error::Limit)
     ));
     assert_eq!(
         fixed()
             .work_limit(2)
-            .try_one_as::<PayloadOnly>()
+            .select_as::<PayloadOnly>()
+            .try_one()
             .unwrap()
             .unwrap()
             .payload,
@@ -6636,13 +6715,15 @@ fn distinct_single_result_probes_stop_on_proof() {
         fixed()
             .work_limit(2)
             .test_output_limit(1)
-            .try_one_as::<PayloadOnly>(),
+            .select_as::<PayloadOnly>()
+            .try_one(),
         Err(Error::RowTooLarge)
     ));
     assert!(
         query()
             .eq(Entry::PAYLOAD, &[0_u8])
-            .try_one_as::<PayloadOnly>()
+            .select_as::<PayloadOnly>()
+            .try_one()
             .unwrap()
             .is_none()
     );
@@ -6650,7 +6731,8 @@ fn distinct_single_result_probes_stop_on_proof() {
         query()
             .using_index("category", &[1_u8.into()])
             .work_limit(1)
-            .try_one_as::<CategoryOnly>()
+            .select_as::<CategoryOnly>()
+            .try_one()
             .unwrap()
             .unwrap()
             .category,
@@ -6658,12 +6740,13 @@ fn distinct_single_result_probes_stop_on_proof() {
     );
     // Every row has the same payload. A second row need not mean a second result.
     assert!(matches!(
-        query().work_limit(2).try_one_as::<PayloadOnly>(),
+        query().work_limit(2).select_as::<PayloadOnly>().try_one(),
         Err(Error::Limit)
     ));
     assert_eq!(
         query()
-            .try_one_as::<PayloadOnly>()
+            .select_as::<PayloadOnly>()
+            .try_one()
             .unwrap()
             .unwrap()
             .payload,
@@ -6674,14 +6757,16 @@ fn distinct_single_result_probes_stop_on_proof() {
             .order_desc(Entry::AMOUNT)
             .order_asc(Entry::ID)
             .work_limit(1)
-            .first_as::<AmountOnly>(),
+            .select_as::<AmountOnly>()
+            .first(),
         Err(Error::Limit)
     ));
     assert_eq!(
         query()
             .order_desc(Entry::AMOUNT)
             .order_asc(Entry::ID)
-            .first_as::<AmountOnly>()
+            .select_as::<AmountOnly>()
+            .first()
             .unwrap()
             .unwrap()
             .amount,
@@ -6811,7 +6896,7 @@ fn complete_distinct_optional_text_matches_first_occurrence_oracle() {
         let mut query = db.query::<TextRow>().distinct();
         if descending {
             input.reverse();
-            query = query.descending();
+            query = query.reverse_order();
         }
         let mut expected = Vec::new();
         for row in input {
@@ -6819,7 +6904,7 @@ fn complete_distinct_optional_text_matches_first_occurrence_oracle() {
                 expected.push(row.text);
             }
         }
-        let page = query.fetch_as::<TextOnly>().unwrap();
+        let page = query.select_as::<TextOnly>().fetch().unwrap();
         assert_eq!(
             page.rows.into_iter().map(|r| r.text).collect::<Vec<_>>(),
             expected
@@ -6859,7 +6944,7 @@ fn distinct_filters_share_automatic_and_explicit_prefix_proofs() {
                 query = query.using_index("category,amount,id", &[1_u8.into()]);
             }
             query = query.after(cursor.as_ref());
-            let page = query.fetch_as::<AmountOnly>().unwrap();
+            let page = query.select_as::<AmountOnly>().fetch().unwrap();
             actual.extend(page.rows.into_iter().map(|r| r.amount));
             examined += page.examined;
             assert!(examined <= 4);
@@ -6877,7 +6962,8 @@ fn distinct_filters_share_automatic_and_explicit_prefix_proofs() {
         .using_index("category,amount,id", &[1_u8.into()])
         .filter("category", C::Eq, 0_u8)
         .distinct()
-        .fetch_as::<AmountOnly>()
+        .select_as::<AmountOnly>()
+        .fetch()
         .unwrap();
     assert!(empty.rows.is_empty());
     assert_eq!(empty.examined, 0);
@@ -6887,7 +6973,8 @@ fn distinct_filters_share_automatic_and_explicit_prefix_proofs() {
             .order_by(&["category"])
             .filter("category", C::Eq, 1_u64)
             .distinct()
-            .fetch_as::<CategoryOnly>(),
+            .select_as::<CategoryOnly>()
+            .fetch(),
         Err(Error::InvalidOperand)
     ));
 }
@@ -7105,10 +7192,10 @@ fn primary_scan_pages_a_literal_fixed_distinct_projection() {
                     .distinct()
                     .work_limit(1);
                 if reverse {
-                    query = query.descending();
+                    query = query.reverse_order();
                 }
                 query = query.after(after.as_ref());
-                let page = query.fetch_as::<PayloadOnly>().unwrap();
+                let page = query.select_as::<PayloadOnly>().fetch().unwrap();
                 assert!(page.examined <= 1);
                 examined += page.examined;
                 if !page.rows.is_empty() {
@@ -7172,10 +7259,10 @@ fn adjacent_distinct_pages_a_tuple_with_a_fixed_non_index_field() {
                 .eq(Entry::AMOUNT, 1_u64)
                 .work_limit(1);
             if reverse {
-                query = query.descending().using_index("category", &[]);
+                query = query.reverse_order().using_index("category", &[]);
             }
             query = query.after(cursor.as_ref());
-            let page = query.fetch_as::<CategoryAmount>().unwrap();
+            let page = query.select_as::<CategoryAmount>().fetch().unwrap();
             examined += page.examined;
             assert!(page.examined <= 1);
             assert!(page.next.is_none() || page.examined == 1);
@@ -7197,7 +7284,8 @@ fn adjacent_distinct_pages_a_tuple_with_a_fixed_non_index_field() {
             .distinct()
             .filter_in(Entry::AMOUNT, &[0_u64, 1])
             .work_limit(1)
-            .fetch_as::<CategoryAmount>(),
+            .select_as::<CategoryAmount>()
+            .fetch(),
         Err(Error::Limit)
     ));
 }
@@ -7261,10 +7349,10 @@ fn adjacent_distinct_crosses_a_fixed_interior_index_component() {
                     .order_by(&[Listing::CATEGORY, Listing::AMOUNT])
                     .work_limit(1);
                 if reverse {
-                    query = query.descending();
+                    query = query.reverse_order();
                 }
                 query = query.after(after.as_ref());
-                let page = query.fetch_as::<CategoryAmount>().unwrap();
+                let page = query.select_as::<CategoryAmount>().fetch().unwrap();
                 output.extend(page.rows.into_iter().map(|row| (row.category, row.amount)));
                 after = page.next;
                 if after.is_none() {
@@ -7318,7 +7406,8 @@ fn adjacent_distinct_crosses_a_fixed_interior_index_component() {
             .using_index("category,published,amount", &[])
             .distinct()
             .work_limit(1)
-            .fetch_as::<CategoryAmount>(),
+            .select_as::<CategoryAmount>()
+            .fetch(),
         Err(Error::Limit)
     ));
 }
@@ -7784,7 +7873,7 @@ fn counts_refuse_incomplete_or_ambiguous_results() {
     ));
     assert!(matches!(
         db.query::<Entry>()
-            .descending()
+            .reverse_order()
             .group_count::<CategoryOnly>(),
         Err(Error::InvalidQuery)
     ));
@@ -7908,7 +7997,8 @@ fn grouping_bytes_are_bounded_separately_from_index_keys_and_output() {
     let distinct = db
         .query::<GroupText>()
         .distinct()
-        .fetch_as::<TextKey>()
+        .select_as::<TextKey>()
+        .fetch()
         .unwrap();
     assert_eq!(
         distinct
@@ -7924,7 +8014,10 @@ fn grouping_bytes_are_bounded_separately_from_index_keys_and_output() {
     db.commit(batch).unwrap();
     // The 22nd distinct key exceeds retained bytes even with one output group.
     assert!(matches!(
-        db.query::<GroupText>().distinct().fetch_as::<TextKey>(),
+        db.query::<GroupText>()
+            .distinct()
+            .select_as::<TextKey>()
+            .fetch(),
         Err(Error::Limit)
     ));
     assert!(matches!(
@@ -7945,7 +8038,8 @@ fn grouping_bytes_are_bounded_separately_from_index_keys_and_output() {
         .query::<GroupText>()
         .eq(GroupText::ID, 0_u64)
         .distinct()
-        .fetch_as::<TextKey>()
+        .select_as::<TextKey>()
+        .fetch()
         .unwrap();
     assert_eq!(
         single.rows,
@@ -7958,7 +8052,8 @@ fn grouping_bytes_are_bounded_separately_from_index_keys_and_output() {
         db.query::<GroupText>()
             .lt(GroupText::ID, 2_u64)
             .distinct()
-            .fetch_as::<TextKey>(),
+            .select_as::<TextKey>()
+            .fetch(),
         Err(Error::Limit)
     ));
     assert!(matches!(
@@ -8017,7 +8112,8 @@ fn grouping_decimal_equality_agrees_with_filters_and_index_order() {
     let projected = db
         .query::<Priced>()
         .distinct()
-        .fetch_as::<PriceKey>()
+        .select_as::<PriceKey>()
+        .fetch()
         .unwrap();
     assert_eq!(
         projected
@@ -8183,7 +8279,7 @@ fn extrema_seek_ordered_endpoints_and_refuse_ambiguous_shapes() {
         Err(Error::InvalidQuery)
     ));
     assert!(matches!(
-        db.query::<Entry>().descending().max::<AmountOnly>(),
+        db.query::<Entry>().reverse_order().max::<AmountOnly>(),
         Err(Error::InvalidQuery)
     ));
     let cursor = db.query::<Entry>().limit(1).fetch().unwrap().next.unwrap();
@@ -8854,7 +8950,7 @@ fn group_modifiers_refuse_incompatible_terminals_and_bad_operands() {
         };
         assert!(matches!(query().fetch(), Err(Error::InvalidQuery)));
         assert!(matches!(
-            query().fetch_as::<CategoryOnly>(),
+            query().select_as::<CategoryOnly>().fetch(),
             Err(Error::InvalidQuery)
         ));
         assert!(matches!(query().count(), Err(Error::InvalidQuery)));
@@ -9111,7 +9207,7 @@ fn sums_widen_only_explicitly_and_keep_work_output_and_shape_bounds() {
         Err(Error::InvalidQuery)
     ));
     assert!(matches!(
-        db.query::<Entry>().descending().sum::<WideAmount>(),
+        db.query::<Entry>().reverse_order().sum::<WideAmount>(),
         Err(Error::InvalidQuery)
     ));
     assert!(matches!(

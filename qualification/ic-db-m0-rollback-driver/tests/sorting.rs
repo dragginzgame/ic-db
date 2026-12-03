@@ -184,7 +184,12 @@ async fn sorting_reads_complete_input_and_refuses_partial_results_across_upgrade
             bytes,
             if distinct { "category" } else { "id,amount" },
             (
-                distinct,
+                match (order.starts_with("id"), distinct) {
+                    (true, false) => ic_db_qualification_transport::RowMode::Page,
+                    (true, true) => ic_db_qualification_transport::RowMode::DistinctPage,
+                    (false, false) => ic_db_qualification_transport::RowMode::Top,
+                    (false, true) => ic_db_qualification_transport::RowMode::DistinctTop,
+                },
                 (None::<String>, None::<String>),
                 None::<String>,
                 RowFilters::default(),
@@ -636,7 +641,11 @@ async fn unique_decimal_order_matches_sqlite() {
                 128_u32,
                 "id",
                 (
-                    false,
+                    if present {
+                        ic_db_qualification_transport::RowMode::Page
+                    } else {
+                        ic_db_qualification_transport::RowMode::Top
+                    },
                     (None::<String>, None::<String>),
                     None::<String>,
                     RowFilters {

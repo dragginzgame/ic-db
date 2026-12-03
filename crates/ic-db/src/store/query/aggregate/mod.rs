@@ -319,17 +319,6 @@ pub struct GroupValue<K, R> {
 }
 
 impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
-    /// Page completed retained groups, returning at most 1..=32 rows per response.
-    /// `limit` still caps the complete selected result and binds the job. Page size
-    /// and byte allowance may change. Supply None for the first page; continuation
-    /// is valid only for a completed job. Only grouped resume terminals accept this.
-    #[must_use]
-    pub fn group_page(mut self, size: usize, after: Option<&'a jobs::GroupCursor>) -> Self {
-        self.request.groups.page = Some(jobs::pages::PageRequest { size, after });
-
-        self
-    }
-
     /// Add an AND predicate on the completed aggregate value, before group ordering
     /// and output limits. At most eight terms. Counts require Nat64 operands;
     /// extrema require the source type; sums require the declared result type.
@@ -591,7 +580,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// the work budget. A hit requires an owner read only when its filters need row values. Use
     /// [`Self::count_validated`] to check each visited row and selected index owner.
     /// `limit` does not limit input; the scalar output occupies eight bytes.
-    /// A scan completes when its last candidate uses the final unit of work. Use `start_count`/`resume_count` for retained work.
+    /// A scan completes when its last candidate uses the final unit of work. Use `retained().count()` for retained work.
     /// # Errors
     /// Refuses cursors, DISTINCT, explicit ordering and the ordinary query failures.
     /// Work exhaustion returns `Limit`, never a partial count. Too few output bytes

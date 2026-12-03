@@ -619,20 +619,15 @@ fn nested_prices_match_sqlite_nullable_cents_after_reopen() {
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
-        let page = query.limit(5).fetch().unwrap();
+        let page = query.top(5).unwrap();
         assert_eq!(
             page.rows.iter().map(|row| row.id).collect::<Vec<_>>(),
             expected
         );
         assert_eq!(page.examined, 6);
-        assert!(page.next.is_none());
     }
     assert!(matches!(
-        db.query::<Product>()
-            .order_asc(AMOUNT)
-            .limit(1)
-            .work_limit(5)
-            .fetch(),
+        db.query::<Product>().order_asc(AMOUNT).work_limit(5).top(1),
         Err(Error::Limit)
     ));
     assert!(matches!(
@@ -760,8 +755,8 @@ fn indexed_member_ranges_match_sqlite_with_one_candidate_pages() {
         q.order_asc(OTHER)
             .order_desc(Ranked::BUCKET)
             .distinct()
-            .limit(2)
-            .fetch_as::<Bucket>()
+            .select_as::<Bucket>()
+            .top(2)
     };
     let expected = sql
         .prepare("SELECT DISTINCT bucket FROM ranked WHERE other = 500 ORDER BY other, bucket DESC LIMIT 2")
@@ -774,7 +769,6 @@ fn indexed_member_ranges_match_sqlite_with_one_candidate_pages() {
         page.rows.into_iter().map(|r| r.bucket).collect::<Vec<_>>(),
         expected
     );
-    assert!(page.next.is_none());
     assert!(matches!(
         sorted(db.query::<Ranked>().eq(OTHER, 500_u16).work_limit(1)),
         Err(Error::Limit)

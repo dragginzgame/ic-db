@@ -9,6 +9,7 @@ type Page = (Vec<u64>, Option<QueryCursor>, usize, usize);
 
 enum ListingShape {
     Ranked,
+    TopRanked,
     FixedOwner,
     Id,
 }
@@ -43,11 +44,16 @@ macro_rules! listing_entity {
                 let query = match shape {
                     ListingShape::FixedOwner => query.using_index("project_id,open", &prefix)
                         .filter_fields(Self::ID, ic_db::Comparison::Eq, Self::PROJECT_ID),
-                    ListingShape::Ranked => query.eq(Self::PROJECT_ID, project).eq(Self::OPEN, true)
-                        .order_by(&[Self::UPDATED_AT, Self::ID]).descending(),
+                    ListingShape::Ranked | ListingShape::TopRanked => query.eq(Self::PROJECT_ID, project).eq(Self::OPEN, true)
+                        .order_by(&[Self::UPDATED_AT, Self::ID]).reverse_order(),
                     ListingShape::Id => query.eq(Self::PROJECT_ID, project).eq(Self::OPEN, true).order_by(&[Self::ID]),
                 }.lte(Self::PRICE, ceiling).limit(limit).work_limit(work);
-                let page = query.after(after).fetch()?;
+                let query = query.after(after);
+                if matches!(shape, ListingShape::TopRanked) {
+                    let result = query.top(limit)?;
+                    return Ok((result.rows.into_iter().map(|item| item.id).collect(), None, result.examined, result.fetched));
+                }
+                let page = query.fetch()?;
                 Ok((page.rows.into_iter().map(|item| item.id).collect(), page.next, page.examined, page.fetched))
             }
         }
@@ -104,9 +110,9 @@ fn ranked_listing(
             Option<&QueryCursor>,
         ) -> Result<Page, Error>;
         let (read, shape): (Read, _) = match layout {
-            0 => (ByProject::page, ListingShape::Ranked),
+            0 => (ByProject::page, ListingShape::TopRanked),
             1 => (ByTime::page, ListingShape::Ranked),
-            2 => (ByPrice::page, ListingShape::Ranked),
+            2 => (ByPrice::page, ListingShape::TopRanked),
             3 => (ByPriceAndTime::page, ListingShape::Ranked),
             4 => (ByProject::page, ListingShape::FixedOwner),
             5 => (ByProject::page, ListingShape::Id),

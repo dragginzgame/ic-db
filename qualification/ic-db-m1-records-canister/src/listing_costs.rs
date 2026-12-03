@@ -41,7 +41,7 @@ fn measured_listing(
     };
     let mut q = input
         .order_by(&[field, Document::ID])
-        .descending()
+        .reverse_order()
         .limit(20)
         .work_limit(work as usize)
         .test_output_limit(bytes as usize);
@@ -55,13 +55,20 @@ fn measured_listing(
         q = q.using_index("entry_id,score", &[1_u64.into()]);
     }
     let q = q.after(cursor.as_ref());
-    let page = q.fetch_as::<IdOnly>().map_err(|e| format!("{e:?}"))?;
+    let q = q.select_as::<IdOnly>();
+    let (rows, next, examined, fetched) = if shape == 2 {
+        let result = q.top(20).map_err(|e| format!("{e:?}"))?;
+        (result.rows, None, result.examined, result.fetched)
+    } else {
+        let page = q.fetch().map_err(|e| format!("{e:?}"))?;
+        (page.rows, page.next, page.examined, page.fetched)
+    };
 
     Ok((
-        page.rows.into_iter().map(|r| r.id).collect(),
-        page.next.map(|c| c.to_bytes()),
-        page.examined as u32,
-        page.fetched as u32,
+        rows.into_iter().map(|r| r.id).collect(),
+        next.map(|c| c.to_bytes()),
+        examined as u32,
+        fetched as u32,
         counter() - start,
     ))
 }

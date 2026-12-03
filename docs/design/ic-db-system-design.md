@@ -1563,6 +1563,20 @@ A Boolean filtered index stores the field and required value in its schema finge
 
 ## 5. Reads and query semantics
 
+A successful row page with no continuation has exhausted its matching results. An in-memory
+sort can supply one complete page. When a further distinct output position exceeds the
+page cap, it refuses with `TooManyRows`. Explicit `top(n)` retains ranked winners
+and reports their execution cost. Its result carries no continuation. Both operations
+use the same planner, comparator, DISTINCT identity and work bounds. The frozen
+[scalar paging regression](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/session/tests/cardinality_tiebreak/scalar_page_limits.rs)
+checks that resource bounds preserve continuation semantics. IC DB keeps bounded
+in-memory ranking available through a separate terminal.
+
+Named record projection uses `select_as::<R>()` before choosing a terminal.
+Retained aggregate operations and grouped result paging live on `query.retained()`.
+Store identity, revision checks, job checkpoints and cursor encoding follow their existing contracts.
+
+
 Key pages and count pages can consume index membership directly. Applicable predicates must be proven by the admitted traversal. A residual predicate requires owner validation. The explicit key terminal admits the same physical membership trust as covered counts, while ordinary projected reads continue checking each owner. Page counts own no retained state and bind a continuation to the query and terminal. Separate messages observe live data. This differs from the frozen predecessor’s metadata-only exact count, which required a complete cardinality proof. [Frozen exact count](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/session/query/exact_count.rs)
 
 Synchronous scalar extrema may stop at a proven ordered endpoint. A covered range, a required fixed-width operand and a matching physical order establish that the first validated row contains the winning value. Grouped and retained extrema keep their full reduction semantics.
@@ -2051,16 +2065,13 @@ checks IC DB's existing retained-slot generations and query binding; it does not
 copy the token MAC, SQL/frontend layers or claim equivalent retained-job support
 in IcyDB. See the [receipt](../../qualification/measurements.md#shared-retained-job-capacity-019).
 
-The product now provides `start_count`/`resume_count`,
-`start_count_distinct::<Record>`/`resume_count_distinct::<Record>`,
-`start_group_count_distinct::<KeyRecord, Record>`/`resume_group_count_distinct::<KeyRecord, Record>`,
-`start_sum::<Record>`/`resume_sum::<Record>` and
-`start_avg::<Record>`/`resume_avg::<Record>`, plus
-`start_min::<Record>`/`resume_min::<Record>` and
-`start_max::<Record>`/`resume_max::<Record>`, and
-`start_group_count::<KeyRecord>`/`resume_group_count::<KeyRecord>`,
-`start_group_sum::<KeyRecord, Record>`/`resume_group_sum::<KeyRecord, Record>` and
-`start_group_avg::<KeyRecord, Record>`/`resume_group_avg::<KeyRecord, Record>`.
+A query's `retained()` builder selects a count, numeric measure, extremum,
+grouped aggregate or DISTINCT enumeration. The typed operation owns its result
+shape and uses the same planner for creation and resumption. `start` captures
+the source revision. `resume` verifies the reconstructed operation and retry
+sequence against the checkpoint. Grouped and DISTINCT operations accept
+`page(size, after)` for completed output. Scalar operations expose only the
+job lifecycle. This API choice requires no change to the stored job or cursor.
 One `AggregateJobs` collection uses a
 separate host-governed allocation, leaving the row manifest and codec unchanged.
 Its versioned header admits the owned codec version and owns a fresh incarnation
@@ -2134,7 +2145,7 @@ expiry and cancellation use the shared lifecycle. Scalar value finalization and
 save are shared with sum/average. Synchronous and retained scalar value queries
 admit the encoded output size before decoding the caller's result record.
 
-`start_group_min::<KeyRecord, Record>`/`resume_group_min::<KeyRecord, Record>`
+`retained().group_min::<KeyRecord, Record>()`
 and matching maximum terminals extend the same winner contract to groups.
 Persist canonical key-record order, a presence tag and the present winner bytes;
 reconstruct both comparison keys on resume. The outer count records how many
@@ -2154,8 +2165,8 @@ comparison codec and completed-output selection as synchronous `group_count`.
 Their payload stores key-record bytes and counts in canonical comparison order;
 resume reconstructs and validates comparison keys, strict ordering and total count.
 No duplicate durable comparison keys or separate grouping executor are added.
-The retained `start_count_field`/`resume_count_field` and
-`start_group_count_field::<KeyRecord>`/`resume_group_count_field::<KeyRecord>`
+The `retained().count_field(field)` and
+`retained().group_count_field::<KeyRecord>(field)`
 terminals reuse synchronous presence admission and the same count checkpoint.
 They accept any stored top-level type and count present empty values; zero-count
 groups remain present. A field-count identity binds the field name even when
@@ -2225,7 +2236,7 @@ complete selected groups. Larger retained-state envelopes need separate evidence
 Retained grouped resume methods return `GroupPage { rows, next }` for row/field/
 DISTINCT counts, sums, averages and extrema. This deliberately replaces the earlier vector result;
 callers map `rows` while retaining `next`. Without a page request, the full selected
-result must fit as before. `.group_page(size, after)` is a resume-only modifier:
+result must fit as before. `.page(size, after)` is a resume-only modifier:
 page size 1–32 can vary, while `limit` continues to cap the
 entire selected result. Finalize all groups, filter and order before slicing; a
 hidden overflow still refuses. Empty input has empty rows and no continuation.
@@ -2934,7 +2945,7 @@ ordered Document title listing seek a literal prefix on `(published, title)`.
 The [two-page PocketIC comparison](../../qualification/measurements.md#ordered-document-prefix-listing-0234-worktree) checks candidate counts, tied titles and continuation cost.
 Both `db query` and `db aggregate` pass these filters to the fluent builder,
 including on each retained resume. Document queries project `title` and
-optional `note` through typed `fetch_as` records. The output-byte limit
+optional `note` through typed `select_as` records. The output-byte limit
 applies to the encoded projection.
 The installed-Wasm retained-count witness scans two candidates per call.
 Changing only the right field refuses with `InvalidJob`; that refusal and a
@@ -3245,7 +3256,7 @@ backing when a conjunction cursor resumes after a same-code upgrade.
 
 Primary-key order is the default. `using_index(name, prefix)` adds exact leading
 component constraints and uses the complete physical index order, including the
-primary-key suffix on nonunique indexes. `descending()` reverses that whole order.
+primary-key suffix on nonunique indexes. `reverse_order()` reverses that whole order.
 An admitted unique index also supplies a live order when the requested leading
 terms cover its varying components in index order and one direction. With those
 components equal there is at most one matching owner, so trailing requested
@@ -3267,7 +3278,7 @@ than silently losing matching rows. Prefix admission and complete-key bounds
 share the direct-read implementation.
 `order_by(&[...])` accepts 1–4 distinct ordered top-level fields and appends the
 primary key unless explicitly listed last. It prefers a complete ordered path;
-`descending` reverses every component together. Unknown/unorderable fields,
+`reverse_order` reverses every component together. Unknown/unorderable fields,
 duplicates and a nonfinal primary key refuse. With an explicit index the same
 order proof checks that requested path. Without `order_by`, existing primary or
 explicit-index semantics and cursor bindings remain unchanged.
@@ -3278,7 +3289,7 @@ priority than preceding fields. `order_asc(field)` and `order_desc(field)`
 append to the same order used by slice-based queries.
 `order_by(&[(field, SortDirection), ...])` replaces that field list with
 individual ascending/descending directions. An omitted primary key is appended
-ascending; `descending()` reverses all components. A physical index remains
+ascending; `reverse_order()` reverses all components. A physical index remains
 eligible only when every varying component agrees with the primary tie-breaker's
 direction. Equality-fixed fields may differ. Incompatible automatic paths use the
 same bounded complete sorter; explicit paths refuse. Existing all-ascending
@@ -3418,8 +3429,8 @@ Ordering cannot affect which single owner matches or whether a second exists.
 During a bounded sort, two retained results prove multiplicity even if later
 rows change their rank. For sorted DISTINCT the sorter counts distinct keys.
 When traversal supplies the requested order, the first validated output completes `first()` without allocating a continuation. Returning the first sorted value still requires proving the order.
-For a record projection, `first_as::<R>()` and `try_one_as::<R>()` apply the
-same cardinality rules to the output of `fetch_as::<R>()`. Byte limits apply
+For a record projection, `select_as::<R>().first()` and `select_as::<R>().try_one()` apply the
+same cardinality rules to the output of `select_as::<R>().fetch()`. Byte limits apply
 to the projected records. Inline scalar and tuple selections use the same probes
 through `.select(...).first()` and `.select(...).try_one()`. A match with an
 absent selected value returns `Some(None)`, while an exhausted miss returns `None`.
@@ -3530,7 +3541,7 @@ Without a proof of presence, the query must still count matching absent rows. Fr
 order for fixed secondary prefixes in `db/query/plan/planner/predicate/mod.rs`.
 
 **Bounded complete sorting.** If automatic path selection cannot supply
-the requested order, the scanner retains the best requested 1–32 matching rows.
+the requested order, `top(n)` retains the best 1–32 matching rows. For `fetch()`, the sorted result must fit a single page.
 Since 0.26.4 the sorter shares filtered input selection with scalar aggregates.
 It may traverse a secondary index whose bounds narrow the input and whose
 membership includes every possible match. The selector preserves primary-key
@@ -3540,9 +3551,7 @@ This follows the distinction between index access and materialized order in froz
 IcyDB `6d421e3`'s `materialized_sort_admission.rs`. IC DB's ordinary bounded
 sort accepts that combination. It checks all scanned rows and residual predicates,
 including records after the eventual output limit would have been filled.
-Observe input exhaustion before sorting; reaching the work bound refuses even
-when the last allowed candidate happens to be the final row. Never return a
-sorted input prefix as a globally ordered result. The installed
+A ranked result requires proof of input exhaustion. The final allowed candidate can complete the scan when the iterator is exhausted. Another candidate beyond the work bound returns `Limit`. The installed
 [ranked listing check](../../qualification/measurements.md#ranked-project-listing)
 exercises this boundary and compares time-ordered traversal, price-bounded
 complete sorting and equality-prefix complete sorting with SQLite. When the
@@ -3553,8 +3562,7 @@ including the unique primary tie-breaker. Use the existing component codec and
 projection spans, with a 4096-byte key cap and 128 KiB total retained key/output
 buffer capacity; the separate 32-retained-row cap also bounds container overhead. Full
 entity and projected output share this concrete collector, without generic
-execution specialization. After complete sorting, apply `limit` and then output
-byte admission; discarded rows do not consume response bytes. Any refusal drops
+execution specialization. A sorted `fetch()` refuses with `TooManyRows` when another output exceeds the page cap. For `top(n)`, only the winning rows consume response bytes. Any refusal drops
 the whole result. Return `next: None`; no cursor or explicit-index
 fallback is admitted. Retained first-occurrence DISTINCT requires a physical
 input order and cannot use this sort. Indexed live pages
@@ -3604,7 +3612,7 @@ projected field is fixed, matching rows form one class with an empty comparison
 key. An empty input still returns zero rows and a full scan is still required.
 Trailing fields only distinguish source rows with an equal projection. Encode
 the leading components alone and use that key for both equality and ordering.
-Skip duplicates and retain the best `limit` distinct tuples within 128 KiB.
+For `top(n)`, skip duplicates and retain the best `n` distinct tuples within 128 KiB.
 A discarded tuple cannot qualify later under another primary key. After input
 exhaustion, sort the retained tuples and enforce output bytes. A varying unprojected
 field before the complete projected prefix makes the order ambiguous and the
@@ -3634,7 +3642,7 @@ predicates borrow a bounded 16-slot field view and only returned rows become typ
 entities. This is transient borrowed data, not a persisted slot layout or a new
 universal owned value tree. Mutation inspection uses the same field decoder.
 
-`fetch_as::<R>()` now returns a `QueryPage<R>` using an existing `#[record]`
+`select_as::<R>().fetch()` now returns a `QueryPage<R>` using an existing `#[record]`
 declaration as the output shape. It matches 1–16 top-level fields by name and exact
 value shape, including optionality, declared bounds and complete transitive named
 definitions. Entity defaults, managed-time policies and reference enforcement do
@@ -3721,8 +3729,8 @@ and its tests at the same frozen revision. It does not copy global replay/window
 pagination, canonical universal values or hashing machinery. Existing comparison
 keys suffice for the admitted type surface; direct adjacent execution still needs
 no set. For scattered duplicates across more than one call, applications needing
-exact values in canonical key order can already use `start_group_count::<K>`,
-resume with `group_page`, and map completed rows to their keys. This path admits
+exact values in canonical key order can already use `retained().group_count::<K>().start(…)`,
+resume with `page`, and map completed rows to their keys. This path admits
 at most 32 keys within the retained frame and uses revision invalidation.
 Two bounded compositions cover some larger results. When a full scan fits one
 call, a single projected field can be enumerated in ascending value order by
@@ -3738,8 +3746,8 @@ from the same source revision of the same database incarnation; discard a mixed
 run. Each unindexed partition scans the source once. Frozen IcyDB’s projection
 facade at `6d421e3` replayed input and skipped emitted outputs for global DISTINCT.
 These explicit queries expose their scan costs and use existing predicates and jobs.
-For an unknown domain, `start_distinct::<K>` and `resume_distinct::<K>`
-scan scattered input once using the retained-job revision, sequence and expiry
+For an unknown domain, `retained().distinct::<K>()`
+scans scattered input once using the retained-job revision, sequence and expiry
 contract. The grouping table retains one projected record per canonical key.
 Lookup borrows the scanner's comparison buffer. Only a new group takes ownership
 of a fixed-length key, so its byte charge is identical during accumulation and
@@ -3750,7 +3758,7 @@ Its versioned job binding selects a checkpoint containing the one-byte
 tuple count and the record bytes for each tuple. The one-byte
 tuple count permits up to 255 keys; key, memory and 16 KiB whole-frame limits can
 refuse sooner. The scanner saves no per-key aggregate or frequency.
-After completion, `limit` selects up to 32 keys per page. Retained DISTINCT
+For DISTINCT, `.page(size, after)` selects 1–32 completed keys per call and defaults to 32 on the first page. Retained DISTINCT
 supports canonical ordering via `order_groups(Key)` (the default) or `order_groups(KeyDescending)`.
 Direction binds the job and determines the byte charge order for each page.
 Canonical DISTINCT paging walks the restored map in that direction once,
@@ -3883,7 +3891,7 @@ Synchronous grouped row, field and distinct counts use the same index-prefix sel
 All matching input is counted before `limit` selects the first completed groups.
 Synchronous output has no continuation; retained grouped terminals provide
 completed-output pagination under the job contract above. Input cursors, DISTINCT, explicit
-`order_by` and `descending` refuse rather than acquiring ambiguous aggregate
+`order_by` and `reverse_order` refuse rather than acquiring ambiguous aggregate
 meaning. Explicit index prefixes and ordinary row filters retain their meaning.
 When the last candidate uses the final unit of work, iterator exhaustion completes the
 synchronous aggregate. Another candidate returns `Limit` before its row or index
@@ -5697,7 +5705,7 @@ separate work; no blanket monomorphisation or application performance claim foll
 The retained reduction moves fluent predicate/clause/index/order construction onto
 the existing concrete `Request`; typed builders forward their operands. One private
 row-fetch boundary owns schema admission, planning, execution and request cleanup
-for both `fetch` and `fetch_as`. Only final result decoding remains entity/result
+for both `fetch` and `select_as`. Only final result decoding remains entity/result
 generic. Measured no-inline boundaries prevent re-expanding these loops per entity;
 no public dynamic frontend, callback executor, prepared handle, additional request
 representation or durable state is introduced. Operand conversion timing, limits,

@@ -1,5 +1,13 @@
 # IC DB changelog
 
+## [0.53.0] - Unreleased
+
+### ⚠️ Breaking
+
+- Sorted `fetch()` reports `TooManyRows` when matches exceed a nonresumable page. Use `top(n)` for ranked winners or an indexed order for cursor listings. The local console accepts `db query --top N`.
+- Choose named row projections with `select_as::<R>()` before the terminal and reverse the entire ordering with `reverse_order()`.
+- Retained jobs now select their operation before `start` or `resume`, for example `.retained().group_sum::<K, R>().start(…)`. Use `.page(size, after).resume(…)` for both grouped and DISTINCT results. Move DISTINCT response sizes from `limit` to `page`.
+
 ## [0.52.9] - 2026-12-03
 
 ### 🔄 Changed

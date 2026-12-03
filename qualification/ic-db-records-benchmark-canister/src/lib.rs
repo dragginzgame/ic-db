@@ -245,7 +245,7 @@ fn fluent_listing(
         }
         query = match mode {
             0 => query.order_by(&["id"]),
-            1 => query.order_by(&["id"]).descending(),
+            1 => query.order_by(&["id"]).reverse_order(),
             2 => query.order_by(&["category", "id"]),
             3 => query.order_by(&[
                 ("amount", SortDirection::Descending),
@@ -256,7 +256,13 @@ fn fluent_listing(
         #[cfg(feature = "query-matrix")]
         let query = query.work_limit(512);
 
-        Ok(query.fetch().unwrap().rows.iter().map(row).collect())
+        Ok(query
+            .top(limit as usize)
+            .unwrap()
+            .rows
+            .iter()
+            .map(row)
+            .collect())
     })
 }
 

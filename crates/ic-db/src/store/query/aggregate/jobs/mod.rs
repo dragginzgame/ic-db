@@ -1,8 +1,8 @@
 //! Retained aggregates: exact input revision, atomic progress, explicit retry.
 
 mod checkpoint;
-mod distinct;
-mod extrema;
+mod operation;
+pub use operation::{RetainedCount, RetainedGroups, RetainedValue};
 mod grouped;
 pub(super) mod pages;
 mod storage;
@@ -150,44 +150,6 @@ struct ResumePoint {
 }
 
 impl<E: Entity, M: Memory> Query<'_, E, M> {
-    /// Retain an exact count job without scanning input. Expiry must be after the
-    /// host-captured `now` and at most one hour later. No write freeze is acquired.
-    /// Reconstruct this fluent query on every advance; predicates/access path bind
-    /// the job, while the per-call work limit may change. Limit never truncates input.
-    /// # Errors
-    /// Ordinary count admission, invalid expiry, or all 16 retained slots occupied.
-    /// # Panics
-    /// Supplier mutation failures trap the enclosing message.
-    pub fn start_count(
-        self,
-        jobs: &mut AggregateJobs<M>,
-        now: Timestamp,
-        expires: Timestamp,
-    ) -> Result<JobHandle, Error> {
-        observe!(start, {
-            self.start_count_job(jobs, now, expires, CountInput::Rows)
-        })
-    }
-
-    /// Retain the count of present values in a named top-level field, of any stored
-    /// type. Empty values count; absent values do not. The field binds the job,
-    /// even for a required field. Uses `start_count`'s limits and expiry contract.
-    /// # Errors
-    /// Refuses unknown fields and ordinary count-job admission failures.
-    /// # Panics
-    /// Supplier mutation failures trap the enclosing message.
-    pub fn start_count_field(
-        self,
-        field: &str,
-        jobs: &mut AggregateJobs<M>,
-        now: Timestamp,
-        expires: Timestamp,
-    ) -> Result<JobHandle, Error> {
-        observe!(start, {
-            self.start_count_job(jobs, now, expires, CountInput::Field(field))
-        })
-    }
-
     fn start_count_job(
         self,
         jobs: &mut AggregateJobs<M>,
@@ -230,60 +192,6 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         Ok((reducer, expected))
     }
 
-    /// Advance count within `work_limit` (1..=512) and a 64 KiB source row/key budget.
-    /// A single larger candidate gets one advance to itself. Each job admits at most one million examined candidates. A budget
-    /// boundary returns Running if candidates remain. Exhausting the range can
-    /// complete the count on the last work unit. Index scans read each visited
-    /// owner and check that the stored row agrees with the index entry.
-    /// Supply zero first, then the last returned sequence. An older sequence only
-    /// reads saved progress; a future sequence refuses. Source changes invalidate
-    /// running jobs, including on retries; completed results keep their boundary.
-    /// # Errors
-    /// Refuses a foreign query/handle, future sequence, backward host time, resource
-    /// bounds or corruption without changing progress. No automatic restart.
-    /// # Panics
-    /// Supplier mutation failures trap the enclosing message.
-    pub fn resume_count(
-        self,
-        jobs: &mut AggregateJobs<M>,
-        handle: &JobHandle,
-        sequence: u64,
-        now: Timestamp,
-    ) -> Result<JobStep<u64>, Error> {
-        observe!(resume, {
-            self.resume_count_job(
-                jobs,
-                handle,
-                ResumePoint { sequence, now },
-                CountInput::Rows,
-            )
-        })
-    }
-
-    /// Advance the present-field count with `resume_count`'s bounds, revision,
-    /// retry and expiry rules. Empty/all-absent input completes with zero.
-    /// # Errors
-    /// Refuses changed fields, row-count jobs and ordinary count resume failures.
-    /// # Panics
-    /// Supplier mutation failures trap the enclosing message.
-    pub fn resume_count_field(
-        self,
-        field: &str,
-        jobs: &mut AggregateJobs<M>,
-        handle: &JobHandle,
-        sequence: u64,
-        now: Timestamp,
-    ) -> Result<JobStep<u64>, Error> {
-        observe!(resume, {
-            self.resume_count_job(
-                jobs,
-                handle,
-                ResumePoint { sequence, now },
-                CountInput::Field(field),
-            )
-        })
-    }
-
     fn resume_count_job(
         self,
         jobs: &mut AggregateJobs<M>,
@@ -300,89 +208,6 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
             |query, plan| query.retained_count_state(plan, input),
             |reducer, _| Ok((reducer.finish(false)?.into_count()?, 8)),
         )
-    }
-
-    /// Retain an integer, Decimal, Duration or finite float sum job with synchronous sum's exact result shape.
-    /// Same expiry, capacity and query-binding contract as [`Self::start_count`].
-    /// # Errors
-    /// Refuses unsupported sum shapes, query admission, expiry or occupied capacity.
-    /// # Panics
-    /// Supplier mutation failures trap the enclosing message.
-    pub fn start_sum<R: Value>(
-        self,
-        jobs: &mut AggregateJobs<M>,
-        now: Timestamp,
-        expires: Timestamp,
-    ) -> Result<JobHandle, Error> {
-        observe!(start, {
-            let admitted = self.numeric_plan::<R>(None, Operation::Sum)?;
-            self.start_value(jobs, now, expires, admitted)
-        })
-    }
-
-    /// Advance exact sum under count's work/retry/invalidation contract. Check the
-    /// declared result width only after all input completes, allowing signed
-    /// prefixes to cancel across messages. Empty/all-absent input completes as None.
-    /// # Errors
-    /// Count's refusals plus arithmetic overflow or completed-result byte limits.
-    /// A refused finalization preserves the previous checkpoint.
-    /// # Panics
-    /// Supplier mutation failures trap the enclosing message.
-    pub fn resume_sum<R: Value>(
-        self,
-        jobs: &mut AggregateJobs<M>,
-        handle: &JobHandle,
-        sequence: u64,
-        now: Timestamp,
-    ) -> Result<JobStep<Option<R>>, Error> {
-        observe!(resume, {
-            let admitted = self.numeric_plan::<R>(None, Operation::Sum)?;
-
-            self.resume_value(jobs, handle, ResumePoint { sequence, now }, admitted)
-        })
-    }
-
-    /// Retain a Duration, finite float or integer/Decimal average. R declares a matching Duration, float or Decimal result
-    /// with the source name and optionality. Decimal results declare scale 0–28.
-    /// Shares count/sum's expiry, capacity and revision contract. Average versus
-    /// sum and the result scale are bound to the job; they cannot change on resume.
-    /// # Errors
-    /// Refuses unsupported average shapes, query admission, expiry or occupied capacity.
-    /// # Panics
-    /// Supplier mutation failures trap the enclosing message.
-    pub fn start_avg<R: Value>(
-        self,
-        jobs: &mut AggregateJobs<M>,
-        now: Timestamp,
-        expires: Timestamp,
-    ) -> Result<JobHandle, Error> {
-        observe!(start, {
-            let admitted = self.numeric_plan::<R>(None, Operation::Average)?;
-            self.start_value(jobs, now, expires, admitted)
-        })
-    }
-
-    /// Advance average under count's bounded work/retry/invalidation contract.
-    /// Retain the exact total and present count across steps; divide and round once
-    /// at completion to the input float width or the declared Decimal scale, nearest with ties to even.
-    /// Empty/all-absent input completes as None. Never average rounded page means.
-    /// # Errors
-    /// Count's refusals plus arithmetic overflow or completed-result byte limits.
-    /// A refused finalization preserves the prior exact checkpoint; no scale fallback.
-    /// # Panics
-    /// Supplier mutation failures trap the enclosing message.
-    pub fn resume_avg<R: Value>(
-        self,
-        jobs: &mut AggregateJobs<M>,
-        handle: &JobHandle,
-        sequence: u64,
-        now: Timestamp,
-    ) -> Result<JobStep<Option<R>>, Error> {
-        observe!(resume, {
-            let admitted = self.numeric_plan::<R>(None, Operation::Average)?;
-
-            self.resume_value(jobs, handle, ResumePoint { sequence, now }, admitted)
-        })
     }
 
     fn start_value(

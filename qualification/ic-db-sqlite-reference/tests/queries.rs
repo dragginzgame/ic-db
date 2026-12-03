@@ -178,11 +178,11 @@ fn every_compound_cursor_returns_the_remaining_sqlite_order() {
                     q = q.using_index("lane,rank", &prefix);
                 }
                 if descending {
-                    q = q.descending();
+                    q = q.reverse_order();
                 }
                 q = q.after(after);
 
-                q.fetch_as::<Id>().unwrap()
+                q.select_as::<Id>().fetch().unwrap()
             };
             let mut boundaries = vec![(None, 0)];
             let mut saw_empty = false;
@@ -269,7 +269,7 @@ fn a_fixed_rank_seeks_the_matching_lane_and_rank() {
                     .limit(1)
                     .work_limit(1)
                     .after(after);
-                let page = q.fetch_as::<Id>().unwrap();
+                let page = q.select_as::<Id>().fetch().unwrap();
                 assert_eq!(page.examined, page.rows.len());
                 page
             });
@@ -291,7 +291,7 @@ fn a_fixed_rank_seeks_the_matching_lane_and_rank() {
                 .eq(Item::ID, u64::from(id))
                 .work_limit(1)
         };
-        let page = query().fetch_as::<Id>().unwrap();
+        let page = query().select_as::<Id>().fetch().unwrap();
         assert_eq!(page.examined, expected as usize);
         assert_eq!(page.rows.len(), expected as usize);
         assert!(page.next.is_none());
@@ -318,7 +318,8 @@ fn a_fixed_rank_seeks_the_matching_lane_and_rank() {
             ),
         ])
         .order_desc(Item::ID)
-        .fetch_as::<Id>()
+        .select_as::<Id>()
+        .fetch()
         .unwrap();
     let expected = sql
         .prepare(
@@ -363,7 +364,7 @@ fn integer_bounds_fix_one_lane_for_ordered_pages() {
                 .work_limit(1)
                 .limit(1)
                 .after(continuation);
-            q.fetch_as::<Id>().unwrap()
+            q.select_as::<Id>().fetch().unwrap()
         });
     }
     // An interval containing lanes 1 and 2 cannot deliver global rank order.
@@ -410,7 +411,7 @@ fn membership_intersections_and_exclusions_leave_one_lane_for_index_order() {
                     .limit(1)
                     .work_limit(1);
                 q = q.after(continuation);
-                q.fetch_as::<Id>().unwrap()
+                q.select_as::<Id>().fetch().unwrap()
             });
         }
     }
@@ -488,7 +489,7 @@ fn ranges_narrow_membership_for_ranked_pages() {
                 .limit(1)
                 .work_limit(1)
                 .after(after.as_ref());
-            let page = q.fetch_as::<Id>().unwrap();
+            let page = q.select_as::<Id>().fetch().unwrap();
             if expected.is_empty() {
                 assert_eq!(page.examined, 0);
             }
@@ -537,7 +538,8 @@ fn ranges_narrow_membership_for_ranked_pages() {
         .lt(Item::PRICE, high)
         .order_desc(Item::ID)
         .work_limit(1)
-        .fetch_as::<Id>()
+        .select_as::<Id>()
+        .fetch()
         .unwrap();
     assert_eq!(
         page.rows.iter().map(|row| row.id).collect::<Vec<_>>(),
@@ -579,7 +581,7 @@ fn sparse_price_order_ignores_an_impossible_or_alternative() {
             .limit(1)
             .work_limit(1);
             query = query.after(continuation);
-            query.fetch_as::<Id>().unwrap()
+            query.select_as::<Id>().fetch().unwrap()
         });
     }
     // Lane 2 contains an unpriced item. Its OR branch keeps the sparse path unsafe.
@@ -595,7 +597,8 @@ fn sparse_price_order_ignores_an_impossible_or_alternative() {
         .eq(Item::LANE, 2_u8)
         .filter_any(&clause)
         .order_asc(Item::PRICE)
-        .fetch_as::<Id>()
+        .select_as::<Id>()
+        .fetch()
         .unwrap();
     assert_eq!(
         page.rows.iter().map(|row| row.id).collect::<Vec<_>>(),
@@ -639,7 +642,7 @@ fn sparse_price_order_checks_both_operands_of_a_field_comparison() {
             .limit(1)
             .work_limit(1)
             .after(continuation);
-        q.fetch_as::<Id>().unwrap()
+        q.select_as::<Id>().fetch().unwrap()
     });
     let lane = [2_u8.into()];
     let hinted = || query().using_index("lane,price,id", &lane);
@@ -658,7 +661,8 @@ fn sparse_price_order_checks_both_operands_of_a_field_comparison() {
     let page = query()
         .eq(Item::LANE, 2_u8)
         .eq(Item::RANK, 1_u8)
-        .fetch_as::<Id>()
+        .select_as::<Id>()
+        .fetch()
         .unwrap();
     assert_eq!(
         page.rows.iter().map(|r| r.id).collect::<Vec<_>>(),
@@ -674,7 +678,6 @@ fn filtered_sort_finishes_only_after_its_complete_index_range() {
         db.query::<Item>()
             .eq(Item::LANE, 1_u8)
             .order_by(&[Item::VISIBLE, Item::ID])
-            .limit(1)
     };
     // ID 9 is visible; ID 10 sorts first. Both lie outside a two-row primary scan.
     let winner: u32 = sql
@@ -684,15 +687,14 @@ fn filtered_sort_finishes_only_after_its_complete_index_range() {
             |row| row.get(0),
         )
         .unwrap();
-    let page = query().work_limit(3).fetch_as::<Id>().unwrap();
+    let page = query().work_limit(3).select_as::<Id>().top(1).unwrap();
     assert_eq!(
         page.rows.iter().map(|row| row.id).collect::<Vec<_>>(),
         [u64::from(winner)]
     );
     assert_eq!((page.examined, page.fetched), (2, 2));
-    assert!(page.next.is_none());
     assert!(matches!(
-        query().work_limit(1).fetch_as::<Id>(),
+        query().work_limit(1).select_as::<Id>().top(1),
         Err(Error::Limit)
     ));
 }
@@ -787,7 +789,8 @@ fn complete_distinct_keeps_varying_components_of_a_partially_matching_index() {
     let page = query()
         .order_asc(Item::RANK)
         .distinct()
-        .fetch_as::<RankedPrice>()
+        .select_as::<RankedPrice>()
+        .fetch()
         .unwrap();
     let expected = sql
         .prepare(
@@ -904,7 +907,7 @@ fn equal_column_distinct_pages_match_sqlite_across_reopen_and_byte_retry() {
                     .work_limit(work)
                     .test_output_limit(bytes);
                 if descending {
-                    query = query.descending();
+                    query = query.reverse_order();
                 }
                 query = query.after(cursor.as_ref());
                 let page = query.select(|item| item.rank).fetch().unwrap();
@@ -967,10 +970,10 @@ fn ordered_distinct_matches_first_qualifying_occurrences_in_sqlite() {
                 .eq(Item::LANE, 0_u8)
                 .eq(Item::VISIBLE, true)
                 .order_by(&[Item::RANK, Item::ID]);
-            if descending { q.descending() } else { q }
+            if descending { q.reverse_order() } else { q }
         };
         let cents = |row: Price| row.price.map(|p| p.coefficient_at_scale(2).unwrap());
-        let page = query().distinct().fetch_as::<Price>().unwrap();
+        let page = query().distinct().select_as::<Price>().fetch().unwrap();
         assert!(page.next.is_none());
         assert_eq!(
             page.rows.into_iter().map(cents).collect::<Vec<_>>(),
@@ -979,7 +982,9 @@ fn ordered_distinct_matches_first_qualifying_occurrences_in_sqlite() {
 
         let retained = || query().order_groups(GroupOrder::FirstOccurrence);
         let handle = retained()
-            .start_distinct::<Price>(&mut jobs, now, Timestamp::from_millis(100))
+            .retained()
+            .distinct::<Price>()
+            .start(&mut jobs, now, Timestamp::from_millis(100))
             .unwrap();
         let mut cursor = None;
         let mut sequence = 0;
@@ -987,8 +992,10 @@ fn ordered_distinct_matches_first_qualifying_occurrences_in_sqlite() {
         for _ in 0..32 {
             let step = retained()
                 .work_limit(1)
-                .limit(1)
-                .resume_distinct::<Price>(&mut jobs, &handle, sequence, now, cursor.as_ref())
+                .retained()
+                .distinct::<Price>()
+                .page(1, cursor.as_ref())
+                .resume(&mut jobs, &handle, sequence, now)
                 .unwrap();
             sequence = step.sequence;
             match step.outcome {
@@ -1072,7 +1079,9 @@ fn grouped_decimal_averages_agree_across_reopen_and_work_limits() {
         let mut jobs = AggregateJobs::open(host.open_memory(&jobs_key).unwrap()).unwrap();
         let handle = open(&host)
             .query::<Item>()
-            .start_group_avg::<Lane, Price>(&mut jobs, now, Timestamp::from_millis(100))
+            .retained()
+            .group_avg::<Lane, Price>()
+            .start(&mut jobs, now, Timestamp::from_millis(100))
             .unwrap();
         drop(jobs);
         let mut sequence = 0;
@@ -1082,7 +1091,9 @@ fn grouped_decimal_averages_agree_across_reopen_and_work_limits() {
             let step = open(&host)
                 .query::<Item>()
                 .work_limit(work)
-                .resume_group_avg::<Lane, Price>(&mut jobs, &handle, sequence, now)
+                .retained()
+                .group_avg::<Lane, Price>()
+                .resume(&mut jobs, &handle, sequence, now)
                 .unwrap();
             sequence = step.sequence;
 
@@ -1182,11 +1193,9 @@ fn top_lanes_by_distinct_visible_offers_match_sqlite_across_checkpoints() {
     .unwrap();
     let now = Timestamp::from_millis(0);
     let handle = query()
-        .start_group_count_distinct::<Lane, RankedPrice>(
-            &mut jobs,
-            now,
-            Timestamp::from_millis(100),
-        )
+        .retained()
+        .group_count_distinct::<Lane, RankedPrice>()
+        .start(&mut jobs, now, Timestamp::from_millis(100))
         .unwrap();
     let mut cursor = None;
     let mut sequence = 0;
@@ -1195,8 +1204,10 @@ fn top_lanes_by_distinct_visible_offers_match_sqlite_across_checkpoints() {
     loop {
         let step = query()
             .work_limit(7)
-            .group_page(1, cursor.as_ref())
-            .resume_group_count_distinct::<Lane, RankedPrice>(&mut jobs, &handle, sequence, now)
+            .retained()
+            .group_count_distinct::<Lane, RankedPrice>()
+            .page(1, cursor.as_ref())
+            .resume(&mut jobs, &handle, sequence, now)
             .unwrap();
         assert!((examined..=examined + 7).contains(&step.examined));
         sequence = step.sequence;
@@ -1353,16 +1364,16 @@ fn ranked_group_summaries_match_sqlite_in_one_call_and_across_pages() {
                     expected
                 );
                 let handle = query()
-                    .start_group_summary::<Lane, Price, Price>(
-                        &mut jobs,
-                        now,
-                        Timestamp::from_millis(100),
-                    )
+                    .retained()
+                    .group_summary::<Lane, Price, Price>()
+                    .start(&mut jobs, now, Timestamp::from_millis(100))
                     .unwrap();
                 if filtered {
                     assert!(matches!(
                         build(SummaryMeasure::Sum)
-                            .resume_group_summary::<Lane, Price, Price>(&mut jobs, &handle, 0, now),
+                            .retained()
+                            .group_summary::<Lane, Price, Price>()
+                            .resume(&mut jobs, &handle, 0, now),
                         Err(ic_db::Error::InvalidJob)
                     ));
                 }
@@ -1372,10 +1383,10 @@ fn ranked_group_summaries_match_sqlite_in_one_call_and_across_pages() {
                 for _ in 0..16 {
                     let step = query()
                         .work_limit(3)
-                        .group_page(1, cursor.as_ref())
-                        .resume_group_summary::<Lane, Price, Price>(
-                            &mut jobs, &handle, sequence, now,
-                        )
+                        .retained()
+                        .group_summary::<Lane, Price, Price>()
+                        .page(1, cursor.as_ref())
+                        .resume(&mut jobs, &handle, sequence, now)
                         .unwrap();
                     sequence = step.sequence;
                     match step.outcome {
@@ -1444,7 +1455,9 @@ fn summary_alternatives_match_sqlite_and_bind_retained_clause_boundaries() {
     .unwrap();
     let now = Timestamp::from_millis(0);
     let handle = query()
-        .start_group_summary::<Lane, Price, Price>(&mut jobs, now, Timestamp::from_millis(100))
+        .retained()
+        .group_summary::<Lane, Price, Price>()
+        .start(&mut jobs, now, Timestamp::from_millis(100))
         .unwrap();
     // Same measures, comparisons and operands, but three AND clauses.
     let mut changed = db.query::<Item>();
@@ -1454,11 +1467,15 @@ fn summary_alternatives_match_sqlite_and_bind_retained_clause_boundaries() {
     assert!(matches!(
         changed
             .filter_summary(Count, Comparison::Le, 2_u64)
-            .resume_group_summary::<Lane, Price, Price>(&mut jobs, &handle, 0, now),
+            .retained()
+            .group_summary::<Lane, Price, Price>()
+            .resume(&mut jobs, &handle, 0, now),
         Err(ic_db::Error::InvalidJob)
     ));
     let step = query()
-        .resume_group_summary::<Lane, Price, Price>(&mut jobs, &handle, 0, now)
+        .retained()
+        .group_summary::<Lane, Price, Price>()
+        .resume(&mut jobs, &handle, 0, now)
         .unwrap();
     let JobOutcome::Complete(page) = step.outcome else {
         panic!("expected complete groups")
@@ -1523,7 +1540,9 @@ fn moving_a_row_between_groups_preserves_completed_summary_pages_only() {
         db.query::<Item>()
             .order_groups(order)
             .limit(2)
-            .start_group_summary::<Lane, Price, Price>(jobs, now, Timestamp::from_millis(100))
+            .retained()
+            .group_summary::<Lane, Price, Price>()
+            .start(jobs, now, Timestamp::from_millis(100))
             .unwrap()
     };
     let completed = start(&mut jobs);
@@ -1533,7 +1552,9 @@ fn moving_a_row_between_groups_preserves_completed_summary_pages_only() {
         .order_groups(order)
         .limit(2)
         .work_limit(1)
-        .resume_group_summary::<Lane, Price, Price>(&mut jobs, &running, 0, now)
+        .retained()
+        .group_summary::<Lane, Price, Price>()
+        .resume(&mut jobs, &running, 0, now)
         .unwrap();
     assert!(matches!(progress.outcome, JobOutcome::Running));
 
@@ -1542,8 +1563,10 @@ fn moving_a_row_between_groups_preserves_completed_summary_pages_only() {
         .query::<Item>()
         .order_groups(order)
         .limit(2)
-        .group_page(1, None)
-        .resume_group_summary::<Lane, Price, Price>(&mut jobs, &completed, 0, now)
+        .retained()
+        .group_summary::<Lane, Price, Price>()
+        .page(1, None)
+        .resume(&mut jobs, &completed, 0, now)
         .unwrap();
     let JobOutcome::Complete(page) = first.outcome else {
         panic!("expected completed summary")
@@ -1569,15 +1592,19 @@ fn moving_a_row_between_groups_preserves_completed_summary_pages_only() {
         .query::<Item>()
         .order_groups(order)
         .limit(2)
-        .resume_group_summary::<Lane, Price, Price>(&mut jobs, &running, progress.sequence, now)
+        .retained()
+        .group_summary::<Lane, Price, Price>()
+        .resume(&mut jobs, &running, progress.sequence, now)
         .unwrap();
     assert!(matches!(invalidated.outcome, JobOutcome::Invalidated));
     let rest = db
         .query::<Item>()
         .order_groups(order)
         .limit(2)
-        .group_page(2, Some(&cursor))
-        .resume_group_summary::<Lane, Price, Price>(&mut jobs, &completed, first.sequence, now)
+        .retained()
+        .group_summary::<Lane, Price, Price>()
+        .page(2, Some(&cursor))
+        .resume(&mut jobs, &completed, first.sequence, now)
         .unwrap();
     let JobOutcome::Complete(page) = rest.outcome else {
         panic!("expected remaining groups")

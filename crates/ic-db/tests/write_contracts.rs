@@ -262,7 +262,7 @@ fn projection_and_replacement_use_the_highest_field_bit() {
     let mut row = session.insert_input(Wide::insert().id(1).z(9)).unwrap();
     row.z = 12;
     session.replace(&row).unwrap();
-    let page = session.query::<Wide>().fetch_as::<Last>().unwrap();
+    let page = session.query::<Wide>().select_as::<Last>().fetch().unwrap();
     assert_eq!(page.rows, vec![Last { z: 12 }]);
 }
 

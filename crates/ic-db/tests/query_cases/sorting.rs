@@ -71,8 +71,8 @@ fn decimal_sort_and_distinct_agree_with_integer_cents_and_grouping() {
                 .query::<DecimalSale>()
                 .order_by(&[("price", if price_desc { Desc } else { Asc })])
                 .distinct()
-                .limit(limit)
-                .fetch_as::<OptionalPrice>()
+                .select_as::<OptionalPrice>()
+                .top(limit)
                 .unwrap();
             assert_eq!(
                 page.rows
@@ -82,7 +82,6 @@ fn decimal_sort_and_distinct_agree_with_integer_cents_and_grouping() {
                 expected.iter().take(limit).copied().collect::<Vec<_>>()
             );
             assert_eq!(page.examined, cents.len());
-            assert!(page.next.is_none());
         }
     }
     let mut counts = std::collections::BTreeMap::new();
@@ -141,19 +140,21 @@ fn complete_sort_matches_full_oracle_before_limit_and_projection() {
                     .limit(limit);
 
                 if descending {
-                    query.descending()
+                    query.reverse_order()
                 } else {
                     query
                 }
             };
-            let page = query().fetch().unwrap();
+            if limit < 6 {
+                assert!(matches!(query().fetch(), Err(Error::TooManyRows)));
+            }
+            let page = query().top(limit).unwrap();
             assert_eq!(
                 ids(&page.rows),
                 expected.iter().map(|r| r.id).collect::<Vec<_>>()
             );
-            assert!(page.next.is_none());
             assert_eq!((page.examined, page.fetched), (6, 6));
-            let projected = query().fetch_as::<Summary>().unwrap();
+            let projected = query().select_as::<Summary>().top(limit).unwrap();
             assert_eq!(
                 projected
                     .rows
@@ -166,7 +167,6 @@ fn complete_sort_matches_full_oracle_before_limit_and_projection() {
                     .collect::<Vec<_>>()
             );
             assert_eq!(projected.output_bytes, expected.len() * 16);
-            assert!(projected.next.is_none());
         }
     }
     // Sparse optional indexes cannot omit absent matches; sort the complete primary scan.
@@ -175,7 +175,8 @@ fn complete_sort_matches_full_oracle_before_limit_and_projection() {
     let page = db
         .query::<Entry>()
         .order_by(&["maybe"])
-        .fetch_as::<Summary>()
+        .select_as::<Summary>()
+        .fetch()
         .unwrap();
     assert_eq!(
         page.rows.iter().map(|r| r.id).collect::<Vec<_>>(),
@@ -186,10 +187,10 @@ fn complete_sort_matches_full_oracle_before_limit_and_projection() {
     assert_eq!(
         db.query::<Entry>()
             .order_by(&["amount", "category"])
-            .descending()
-            .limit(1)
+            .reverse_order()
             .test_output_limit(16)
-            .fetch_as::<Summary>()
+            .select_as::<Summary>()
+            .top(1)
             .unwrap()
             .rows[0]
             .id,
@@ -198,17 +199,17 @@ fn complete_sort_matches_full_oracle_before_limit_and_projection() {
     assert!(matches!(
         db.query::<Entry>()
             .order_by(&["amount", "category"])
-            .limit(1)
             .test_output_limit(15)
-            .fetch_as::<Summary>(),
+            .select_as::<Summary>()
+            .top(1),
         Err(Error::RowTooLarge)
     ));
     assert!(matches!(
         db.query::<Entry>()
             .order_by(&["amount", "category"])
-            .limit(2)
             .test_output_limit(16)
-            .fetch_as::<Summary>(),
+            .select_as::<Summary>()
+            .top(2),
         Err(Error::Limit)
     ));
     // Even when the best result is already seen, work exhaustion cannot return a prefix.
@@ -216,9 +217,8 @@ fn complete_sort_matches_full_oracle_before_limit_and_projection() {
         assert!(matches!(
             db.query::<Entry>()
                 .order_by(&["amount", "category"])
-                .limit(1)
                 .work_limit(work)
-                .fetch(),
+                .top(1),
             Err(Error::Limit)
         ));
     }
@@ -234,7 +234,8 @@ fn complete_sort_matches_full_oracle_before_limit_and_projection() {
         db.query::<Entry>()
             .order_by(&["amount", "category"])
             .distinct()
-            .fetch_as::<Summary>()
+            .select_as::<Summary>()
+            .fetch()
             .unwrap()
             .rows
             .len(),
@@ -295,12 +296,12 @@ fn bounded_selection_matches_full_sort_at_the_work_envelope() {
                     .limit(limit)
                     .work_limit(512);
                 if reverse {
-                    query = query.descending();
+                    query = query.reverse_order();
                 }
                 if distinct {
                     query = query.distinct();
                 }
-                let page = query.fetch_as::<Summary>().unwrap();
+                let page = query.select_as::<Summary>().top(limit).unwrap();
                 assert_eq!(
                     page.rows.iter().map(|r| r.id).collect::<Vec<_>>(),
                     expected
@@ -310,16 +311,14 @@ fn bounded_selection_matches_full_sort_at_the_work_envelope() {
                         .collect::<Vec<_>>()
                 );
                 assert_eq!((page.examined, page.fetched), (512, 512));
-                assert!(page.next.is_none());
             }
         }
     }
     assert!(matches!(
         db.query::<Entry>()
             .order_by(&[("category", Asc), ("amount", Desc)])
-            .limit(1)
             .work_limit(511)
-            .fetch(),
+            .top(1),
         Err(Error::Limit)
     ));
     assert_eq!(*backing.borrow(), before);
@@ -329,9 +328,8 @@ fn bounded_selection_matches_full_sort_at_the_work_envelope() {
     assert!(matches!(
         db.query::<Entry>()
             .order_by(&[("category", Asc), ("amount", Desc)])
-            .limit(1)
             .work_limit(512)
-            .fetch(),
+            .top(1),
         Err(Error::Limit)
     ));
 }
@@ -403,9 +401,8 @@ fn sorted_distinct_can_seek_after_the_last_projected_value() {
                 Some(None) => query.filter_present(SortRow::LABEL),
                 None => query,
             };
-            let page = query.fetch_as::<LabelOnly>().unwrap();
+            let page = query.select_as::<LabelOnly>().top(page_size).unwrap();
             assert_eq!(page.examined, 128);
-            assert!(page.next.is_none());
             let finished = page.rows.len() < page_size;
             output.extend(page.rows.into_iter().map(|r| r.label));
             if finished {
@@ -453,7 +450,7 @@ fn complete_sort_uses_exact_text_keys_and_bounds_retained_buffers() {
     for descending in [false, true] {
         let query = db.query::<SortRow>().order_by(&["label"]);
         let query = if descending {
-            query.descending()
+            query.reverse_order()
         } else {
             query
         };
@@ -499,7 +496,8 @@ fn complete_sort_uses_exact_text_keys_and_bounds_retained_buffers() {
         .query::<SortRow>()
         .order_by(&[("label", Desc)])
         .distinct()
-        .fetch_as::<LabelOnly>()
+        .select_as::<LabelOnly>()
+        .fetch()
         .unwrap();
     assert_eq!(
         page.rows
@@ -519,7 +517,11 @@ fn complete_sort_uses_exact_text_keys_and_bounds_retained_buffers() {
             .order_asc(SortRow::PAYLOAD)
             .order_desc(SortRow::LABEL)
     };
-    let labels = sorted().distinct().fetch_as::<LabelOnly>().unwrap();
+    let labels = sorted()
+        .distinct()
+        .select_as::<LabelOnly>()
+        .fetch()
+        .unwrap();
     assert_eq!(
         labels
             .rows
@@ -600,7 +602,7 @@ fn complete_sort_uses_exact_text_keys_and_bounds_retained_buffers() {
     db.commit(batch).unwrap();
     let before = backing.borrow().clone();
     assert!(matches!(
-        db.query::<SortRow>().order_by(&["label"]).limit(1).fetch(),
+        db.query::<SortRow>().order_by(&["label"]).top(1),
         Err(Error::Limit)
     ));
     assert_eq!(*backing.borrow(), before);
@@ -623,9 +625,8 @@ fn complete_sort_uses_exact_text_keys_and_bounds_retained_buffers() {
         db.query::<SortRow>()
             .filter("id", C::Ge, 21_u64)
             .order_by(&["label"])
-            .descending()
-            .limit(1)
-            .fetch()
+            .reverse_order()
+            .top(1)
             .unwrap()
             .rows[0]
             .id,
@@ -634,8 +635,7 @@ fn complete_sort_uses_exact_text_keys_and_bounds_retained_buffers() {
     assert_eq!(
         db.query::<SortRow>()
             .order_by(&["label"])
-            .limit(1)
-            .fetch()
+            .top(1)
             .unwrap()
             .rows[0]
             .id,
@@ -673,21 +673,24 @@ fn mixed_directions_sort_complete_results_and_retain_proven_live_paths() {
                 .order_by(&[("category", Asc), ("amount", Desc)])
                 .limit(3);
 
-            if reverse { query.descending() } else { query }
+            if reverse {
+                query.reverse_order()
+            } else {
+                query
+            }
         };
-        let page = query().fetch().unwrap();
+        let page = query().top(3).unwrap();
         assert_eq!(
             ids(&page.rows),
             expected.iter().take(3).map(|r| r.id).collect::<Vec<_>>()
         );
         assert_eq!(page.examined, 8);
-        assert!(page.next.is_none());
-        let page = query().fetch_as::<Summary>().unwrap();
+        let page = query().select_as::<Summary>().top(3).unwrap();
         assert_eq!(
             page.rows.iter().map(|r| r.id).collect::<Vec<_>>(),
             expected.iter().take(3).map(|r| r.id).collect::<Vec<_>>()
         );
-        assert!(matches!(query().work_limit(7).fetch(), Err(Error::Limit)));
+        assert!(matches!(query().work_limit(7).top(3), Err(Error::Limit)));
         assert!(matches!(
             query().using_index("category,amount,id", &[]).fetch(),
             Err(Error::InvalidQuery)
@@ -722,7 +725,11 @@ fn mixed_directions_sort_complete_results_and_retain_proven_live_paths() {
             .order_by(&order)
             .limit(2)
             .test_output_limit(16);
-        let page = query.after(cursor.as_ref()).fetch_as::<Summary>().unwrap();
+        let page = query
+            .after(cursor.as_ref())
+            .select_as::<Summary>()
+            .fetch()
+            .unwrap();
         seen.extend(page.rows.iter().map(|r| r.id));
         cursor = page.next;
         if cursor.is_none() {
@@ -754,7 +761,7 @@ fn mixed_directions_sort_complete_results_and_retain_proven_live_paths() {
         ids(&db
             .query::<Entry>()
             .order_by(&[("id", Desc)])
-            .descending()
+            .reverse_order()
             .limit(1)
             .fetch()
             .unwrap()
@@ -833,9 +840,14 @@ fn sorted_distinct_selects_complete_tuples_before_limit_within_sort_bounds() {
                 .order_by(&[("amount", Desc), ("category", Asc)])
                 .distinct()
                 .limit(limit);
-            let page = if reverse { query.descending() } else { query }
-                .fetch_as::<CategoryAmount>()
-                .unwrap();
+            let page = if reverse {
+                query.reverse_order()
+            } else {
+                query
+            }
+            .select_as::<CategoryAmount>()
+            .top(limit)
+            .unwrap();
             assert_eq!(
                 page.rows
                     .iter()
@@ -843,7 +855,6 @@ fn sorted_distinct_selects_complete_tuples_before_limit_within_sort_bounds() {
                     .collect::<Vec<_>>(),
                 expected.iter().take(limit).copied().collect::<Vec<_>>()
             );
-            assert!(page.next.is_none());
             assert_eq!(
                 (page.examined, page.fetched, page.output_bytes),
                 (8, 8, expected.len().min(limit) * 9)
@@ -856,25 +867,28 @@ fn sorted_distinct_selects_complete_tuples_before_limit_within_sort_bounds() {
             .distinct()
     };
     assert!(matches!(
-        query().work_limit(7).fetch_as::<CategoryAmount>(),
+        query().work_limit(7).select_as::<CategoryAmount>().fetch(),
         Err(Error::Limit)
     ));
     assert!(matches!(
-        query().test_output_limit(8).fetch_as::<CategoryAmount>(),
+        query()
+            .test_output_limit(8)
+            .select_as::<CategoryAmount>()
+            .fetch(),
         Err(Error::RowTooLarge)
     ));
     assert!(matches!(
         query()
-            .limit(2)
             .test_output_limit(9)
-            .fetch_as::<CategoryAmount>(),
+            .select_as::<CategoryAmount>()
+            .top(2),
         Err(Error::Limit)
     ));
     assert_eq!(
         query()
-            .limit(1)
             .test_output_limit(9)
-            .fetch_as::<CategoryAmount>()
+            .select_as::<CategoryAmount>()
+            .top(1)
             .unwrap()
             .rows
             .len(),
@@ -885,14 +899,16 @@ fn sorted_distinct_selects_complete_tuples_before_limit_within_sort_bounds() {
         db.query::<Entry>()
             .order_by(&[("amount", Desc)])
             .distinct()
-            .fetch_as::<CategoryAmount>(),
+            .select_as::<CategoryAmount>()
+            .fetch(),
         Err(Error::InvalidQuery)
     ));
     let tuples = db
         .query::<Entry>()
         .order_by(&["amount", "category", "id"])
         .distinct()
-        .fetch_as::<CategoryAmount>()
+        .select_as::<CategoryAmount>()
+        .fetch()
         .unwrap();
     assert_eq!(
         tuples
@@ -909,7 +925,8 @@ fn sorted_distinct_selects_complete_tuples_before_limit_within_sort_bounds() {
     };
     assert_eq!(
         amounts()
-            .fetch_as::<super::AmountOnly>()
+            .select_as::<super::AmountOnly>()
+            .fetch()
             .unwrap()
             .rows
             .iter()
@@ -919,9 +936,9 @@ fn sorted_distinct_selects_complete_tuples_before_limit_within_sort_bounds() {
     );
     assert_eq!(
         amounts()
-            .descending()
-            .limit(1)
-            .fetch_as::<super::AmountOnly>()
+            .reverse_order()
+            .select_as::<super::AmountOnly>()
+            .top(1)
             .unwrap()
             .rows[0]
             .amount,
@@ -931,7 +948,8 @@ fn sorted_distinct_selects_complete_tuples_before_limit_within_sort_bounds() {
         db.query::<Entry>()
             .order_by(&[("category", Asc), ("amount", Desc)])
             .distinct()
-            .fetch_as::<super::AmountOnly>(),
+            .select_as::<super::AmountOnly>()
+            .fetch(),
         Err(Error::InvalidQuery)
     ));
     // A mandatory literal equality removes category from the varying tuple.
@@ -939,7 +957,8 @@ fn sorted_distinct_selects_complete_tuples_before_limit_within_sort_bounds() {
     let tuples = fixed()
         .order_by(&[("amount", Desc)])
         .distinct()
-        .fetch_as::<CategoryAmount>()
+        .select_as::<CategoryAmount>()
+        .fetch()
         .unwrap();
     assert_eq!(
         tuples
@@ -952,7 +971,8 @@ fn sorted_distinct_selects_complete_tuples_before_limit_within_sort_bounds() {
     let amounts = fixed()
         .order_by(&[("category", Asc), ("amount", Desc)])
         .distinct()
-        .fetch_as::<super::AmountOnly>()
+        .select_as::<super::AmountOnly>()
+        .fetch()
         .unwrap();
     assert_eq!(
         amounts.rows.iter().map(|r| r.amount).collect::<Vec<_>>(),
@@ -964,7 +984,8 @@ fn sorted_distinct_selects_complete_tuples_before_limit_within_sort_bounds() {
             .filter("category", C::Eq, category)
             .order_by(&[("amount", Desc)])
             .distinct()
-            .fetch_as::<super::CategoryOnly>()
+            .select_as::<super::CategoryOnly>()
+            .fetch()
             .unwrap();
         assert_eq!(
             page.rows.iter().map(|r| r.category).collect::<Vec<_>>(),
@@ -978,12 +999,13 @@ fn sorted_distinct_selects_complete_tuples_before_limit_within_sort_bounds() {
             .filter_any(&[("category", C::Eq, 0_u8), ("category", C::Eq, 1_u8)])
             .order_by(&[("amount", Desc)])
             .distinct()
-            .fetch_as::<CategoryAmount>(),
+            .select_as::<CategoryAmount>()
+            .fetch(),
         Err(Error::InvalidQuery)
     ));
     let cursor = db.query::<Entry>().limit(1).fetch().unwrap().next.unwrap();
     assert!(matches!(
-        query().after(&cursor).fetch_as::<CategoryAmount>(),
+        query().after(&cursor).select_as::<CategoryAmount>().fetch(),
         Err(Error::InvalidQuery)
     ));
     assert_eq!(*backing.borrow(), before);
@@ -1001,12 +1023,11 @@ fn sorted_distinct_selects_complete_tuples_before_limit_within_sort_bounds() {
         .query::<Entry>()
         .order_by(&[("amount", Desc), ("category", Asc)])
         .distinct()
-        .limit(1)
-        .fetch_as::<CategoryAmount>()
+        .select_as::<CategoryAmount>()
+        .top(1)
         .unwrap();
     assert_eq!(page.examined, 33);
     assert_eq!((page.rows[0].category, page.rows[0].amount), (0, 20));
-    assert!(page.next.is_none());
     assert_eq!(*backing.borrow(), before);
 }
 
@@ -1043,9 +1064,14 @@ fn sorted_distinct_selects_best_tuples_across_the_complete_input() {
                 .limit(limit)
                 .test_output_limit(limit * 9)
                 .work_limit(129);
-            let page = if reverse { query.descending() } else { query }
-                .fetch_as::<CategoryAmount>()
-                .unwrap();
+            let page = if reverse {
+                query.reverse_order()
+            } else {
+                query
+            }
+            .select_as::<CategoryAmount>()
+            .top(limit)
+            .unwrap();
             let expected: Vec<_> = (0..64)
                 .map(|n| if reverse { n } else { 63 - n })
                 .take(limit)
@@ -1062,16 +1088,15 @@ fn sorted_distinct_selects_best_tuples_across_the_complete_input() {
                 (page.examined, page.fetched, page.output_bytes),
                 (128, 128, limit * 9)
             );
-            assert!(page.next.is_none());
         }
     }
     assert!(matches!(
         db.query::<Entry>()
             .order_by(&[("amount", Desc), ("category", Asc)])
             .distinct()
-            .limit(1)
             .work_limit(127)
-            .fetch_as::<CategoryAmount>(),
+            .select_as::<CategoryAmount>()
+            .top(1),
         Err(Error::Limit)
     ));
     assert_eq!(*backing.borrow(), before);
@@ -1086,9 +1111,9 @@ fn sorted_distinct_selects_best_tuples_across_the_complete_input() {
         .query::<Entry>()
         .order_by(&[("amount", Desc), ("category", Asc)])
         .distinct()
-        .limit(1)
         .work_limit(129)
-        .fetch_as::<CategoryAmount>()
+        .select_as::<CategoryAmount>()
+        .top(1)
         .unwrap();
     assert_eq!(page.rows.len(), 1);
     assert_eq!((page.rows[0].category, page.rows[0].amount), (0, 64));

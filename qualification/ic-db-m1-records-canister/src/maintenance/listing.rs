@@ -163,7 +163,11 @@ fn listing_page<E: Entity<Key = u64>>(
     after: Option<&[u8]>,
 ) -> Result<Page, Error> {
     let cursor = crate::queries::decode_cursor(after)?;
-    let page = query.descending().limit(2).after(cursor.as_ref()).fetch()?;
+    let page = query
+        .reverse_order()
+        .limit(2)
+        .after(cursor.as_ref())
+        .fetch()?;
 
     Ok((
         page.rows.iter().map(Entity::key).collect(),

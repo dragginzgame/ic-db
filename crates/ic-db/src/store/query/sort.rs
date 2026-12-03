@@ -75,19 +75,25 @@ impl<'a> Collection<'a> {
                 row.key.as_ref().cmp(key.as_slice())
             }
         };
-        let candidates = if self.rows.len() == self.request.rows {
+        let full = self.rows.len() == self.request.rows;
+        let candidates = if full {
             let (worst, better) = self.rows.split_last().ok_or(Error::InvalidQuery)?;
-            if !compare(worst).is_gt() {
-                return Ok(());
+            match compare(worst) {
+                std::cmp::Ordering::Equal => return Ok(()),
+                std::cmp::Ordering::Less if self.request.goal == super::RowGoal::Page => {
+                    return Err(Error::TooManyRows);
+                }
+                std::cmp::Ordering::Less => return Ok(()),
+                std::cmp::Ordering::Greater => better,
             }
-            better
         } else {
             self.rows.as_slice()
         };
         let position = match candidates.binary_search_by(compare) {
-            // Full row keys include the primary tie-breaker. Equal projected
-            // keys in sorted DISTINCT already have a representative.
             Ok(_) => return Ok(()),
+            Err(_) if full && self.request.goal == super::RowGoal::Page => {
+                return Err(Error::TooManyRows);
+            }
             Err(position) => position,
         };
         if self.prefix_len.is_some() {

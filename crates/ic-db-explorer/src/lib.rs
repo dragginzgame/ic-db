@@ -89,30 +89,45 @@ async fn schema(
     .into_response())
 }
 
+#[derive(clap::Parser)]
+#[command(about = "Browse or export the compiled store schemas")]
+struct CatalogArgs {
+    /// Serve the catalog without opening a browser.
+    #[arg(long, conflicts_with = "json")]
+    no_open: bool,
+    /// Write the schema catalog to standard output.
+    #[arg(long)]
+    json: bool,
+}
+
 /// Run a host example with each canister label paired with its `CompiledCanister::STORES`.
 /// Opens a browser by default. `--no-open` prints the URL; `--json` exports the catalog.
 /// # Errors
 /// Returns invalid roster, command-line, serialization or local server errors.
 pub fn show(canisters: &[(&str, &[CompiledStore])]) -> Result<(), Box<dyn Error>> {
-    let stores = catalog(canisters)?;
-    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
-    let mode = match &args[..] {
-        [] => "browser",
-        [flag] if flag == "--no-open" => "serve",
-        [flag] if flag == "--json" => {
-            #[derive(Serialize)]
-            struct Catalog {
-                version: u32,
-                stores: Stores,
-            }
-            serde_json::to_writer_pretty(
-                std::io::stdout().lock(),
-                &Catalog { version: 1, stores },
-            )?;
-            println!();
+    let args = match <CatalogArgs as clap::Parser>::try_parse() {
+        Ok(args) => args,
+        Err(help) if !help.use_stderr() => {
+            help.print()?;
             return Ok(());
         }
-        _ => return Err("expected --no-open, --json or no arguments".into()),
+        Err(error) => return Err(error.into()),
+    };
+    let stores = catalog(canisters)?;
+    if args.json {
+        #[derive(Serialize)]
+        struct Catalog {
+            version: u32,
+            stores: Stores,
+        }
+        serde_json::to_writer_pretty(std::io::stdout().lock(), &Catalog { version: 1, stores })?;
+        println!();
+        return Ok(());
+    }
+    let mode = if args.no_open {
+        server::Mode::Serve
+    } else {
+        server::Mode::Browser
     };
     tokio::runtime::Runtime::new()?.block_on(async {
         let routes = Router::new()

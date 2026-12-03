@@ -6,7 +6,7 @@ fn retained_count_expires_at_its_deadline() {
     crate::initialize(());
     let selection = crate::transport::RetainedSelection {
         entity: "Entry".into(),
-        select: "count".into(),
+        select: "count".parse().unwrap(),
         entity_filters: Default::default(),
         limit: 32,
         group_bounds: Default::default(),

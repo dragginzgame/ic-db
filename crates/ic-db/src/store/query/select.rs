@@ -1,7 +1,8 @@
 //! Typed column selection at the boundary of the shared projection executor.
 
-use super::{Decoder, Entity, Error, Memory, Query, QueryPage, RowGoal, fetch_rows};
-use crate::codec::FieldSpan;
+use super::{Decoder, Entity, Error, Memory, Query, QueryPage, RowGoal, TopRows, fetch_rows};
+use super::{Projection, decode_record};
+use crate::{Value, codec::FieldSpan};
 use std::marker::PhantomData;
 
 /// A column of entity `E` whose stored value decodes to `T`.
@@ -43,6 +44,19 @@ pub trait SelectColumns: Entity {
 
 mod sealed {
     pub trait Sealed {}
+
+    pub trait PageShape<E: super::Entity> {
+        type Output;
+        fn fetch<M: super::Memory>(
+            &self,
+            query: super::Query<'_, E, M>,
+        ) -> Result<super::QueryPage<Self::Output>, super::Error>;
+        #[cfg(feature = "explain")]
+        fn explain<'a, M: super::Memory>(
+            &self,
+            query: &super::Query<'a, E, M>,
+        ) -> Result<super::super::explain::QueryPlan<'a>, super::Error>;
+    }
 }
 
 /// A single selected column or a tuple of two to four columns from one entity.
@@ -99,6 +113,42 @@ tuple_selection!(0 A a, 1 B b);
 tuple_selection!(0 A a, 1 B b, 2 C c);
 tuple_selection!(0 A a, 1 B b, 2 C c, 3 D d);
 
+/// Named record result selected by `select_as`.
+pub struct NamedRecord<R>(PhantomData<R>);
+
+impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
+    /// Select a named record whose field names and definitions match the entity.
+    #[must_use]
+    pub fn select_as<R: Value>(self) -> SelectedQuery<'a, E, M, NamedRecord<R>> {
+        SelectedQuery {
+            query: self,
+            selection: NamedRecord(PhantomData),
+        }
+    }
+}
+
+impl<E: Entity, R: Value> sealed::PageShape<E> for NamedRecord<R> {
+    type Output = R;
+    fn fetch<M: Memory>(&self, query: Query<'_, E, M>) -> Result<QueryPage<R>, Error> {
+        fetch_rows(
+            &query.db,
+            E::SCHEMA,
+            query.request,
+            Some(Projection::Record(R::definition())),
+        )?
+        .page
+        .decode_rows(decode_record)
+    }
+
+    #[cfg(feature = "explain")]
+    fn explain<'a, M: Memory>(
+        &self,
+        query: &Query<'a, E, M>,
+    ) -> Result<super::explain::QueryPlan<'a>, Error> {
+        query.explain_page(Some(Projection::Record(R::definition())))
+    }
+}
+
 /// A bounded query with its result columns selected.
 pub struct SelectedQuery<'a, E, M: Memory, S> {
     query: Query<'a, E, M>,
@@ -120,22 +170,29 @@ impl<'a, E: SelectColumns, M: Memory> Query<'a, E, M> {
     }
 }
 
-impl<'a, E: Entity, M: Memory, S: Selection<E>> SelectedQuery<'a, E, M, S> {
+impl<'a, E: Entity, M: Memory, S: sealed::PageShape<E>> SelectedQuery<'a, E, M, S> {
     /// Explain the selected page, including its projection and cursor admission.
     /// # Errors
     /// Returns the same planning errors as [`Self::fetch`].
     #[cfg(feature = "explain")]
     pub fn explain(&self) -> Result<super::explain::QueryPlan<'a>, Error> {
-        let positions = self.selection.positions();
-        self.query
-            .explain_page(Some(super::Projection::Columns(positions.as_ref())))
+        self.selection.explain(&self.query)
     }
 
     /// Fetch the selected values with ordinary query bounds and continuation.
     /// # Errors
     /// Repeated columns refuse. Ordinary query, projection and cursor errors apply.
     pub fn fetch(self) -> Result<QueryPage<S::Output>, Error> {
-        observe!(query, { selected_page(self.query, &self.selection) })
+        observe!(query, { self.selection.fetch(self.query) })
+    }
+
+    /// Return the first 1..=32 winners in query order, including an in-memory sort when needed.
+    /// # Errors
+    /// Refuses a cursor or invalid count. Inconclusive work or byte exhaustion returns an error.
+    pub fn top(self, n: usize) -> Result<TopRows<S::Output>, Error> {
+        self.query
+            .top_page(n, |query| self.selection.fetch(query))
+            .map(QueryPage::into_top)
     }
 
     /// Collect the complete column projection within the row, work and encoded-byte budgets.
@@ -144,7 +201,7 @@ impl<'a, E: Entity, M: Memory, S: Selection<E>> SelectedQuery<'a, E, M, S> {
     pub fn collect_bounded(self, max_rows: usize) -> Result<Vec<S::Output>, Error> {
         self.query
             .terminal_page(RowGoal::Complete(max_rows), |query| {
-                selected_page(query, &self.selection)
+                self.selection.fetch(query)
             })
             .map(|page| page.rows)
     }
@@ -155,9 +212,7 @@ impl<'a, E: Entity, M: Memory, S: Selection<E>> SelectedQuery<'a, E, M, S> {
     /// Ordinary selection and query errors apply.
     pub fn first(self) -> Result<Option<S::Output>, Error> {
         self.query
-            .terminal_page(RowGoal::First, |query| {
-                selected_page(query, &self.selection)
-            })
+            .terminal_page(RowGoal::First, |query| self.selection.fetch(query))
             .map(|mut page| page.rows.pop())
     }
 
@@ -167,7 +222,7 @@ impl<'a, E: Entity, M: Memory, S: Selection<E>> SelectedQuery<'a, E, M, S> {
     /// `Limit`. A continuation is refused. Ordinary selection and query errors apply.
     pub fn try_one(self) -> Result<Option<S::Output>, Error> {
         self.query
-            .terminal_page(RowGoal::Only, |query| selected_page(query, &self.selection))
+            .terminal_page(RowGoal::Only, |query| self.selection.fetch(query))
             .map(|mut page| page.rows.pop())
     }
 }
@@ -200,21 +255,33 @@ impl<E: Entity, M: Memory, T> SelectedQuery<'_, E, M, Column<E, T>> {
     }
 }
 
-fn selected_page<E: Entity, M: Memory, S: Selection<E>>(
-    query: Query<'_, E, M>,
-    selection: &S,
-) -> Result<QueryPage<S::Output>, Error> {
-    let positions = selection.positions();
-    let positions = positions.as_ref();
-    let raw = fetch_rows(
-        &query.db,
-        E::SCHEMA,
-        query.request,
-        Some(super::Projection::Columns(positions)),
-    )?
-    .page;
-    let mut slots = [0, 1, 2, 3];
-    let order = &mut slots[..positions.len()];
-    order.sort_unstable_by_key(|&index| positions[index]);
-    raw.decode_rows(|bytes| super::decode_exact(bytes, |reader| selection.decode(reader, order)))
+impl<E: Entity, S: Selection<E>> sealed::PageShape<E> for S {
+    type Output = S::Output;
+    #[cfg(feature = "explain")]
+    fn explain<'a, M: Memory>(
+        &self,
+        query: &Query<'a, E, M>,
+    ) -> Result<super::explain::QueryPlan<'a>, Error> {
+        let positions = self.positions();
+        query.explain_page(Some(super::Projection::Columns(positions.as_ref())))
+    }
+
+    fn fetch<M: Memory>(&self, query: Query<'_, E, M>) -> Result<QueryPage<S::Output>, Error> {
+        let selection = self;
+        let positions = selection.positions();
+        let positions = positions.as_ref();
+        let raw = fetch_rows(
+            &query.db,
+            E::SCHEMA,
+            query.request,
+            Some(super::Projection::Columns(positions)),
+        )?
+        .page;
+        let mut slots = [0, 1, 2, 3];
+        let order = &mut slots[..positions.len()];
+        order.sort_unstable_by_key(|&index| positions[index]);
+        raw.decode_rows(|bytes| {
+            super::decode_exact(bytes, |reader| selection.decode(reader, order))
+        })
+    }
 }

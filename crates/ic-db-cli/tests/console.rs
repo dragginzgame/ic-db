@@ -410,7 +410,7 @@ fn console_inspects_and_queries() {
     assert!(distinct.contains("Next cursor: none"));
     let sorted = run_console(
         &binary,
-        "query Entry --order-by amount --desc --limit 2 --select id,amount\nquit\n",
+        "query Entry --order-by amount --desc --top 2 --select id,amount\nquit\n",
     );
     assert_eq!(
         result_table_rows(&sorted),
@@ -419,7 +419,7 @@ fn console_inspects_and_queries() {
     assert!(sorted.contains("Next cursor: none"));
     let sorted = run_console(
         &binary,
-        "query Entry --order-by category:asc,amount:desc --limit 3 --select id,amount\nquit\n",
+        "query Entry --order-by category:asc,amount:desc --top 3 --select id,amount\nquit\n",
     );
     assert_eq!(
         result_table_rows(&sorted),

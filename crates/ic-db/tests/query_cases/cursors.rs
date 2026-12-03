@@ -19,13 +19,13 @@ fn secondary_ranges_intersect_valid_cursors_outside_the_selected_value_classes()
     for descending in [false, true] {
         let mut q = query().limit(1);
         if descending {
-            q = q.descending();
+            q = q.reverse_order();
         }
         let target = q.fetch().unwrap().next.unwrap().to_bytes();
         for after_range in [false, true] {
             let mut donor = db.query::<TextRow>().using_index("text,id", &[]).limit(1);
             if after_range {
-                donor = donor.descending();
+                donor = donor.reverse_order();
             }
             let donor = donor.fetch().unwrap().next.unwrap().to_bytes();
             for inclusive in [false, true] {
@@ -37,7 +37,7 @@ fn secondary_ranges_intersect_valid_cursors_outside_the_selected_value_classes()
                 let cursor = QueryCursor::from_bytes(&bytes).unwrap();
                 let mut q = query().after(&cursor);
                 if descending {
-                    q = q.descending();
+                    q = q.reverse_order();
                 }
                 let page = q.fetch().unwrap();
                 let mut expected: Vec<_> = input
@@ -78,7 +78,7 @@ fn primary_range_pages_clamp_cursors_and_retry_byte_limited_rows() {
         for _ in 0..5 {
             let mut q = query().work_limit(1);
             if descending {
-                q = q.descending();
+                q = q.reverse_order();
             }
             q = q.after(cursor.as_ref());
             let page = q.fetch().unwrap();
@@ -110,7 +110,7 @@ fn primary_range_pages_clamp_cursors_and_retry_byte_limited_rows() {
         );
         let mut q = query().test_output_limit(row(1).encode().unwrap().len());
         if descending {
-            q = q.descending();
+            q = q.reverse_order();
         }
         let first = q.fetch().unwrap();
         assert_eq!(first.rows.len(), 1);
@@ -118,7 +118,7 @@ fn primary_range_pages_clamp_cursors_and_retry_byte_limited_rows() {
         assert_eq!(cursor.to_bytes()[1], 1, "retry the unreturned candidate");
         let mut q = query().after(&cursor);
         if descending {
-            q = q.descending();
+            q = q.reverse_order();
         }
         let rest = q.fetch().unwrap();
         let mut actual = ids(&first.rows);
@@ -143,7 +143,7 @@ fn primary_range_pages_clamp_cursors_and_retry_byte_limited_rows() {
                 let cursor = QueryCursor::from_bytes(&bytes).unwrap();
                 let mut q = query().after(&cursor);
                 if descending {
-                    q = q.descending();
+                    q = q.reverse_order();
                 }
                 let page = q.fetch().unwrap();
                 let count = if (position == 0) != descending { 4 } else { 0 };
@@ -171,7 +171,7 @@ fn sparse_index_pages_progress_in_both_directions() {
                 .limit(2)
                 .work_limit(1);
             if descending {
-                query = query.descending();
+                query = query.reverse_order();
             }
             query = query.after(cursor.as_ref());
             let page = query.fetch().unwrap();
@@ -244,7 +244,7 @@ fn sparse_index_pages_progress_in_both_directions() {
         ids(&db
             .query::<Entry>()
             .using_index("category", &[1_u8.into()])
-            .descending()
+            .reverse_order()
             .fetch()
             .unwrap()
             .rows),
@@ -288,7 +288,7 @@ fn output_budget_retries_the_matching_candidate_without_skipping_it() {
     assert!(none.next.is_none());
     let first = db
         .query::<Entry>()
-        .descending()
+        .reverse_order()
         .test_output_limit(size * 2 - 1)
         .fetch()
         .unwrap();
@@ -296,7 +296,7 @@ fn output_budget_retries_the_matching_candidate_without_skipping_it() {
     assert_eq!(
         ids(&db
             .query::<Entry>()
-            .descending()
+            .reverse_order()
             .after(first.next.as_ref().unwrap())
             .fetch()
             .unwrap()
@@ -311,7 +311,7 @@ fn admission_and_cursors_refuse_before_data_access() {
     let db = create(&runtime, 3);
     let cursor = db.query::<Entry>().limit(1).fetch().unwrap().next.unwrap();
     assert!(matches!(
-        db.query::<Entry>().descending().after(&cursor).fetch(),
+        db.query::<Entry>().reverse_order().after(&cursor).fetch(),
         Err(Error::InvalidCursor)
     ));
     assert!(matches!(

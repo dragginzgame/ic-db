@@ -114,11 +114,10 @@ fn ic_read(db: &Database, case: Read) -> ResultSet {
                     },
                     c,
                 )
-                .filter("amount", Comparison::Ge, v)
-                .limit(n);
+                .filter("amount", Comparison::Ge, v);
             let q = match m {
                 0 => q.order_by(&["id"]),
-                1 => q.order_by(&["id"]).descending(),
+                1 => q.order_by(&["id"]).reverse_order(),
                 2 => q.order_by(&["category", "id"]),
                 3 => q.order_by(&[
                     ("amount", SortDirection::Descending),
@@ -126,7 +125,7 @@ fn ic_read(db: &Database, case: Read) -> ResultSet {
                 ]),
                 _ => unreachable!(),
             };
-            rows(q.fetch().unwrap().rows)
+            rows(q.top(n).unwrap().rows)
         }
         Read::Group(m, c, v) => {
             let q = q
@@ -363,12 +362,12 @@ fn compound_equality_lookup() {
                     q = q.filter("id", Comparison::Ge, minimum);
                 }
                 if ordered {
-                    q = q.order_by(&["id"]).descending();
+                    q = q.order_by(&["id"]).reverse_order();
                 }
                 q.work_limit(1)
             };
             assert_eq!(query().first().unwrap().map(|row| row.id), expected);
-            let projected = query().fetch_as::<RouteId>().unwrap();
+            let projected = query().select_as::<RouteId>().fetch().unwrap();
             assert_eq!(
                 projected.rows.iter().map(|row| row.id).collect::<Vec<_>>(),
                 expected.into_iter().collect::<Vec<_>>()
@@ -398,7 +397,7 @@ fn compound_equality_lookup() {
             if let Some(cursor) = &after {
                 query = query.after(cursor);
             }
-            let page = query.fetch_as::<RouteSubject>().unwrap();
+            let page = query.select_as::<RouteSubject>().fetch().unwrap();
             assert!(page.examined <= 1 && page.rows.len() <= 1);
             if page.rows.is_empty() && page.next.is_some() {
                 empty_continued += 1;

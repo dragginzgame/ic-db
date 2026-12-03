@@ -14,6 +14,17 @@ pub(super) fn operate<E: Entity<Key = u64>>(
     // same entity result/transport type and already reachable row executor.
     // Use distinct terminal call sites; do not force executor sharing by first
     // returning one Query from the match and fetching only once in the fixture.
+    #[cfg(feature = "fluent-shapes")]
+    if mode == 14 {
+        let winners = query.order_by(&["amount"]).reverse_order().top(2).unwrap();
+        return (
+            None,
+            winners.rows.iter().map(project).collect(),
+            vec![],
+            db.revision::<E>().unwrap(),
+            db.schema().entities().len() as u8,
+        );
+    }
     let page = match mode {
         10 => query
             .filter("amount", C::Ge, input.2)
@@ -35,10 +46,8 @@ pub(super) fn operate<E: Entity<Key = u64>>(
         13 => query
             .filter("amount", C::Ge, input.2)
             .order_by(&["id"])
-            .descending()
+            .reverse_order()
             .fetch(),
-        #[cfg(feature = "fluent-shapes")]
-        14 => query.order_by(&["amount"]).descending().fetch(),
         #[cfg(feature = "fluent-shapes")]
         15 => query
             .filter("category", C::Eq, input.1)

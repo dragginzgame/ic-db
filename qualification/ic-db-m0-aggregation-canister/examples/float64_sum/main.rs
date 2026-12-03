@@ -154,10 +154,16 @@ fn start_job<R: Value>(grouped: bool, average: bool) -> Vec<u8> {
     let now = Timestamp::from_millis(0);
     let expires = Timestamp::from_millis(100);
     match (grouped, average) {
-        (true, true) => q.start_group_avg::<Label, R>(&mut jobs, now, expires),
-        (false, true) => q.start_avg::<R>(&mut jobs, now, expires),
-        (true, false) => q.start_group_sum::<Label, R>(&mut jobs, now, expires),
-        (false, false) => q.start_sum::<R>(&mut jobs, now, expires),
+        (true, true) => q
+            .retained()
+            .group_avg::<Label, R>()
+            .start(&mut jobs, now, expires),
+        (false, true) => q.retained().avg::<R>().start(&mut jobs, now, expires),
+        (true, false) => q
+            .retained()
+            .group_sum::<Label, R>()
+            .start(&mut jobs, now, expires),
+        (false, false) => q.retained().sum::<R>().start(&mut jobs, now, expires),
     }
     .unwrap()
     .to_bytes()
@@ -210,9 +216,13 @@ fn advance_job<R: Value>(
     let now = Timestamp::from_millis(1);
     let step = if grouped {
         let s = if average {
-            q.resume_group_avg::<Label, R>(&mut jobs, &handle, sequence, now)
+            q.retained()
+                .group_avg::<Label, R>()
+                .resume(&mut jobs, &handle, sequence, now)
         } else {
-            q.resume_group_sum::<Label, R>(&mut jobs, &handle, sequence, now)
+            q.retained()
+                .group_sum::<Label, R>()
+                .resume(&mut jobs, &handle, sequence, now)
         }
         .map_err(|e| format!("{e:?}"))?;
         (
@@ -232,9 +242,13 @@ fn advance_job<R: Value>(
         )
     } else {
         let s = if average {
-            q.resume_avg::<R>(&mut jobs, &handle, sequence, now)
+            q.retained()
+                .avg::<R>()
+                .resume(&mut jobs, &handle, sequence, now)
         } else {
-            q.resume_sum::<R>(&mut jobs, &handle, sequence, now)
+            q.retained()
+                .sum::<R>()
+                .resume(&mut jobs, &handle, sequence, now)
         }
         .map_err(|e| format!("{e:?}"))?;
         (
@@ -277,7 +291,9 @@ fn ranked_summary(db: &Database, limit: u8) -> ic_db::Query<'_, Sample> {
 fn start_summary(limit: u8) -> Vec<u8> {
     let (db, mut jobs) = stores();
     ranked_summary(&db, limit)
-        .start_group_summary::<Label, Reading, Reading>(
+        .retained()
+        .group_summary::<Label, Reading, Reading>()
+        .start(
             &mut jobs,
             Timestamp::from_millis(0),
             Timestamp::from_millis(100),
@@ -313,8 +329,10 @@ fn advance_summary(
         .map_err(|e| format!("{e:?}"))?;
     let step = ranked_summary(&db, limit)
         .work_limit(usize::from(work))
-        .group_page(usize::from(page_size), cursor.as_ref())
-        .resume_group_summary::<Label, Reading, Reading>(
+        .retained()
+        .group_summary::<Label, Reading, Reading>()
+        .page(usize::from(page_size), cursor.as_ref())
+        .resume(
             &mut jobs,
             &JobHandle::from_bytes(&handle).map_err(|e| format!("{e:?}"))?,
             sequence,

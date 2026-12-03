@@ -33,29 +33,74 @@ fn job_start((operation, now, expires, fault): (u8, i64, i64, u64)) -> Result<Ve
     let query = query(&db, operation);
     faults::arm_job_write(fault);
     let result = match operation {
-        1 => query.start_sum::<Amount>(&mut jobs, now, expires),
-        2 => query.start_avg::<AverageAmount>(&mut jobs, now, expires),
-        0 | 18..=21 => query.start_count(&mut jobs, now, expires),
-        3 | 14 | 15 => query.start_group_count::<Category>(&mut jobs, now, expires),
-        4 => query.start_group_sum::<Category, Amount>(&mut jobs, now, expires),
-        5 => query.start_group_avg::<Category, AverageAmount>(&mut jobs, now, expires),
+        1 => query
+            .retained()
+            .sum::<Amount>()
+            .start(&mut jobs, now, expires),
+        2 => query
+            .retained()
+            .avg::<AverageAmount>()
+            .start(&mut jobs, now, expires),
+        0 | 18..=21 => query.retained().count().start(&mut jobs, now, expires),
+        3 | 14 | 15 => query
+            .retained()
+            .group_count::<Category>()
+            .start(&mut jobs, now, expires),
+        4 => query
+            .retained()
+            .group_sum::<Category, Amount>()
+            .start(&mut jobs, now, expires),
+        5 => query
+            .retained()
+            .group_avg::<Category, AverageAmount>()
+            .start(&mut jobs, now, expires),
         6 => db
             .query::<Document>()
-            .start_count_field("note", &mut jobs, now, expires),
+            .retained()
+            .count_field("note")
+            .start(&mut jobs, now, expires),
         7 => db
             .query::<Document>()
-            .start_group_count_field::<EntryId>("note", &mut jobs, now, expires),
-        8 => query.start_count_distinct::<Category>(&mut jobs, now, expires),
-        9 => query.start_group_count_distinct::<Category, Category>(&mut jobs, now, expires),
-        16 | 22 => query.start_group_count_distinct::<Category, Amount>(&mut jobs, now, expires),
-        17 => query.start_group_count_distinct::<Category, IdAmount>(&mut jobs, now, expires),
-        10 => query.start_min::<Amount>(&mut jobs, now, expires),
-        11 => query.start_max::<Amount>(&mut jobs, now, expires),
-        12 => query.start_group_min::<Category, Amount>(&mut jobs, now, expires),
-        13 => query.start_group_max::<Category, Amount>(&mut jobs, now, expires),
+            .retained()
+            .group_count_field::<EntryId>("note")
+            .start(&mut jobs, now, expires),
+        8 => query
+            .retained()
+            .count_distinct::<Category>()
+            .start(&mut jobs, now, expires),
+        9 => query
+            .retained()
+            .group_count_distinct::<Category, Category>()
+            .start(&mut jobs, now, expires),
+        16 | 22 => query
+            .retained()
+            .group_count_distinct::<Category, Amount>()
+            .start(&mut jobs, now, expires),
+        17 => query
+            .retained()
+            .group_count_distinct::<Category, IdAmount>()
+            .start(&mut jobs, now, expires),
+        10 => query
+            .retained()
+            .min::<Amount>()
+            .start(&mut jobs, now, expires),
+        11 => query
+            .retained()
+            .max::<Amount>()
+            .start(&mut jobs, now, expires),
+        12 => query
+            .retained()
+            .group_min::<Category, Amount>()
+            .start(&mut jobs, now, expires),
+        13 => query
+            .retained()
+            .group_max::<Category, Amount>()
+            .start(&mut jobs, now, expires),
         23 => db
             .query::<TimeRow>()
-            .start_group_summary::<ObservationTime, Elapsed, Elapsed>(&mut jobs, now, expires),
+            .retained()
+            .group_summary::<ObservationTime, Elapsed, Elapsed>()
+            .start(&mut jobs, now, expires),
         _ => Err(ic_db::Error::InvalidQuery),
     };
     faults::finish_job_write();
@@ -90,25 +135,39 @@ fn job_advance(
     faults::arm_job_write(fault);
     let result = match operation {
         1 => query
-            .resume_sum::<Amount>(&mut jobs, &handle, sequence, now)
+            .retained()
+            .sum::<Amount>()
+            .resume(&mut jobs, &handle, sequence, now)
             .map(|s| progress(s, |value| value.map(|r| r.amount.to_string()))),
         2 => query
-            .resume_avg::<AverageAmount>(&mut jobs, &handle, sequence, now)
+            .retained()
+            .avg::<AverageAmount>()
+            .resume(&mut jobs, &handle, sequence, now)
             .map(|s| progress(s, |value| value.map(|r| r.amount.to_string()))),
         10 => query
-            .resume_min::<Amount>(&mut jobs, &handle, sequence, now)
+            .retained()
+            .min::<Amount>()
+            .resume(&mut jobs, &handle, sequence, now)
             .map(|s| progress(s, |value| value.map(|r| r.amount.to_string()))),
         11 => query
-            .resume_max::<Amount>(&mut jobs, &handle, sequence, now)
+            .retained()
+            .max::<Amount>()
+            .resume(&mut jobs, &handle, sequence, now)
             .map(|s| progress(s, |value| value.map(|r| r.amount.to_string()))),
         0 | 18..=21 => query
-            .resume_count(&mut jobs, &handle, sequence, now)
+            .retained()
+            .count()
+            .resume(&mut jobs, &handle, sequence, now)
             .map(|s| progress(s, |n| Some(n.to_string()))),
         3 | 14 | 15 => query
-            .resume_group_count::<Category>(&mut jobs, &handle, sequence, now)
+            .retained()
+            .group_count::<Category>()
+            .resume(&mut jobs, &handle, sequence, now)
             .map(category_counts),
         4 => query
-            .resume_group_sum::<Category, Amount>(&mut jobs, &handle, sequence, now)
+            .retained()
+            .group_sum::<Category, Amount>()
+            .resume(&mut jobs, &handle, sequence, now)
             .map(|s| {
                 progress(s, |rows| {
                     Some(
@@ -123,7 +182,9 @@ fn job_advance(
                 })
             }),
         5 => query
-            .resume_group_avg::<Category, AverageAmount>(&mut jobs, &handle, sequence, now)
+            .retained()
+            .group_avg::<Category, AverageAmount>()
+            .resume(&mut jobs, &handle, sequence, now)
             .map(|s| {
                 progress(s, |rows| {
                     Some(
@@ -140,12 +201,16 @@ fn job_advance(
         6 => db
             .query::<Document>()
             .work_limit(work as usize)
-            .resume_count_field("note", &mut jobs, &handle, sequence, now)
+            .retained()
+            .count_field("note")
+            .resume(&mut jobs, &handle, sequence, now)
             .map(|s| progress(s, |count| Some(count.to_string()))),
         7 => db
             .query::<Document>()
             .work_limit(work as usize)
-            .resume_group_count_field::<EntryId>("note", &mut jobs, &handle, sequence, now)
+            .retained()
+            .group_count_field::<EntryId>("note")
+            .resume(&mut jobs, &handle, sequence, now)
             .map(|s| {
                 progress(s, |rows| {
                     Some(
@@ -158,26 +223,33 @@ fn job_advance(
                 })
             }),
         8 => query
-            .resume_count_distinct::<Category>(&mut jobs, &handle, sequence, now)
+            .retained()
+            .count_distinct::<Category>()
+            .resume(&mut jobs, &handle, sequence, now)
             .map(|s| progress(s, |count| Some(count.to_string()))),
         9 | 16 | 17 | 22 => (if operation == 9 {
-            query.resume_group_count_distinct::<Category, Category>(
-                &mut jobs, &handle, sequence, now,
-            )
+            query
+                .retained()
+                .group_count_distinct::<Category, Category>()
+                .resume(&mut jobs, &handle, sequence, now)
         } else if matches!(operation, 16 | 22) {
-            query.resume_group_count_distinct::<Category, Amount>(&mut jobs, &handle, sequence, now)
+            query
+                .retained()
+                .group_count_distinct::<Category, Amount>()
+                .resume(&mut jobs, &handle, sequence, now)
         } else {
-            query.resume_group_count_distinct::<Category, IdAmount>(
-                &mut jobs, &handle, sequence, now,
-            )
+            query
+                .retained()
+                .group_count_distinct::<Category, IdAmount>()
+                .resume(&mut jobs, &handle, sequence, now)
         })
         .map(category_counts),
         23 => db
             .query::<TimeRow>()
             .work_limit(work as usize)
-            .resume_group_summary::<ObservationTime, Elapsed, Elapsed>(
-                &mut jobs, &handle, sequence, now,
-            )
+            .retained()
+            .group_summary::<ObservationTime, Elapsed, Elapsed>()
+            .resume(&mut jobs, &handle, sequence, now)
             .map(|step| {
                 progress(step, |page| {
                     assert!(page.next.is_none());
@@ -368,9 +440,11 @@ fn job_page(
         crate::queries::decode_group_cursor(after.as_deref()).map_err(|e| e.to_string())?;
     faults::arm_job_write(fault);
     let result = query(&db, 3)
-        .group_page(size as usize, cursor.as_ref())
         .test_output_limit(bytes as usize)
-        .resume_group_count::<Category>(&mut jobs, &handle, sequence, Timestamp::from_millis(now));
+        .retained()
+        .group_count::<Category>()
+        .page(size as usize, cursor.as_ref())
+        .resume(&mut jobs, &handle, sequence, Timestamp::from_millis(now));
     faults::finish_job_write();
     if trap_after {
         crate::system::trap("after successful group page");
@@ -403,23 +477,17 @@ fn job_group_extremum(
     let handle = JobHandle::from_bytes(&handle).map_err(|e| e.to_string())?;
     let cursor =
         crate::queries::decode_group_cursor(after.as_deref()).map_err(|e| e.to_string())?;
-    let query = query(&db, operation)
-        .work_limit(work as usize)
-        .group_page(size as usize, cursor.as_ref());
+    let query = query(&db, operation).work_limit(work as usize).retained();
     faults::arm_job_write(fault);
     let result = match operation {
-        12 => query.resume_group_min::<Category, Amount>(
-            &mut jobs,
-            &handle,
-            sequence,
-            Timestamp::from_millis(now),
-        ),
-        13 => query.resume_group_max::<Category, Amount>(
-            &mut jobs,
-            &handle,
-            sequence,
-            Timestamp::from_millis(now),
-        ),
+        12 => query
+            .group_min::<Category, Amount>()
+            .page(size as usize, cursor.as_ref())
+            .resume(&mut jobs, &handle, sequence, Timestamp::from_millis(now)),
+        13 => query
+            .group_max::<Category, Amount>()
+            .page(size as usize, cursor.as_ref())
+            .resume(&mut jobs, &handle, sequence, Timestamp::from_millis(now)),
         _ => Err(ic_db::Error::InvalidQuery),
     };
     faults::finish_job_write();
