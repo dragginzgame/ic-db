@@ -25,8 +25,8 @@ use crate::store_key::StoreKey;
 pub use select::{Column, SelectColumns, SelectedQuery, Selection};
 
 pub use aggregate::{
-    Aggregate, GroupCount, GroupOrder, GroupSummaries, GroupSummary, GroupSummaryPage, GroupValue,
-    SummaryMeasure,
+    Aggregate, CountPage, GroupCount, GroupOrder, GroupSummaries, GroupSummary, GroupSummaryPage,
+    GroupValue, SummaryMeasure,
     jobs::{AggregateJobs, GroupCursor, GroupPage, JobHandle, JobOutcome, JobStep},
 };
 
@@ -1202,6 +1202,19 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         observe!(query, { self.entity_page() })
     }
 
+    /// Fetch a page of typed primary keys. Covered scans trust the physical index
+    /// entries without checking owner rows. Residual predicates read and validate owners.
+    /// # Errors
+    /// Ordinary page admission and byte/work bounds apply. Requires a streaming
+    /// order and refuses DISTINCT (primary keys already identify unique rows).
+    pub fn keys(self) -> Result<QueryPage<E::Key>, Error> {
+        observe!(query, {
+            let raw = fetch_rows(&self.db, self.schema, self.request, Some(Projection::Keys))?;
+            raw.page
+                .decode_rows(|bytes| E::Key::from_row_key(E::SCHEMA.decode_key(bytes)?))
+        })
+    }
+
     fn entity_page(self) -> Result<QueryPage<E>, Error> {
         fetch_rows(&self.db, self.schema, self.request, None)?
             .page
@@ -1314,6 +1327,8 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
 
 #[derive(Clone, Copy)]
 enum Projection<'a> {
+    Keys,
+    CountPage,
     Browse(u32),
     Record(&'a TypeSchema),
     Columns(&'a [u8]),
@@ -1322,6 +1337,8 @@ enum Projection<'a> {
 impl Projection<'_> {
     fn admit(self, entity: &EntitySchema) -> Result<RowOutput, Error> {
         match self {
+            Self::Keys => Ok(RowOutput::Keys),
+            Self::CountPage => Ok(RowOutput::CountPage),
             Self::Record(record) => admit_projection(entity, record).map(RowOutput::Projected),
             Self::Browse(mask) => Ok(RowOutput::Browse(mask)),
             Self::Columns(columns) => {
@@ -1714,6 +1731,8 @@ fn copy_projection(bytes: &[u8], spans: &[FieldSpan], mask: u32, size: usize) ->
 }
 #[derive(Clone, Copy)]
 enum RowOutput {
+    Keys,
+    CountPage,
     Entity,
     Projected(u32),
     Browse(u32),
@@ -1722,7 +1741,7 @@ enum RowOutput {
 impl RowOutput {
     fn mask(self) -> Option<u32> {
         match self {
-            Self::Entity => None,
+            Self::Entity | Self::Keys | Self::CountPage => None,
             Self::Projected(mask) | Self::Browse(mask) => Some(mask),
         }
     }
@@ -1744,7 +1763,8 @@ impl RowOutput {
             }
         };
         Ok(match self {
-            Self::Entity => fits(bytes.len())?.then_some(bytes),
+            Self::Entity | Self::Keys => fits(bytes.len())?.then_some(bytes),
+            Self::CountPage => return Err(Error::InvalidQuery),
             Self::Projected(mask) => {
                 let size = projection_size(spans, mask);
                 fits(size)?.then(|| copy_projection(&bytes, spans, mask, size))
@@ -1901,6 +1921,11 @@ impl<'a> Plan<'a> {
                 }
                 plan.sort = sort;
             }
+        }
+        if matches!(plan.row_output, RowOutput::Keys | RowOutput::CountPage)
+            && (request.distinct || plan.sort.is_some())
+        {
+            return Err(Error::InvalidQuery);
         }
         if request.distinct {
             plan.distinct = distinct::admit(entity, request, &plan)?;
@@ -2092,10 +2117,17 @@ fn execute_inner<M: Memory>(
         return Ok(page);
     };
     let terminal = range::terminal_key(&bounds, plan.descending);
+    let covered = matches!(plan.row_output, RowOutput::Keys | RowOutput::CountPage)
+        && order::page_covers_predicates(entity, request, plan);
     let mut scan = if !plan.union.is_empty() {
         Scan::Merged(union::Merge::new(map, plan, &bounds)?)
     } else {
-        let next = range::entries(map, &bounds, plan.descending);
+        let next = range::entries(
+            map,
+            &bounds,
+            plan.descending,
+            covered && plan.index.is_none(),
+        );
         if plan.index.is_some() {
             Scan::Secondary(next)
         } else {
@@ -2157,7 +2189,25 @@ fn execute_inner<M: Memory>(
         }
         page.examined += cost;
         let mut read_bytes = stored_key.len();
-        let (owner, bytes) = if index_keys.is_some() {
+        let (owner, bytes) = if covered && index_keys.is_some() {
+            let owner = entity.decode_key(&stored_value)?;
+            if let Some(index) = plan.index {
+                let mut remaining = &stored_key[INDEX_PREFIX_BYTES..];
+                for name in index.fields {
+                    consume_index_component(entity, index, name, &mut remaining)
+                        .map_err(|_| Error::Corrupt)?;
+                }
+                let suffix = if index.unique {
+                    &[][..]
+                } else {
+                    stored_value.as_slice()
+                };
+                if remaining != suffix {
+                    return Err(Error::Corrupt);
+                }
+            }
+            (owner, Vec::new())
+        } else if index_keys.is_some() {
             read_bytes += stored_value.len();
             read_index_owner(map, entity, &stored_value)?
         } else {
@@ -2173,33 +2223,38 @@ fn execute_inner<M: Memory>(
             }
             *used += read_bytes;
         }
-        page.fetched += 1;
         let mut values = [IndexValue::Absent; crate::schema::MAX_FIELDS];
-        entity.inspect_fields(
-            &bytes,
-            plan.selected,
-            &mut values,
-            needs_spans.then_some(&mut spans),
-        )?;
-        let row_key = entity.row_identity(&values)?;
-        if let Some(keys) = index_keys {
-            let info = index_info.get_or_insert_with(|| crate::__private::RowInfo::new(row_key));
-            info.key = row_key;
-            entity.fill_index_info(&values, &bytes, &spans, info)?;
-            for key in keys {
-                validate_index_entry(entity, info, owner, key)?;
+        let matches = if covered {
+            true
+        } else {
+            page.fetched += 1;
+            entity.inspect_fields(
+                &bytes,
+                plan.selected,
+                &mut values,
+                needs_spans.then_some(&mut spans),
+            )?;
+            let row_key = entity.row_identity(&values)?;
+            if let Some(keys) = index_keys {
+                let info =
+                    index_info.get_or_insert_with(|| crate::__private::RowInfo::new(row_key));
+                info.key = row_key;
+                entity.fill_index_info(&values, &bytes, &spans, info)?;
+                for key in keys {
+                    validate_index_entry(entity, info, owner, key)?;
+                }
+            } else if row_key != owner {
+                return Err(Error::Corrupt);
             }
-        } else if row_key != owner {
-            return Err(Error::Corrupt);
-        }
-        let matches = predicate::PredicateRow {
-            entity,
-            bytes: &bytes,
-            values: &values,
-            spans: &spans,
-            span_fields: plan.span_fields,
-        }
-        .matches(&plan.terms, &mut component, &mut right_component)?;
+            predicate::PredicateRow {
+                entity,
+                bytes: &bytes,
+                values: &values,
+                spans: &spans,
+                span_fields: plan.span_fields,
+            }
+            .matches(&plan.terms, &mut component, &mut right_component)?
+        };
         // Even DISTINCT has one result on its first match, before constructing a key.
         if matches && request.goal == RowGoal::Complete(0) {
             return Err(Error::TooManyRows);
@@ -2212,6 +2267,7 @@ fn execute_inner<M: Memory>(
                     if accumulator
                         .push(entity, &values, &bytes, &spans, &mut component)?
                         .is_break()
+                        || request.goal == RowGoal::First
                     {
                         // The last required match proves the threshold, even at the work boundary.
                         return Ok(page);
@@ -2229,6 +2285,11 @@ fn execute_inner<M: Memory>(
                 }
                 ScanOutput::Rows if !duplicate => {
                     request.goal.check_result_count(page.rows.len() + 1)?;
+                    let bytes = if matches!(plan.row_output, RowOutput::Keys) {
+                        owner.encode()
+                    } else {
+                        bytes
+                    };
                     let Some(row) = plan.row_output.encode(
                         bytes,
                         &spans,
@@ -2266,7 +2327,9 @@ fn execute_inner<M: Memory>(
             if request.goal != RowGoal::Page
                 || match &output {
                     ScanOutput::Rows => false,
-                    ScanOutput::Aggregate(_) => input_bytes.is_none(),
+                    ScanOutput::Aggregate(_) => {
+                        input_bytes.is_none() && !matches!(plan.row_output, RowOutput::CountPage)
+                    }
                     ScanOutput::Distinct(_) | ScanOutput::Sorted(_) => true,
                 }
             {
@@ -2277,7 +2340,9 @@ fn execute_inner<M: Memory>(
             // A retained job can finish on a full chunk. Probe the iterator
             // without fetching another row or index owner. A later advance
             // resumes after the last processed key and visits the probed entry.
-            if input_bytes.is_some() && scan.next(entity.id, &mut union_keys)?.is_none() {
+            if (input_bytes.is_some() || matches!(plan.row_output, RowOutput::CountPage))
+                && scan.next(entity.id, &mut union_keys)?.is_none()
+            {
                 break;
             }
             let resume = if boundary.is_some_and(|key| previous.as_deref() != Some(key)) {

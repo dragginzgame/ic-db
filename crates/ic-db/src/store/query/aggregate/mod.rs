@@ -55,6 +55,19 @@ impl<'a> CountInput<'a> {
     }
 }
 
+/// A bounded count of matches in one live traversal page.
+#[derive(Debug)]
+pub struct CountPage {
+    /// Matches in this page.
+    pub count: u64,
+    /// Resume even when this page counted zero matches.
+    pub next: Option<super::QueryCursor>,
+    /// Physical candidates consumed by this page.
+    pub examined: usize,
+    /// Owner rows read for residual predicates.
+    pub fetched: usize,
+}
+
 /// Numeric result used to order completed summary groups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -426,7 +439,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
 
     fn extremum<R: Value>(self, kind: Extremum) -> Result<Aggregate<Option<R>>, Error> {
         let admitted = self.extremum_plan::<R>(kind)?;
-        self.scalar_value(admitted)
+        self.extremum_value(admitted, kind, decode_record)
     }
 
     fn extremum_plan<R: Value>(&self, kind: Extremum) -> Result<ReductionPlan<'a>, Error> {
@@ -438,6 +451,45 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         )?;
 
         Ok(ReductionPlan { plan, reducer })
+    }
+
+    pub(super) fn column_extremum<T>(
+        self,
+        position: u8,
+        kind: Extremum,
+        decode: impl FnOnce(&[u8]) -> Result<T, Error>,
+    ) -> Result<Aggregate<Option<T>>, Error> {
+        let mut plan = self.aggregate_plan(None, false)?;
+        let mask = 1u32
+            .checked_shl(u32::from(position))
+            .filter(|_| usize::from(position) < E::SCHEMA.fields.len())
+            .ok_or(Error::InvalidQuery)?;
+        plan.row_output = super::RowOutput::Projected(mask);
+        plan.selected |= mask;
+        let reducer = Reducer::extremum(E::SCHEMA, mask, kind)?;
+        self.extremum_value(ReductionPlan { plan, reducer }, kind, decode)
+    }
+
+    fn extremum_value<T>(
+        mut self,
+        ReductionPlan {
+            mut plan,
+            mut reducer,
+        }: ReductionPlan<'a>,
+        kind: Extremum,
+        decode: impl FnOnce(&[u8]) -> Result<T, Error>,
+    ) -> Result<Aggregate<Option<T>>, Error> {
+        let mask = plan.row_output.mask().ok_or(Error::InvalidQuery)?;
+        let field = &E::SCHEMA.fields[mask.trailing_zeros() as usize];
+        if super::order::select_extremum_endpoint(E::SCHEMA, &mut self.request, &mut plan, field)? {
+            plan.descending = matches!(kind, Extremum::Max);
+            self.request.goal = super::RowGoal::First;
+        } else {
+            super::order::select_unique_aggregate_path(E::SCHEMA, &self.request, &mut plan)?;
+        }
+        let page = self.scan_aggregate(&plan, Accumulator::Scalar(&mut reducer))?;
+        let (value, bytes) = scalar_output_with(reducer, self.request.bytes, decode)?;
+        Ok(page.into_aggregate(value, bytes))
     }
 
     fn scalar_value<R: Value>(
@@ -550,6 +602,57 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         observe!(query, {
             self.admit_count_output()?;
             self.count_until(u64::MAX)
+        })
+    }
+
+    /// Count matches in one bounded read-only page. Work limits candidates;
+    /// a continuation can accompany a zero count. Each call sees live data.
+    /// # Errors
+    /// Refuses ordering, DISTINCT, grouping and foreign cursors. The count
+    /// needs eight output bytes. The row limit does not truncate aggregate input.
+    pub fn count_page(self) -> Result<CountPage, Error> {
+        observe!(query, {
+            self.admit_count_output()?;
+            if self.request.order.is_some() || self.request.descending || self.request.distinct {
+                return Err(Error::InvalidQuery);
+            }
+            let db = self.db.read()?;
+            let projection = Some(super::Projection::CountPage);
+            let mut plan = Plan::for_database(
+                &db,
+                E::SCHEMA,
+                &self.request,
+                projection,
+                PlanOutput::ImmediateCount,
+            )?;
+            super::order::select_filtered_path(
+                E::SCHEMA,
+                &self.request,
+                &plan,
+                Some(MemberProbe::CountWithRows),
+            )?
+            .apply_index(E::SCHEMA, &mut plan);
+            plan.bind_cursor(
+                E::SCHEMA,
+                &self.request,
+                db.schema.fingerprint(),
+                db.incarnation,
+                projection,
+            )?;
+            let mut remaining = u64::MAX;
+            let page = execute(
+                &db.map,
+                E::SCHEMA,
+                &self.request,
+                &plan,
+                Some(Accumulator::Until(&mut remaining)),
+            )?;
+            Ok(CountPage {
+                count: u64::MAX - remaining,
+                next: page.next,
+                examined: page.examined,
+                fetched: page.fetched,
+            })
         })
     }
 
@@ -1008,13 +1111,21 @@ impl<'a> super::Request<'a> {
 }
 
 fn scalar_output<R: Value>(reducer: Reducer, limit: usize) -> Result<(Option<R>, usize), Error> {
+    scalar_output_with(reducer, limit, decode_record)
+}
+
+fn scalar_output_with<T>(
+    reducer: Reducer,
+    limit: usize,
+    decode: impl FnOnce(&[u8]) -> Result<T, Error>,
+) -> Result<(Option<T>, usize), Error> {
     let Some(bytes) = reducer.finish(false)?.into_value()? else {
         return Ok((None, 0));
     };
     let mut used = 0;
     admit_output(bytes.len(), limit, &mut used)?;
 
-    Ok((Some(decode_record(&bytes)?), used))
+    Ok((Some(decode(&bytes)?), used))
 }
 
 impl QueryPage<Vec<u8>> {

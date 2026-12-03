@@ -1,7 +1,7 @@
 //! Volatile, canister-wide DB observations. Standalone use records into local
 //! heap storage. A host can attach its own storage before the first operation.
 
-use crate::{Aggregate, Error, JobStep, QueryPage};
+use crate::{Aggregate, CountPage, Error, JobStep, QueryPage};
 use ic_metrics::MeasurementCounter;
 use std::{
     cell::{Cell, OnceCell},
@@ -102,6 +102,11 @@ impl<T> QueryOutput for QueryPage<T> {
             self.rows.len(),
             self.output_bytes,
         ]
+    }
+}
+impl QueryOutput for CountPage {
+    fn counts(&self) -> [usize; 4] {
+        [self.examined, self.fetched, 1, size_of::<u64>()]
     }
 }
 trait ResultRows {

@@ -424,7 +424,7 @@ pub(crate) const MERGE_STORE: &str = "m1.merge.v1";
 
 #[entity(store=RecordsStore, pk(field="id"), index(field="source"), index(field="target"),
     fields(field(name="id",value(item(prim="Nat64"))),field(name="source",value(item(prim="Nat64"))),
-    field(name="target",value(item(prim="Nat64"))),field(name="data",value(item(prim="Blob",max_bytes=128)))))]
+    field(name="target",value(item(prim="Nat64"))),field(name="data",value(item(prim="Blob",max_bytes=4096)))))]
 struct Transfer {}
 
 #[ic_platform_runtime::update(
@@ -458,8 +458,42 @@ fn measured_merge(
         return (Vec::new(), 0);
     }
     let db = ic_db::Database::open(memory, schema).unwrap();
+    if mode == 9 {
+        let mut db = db;
+        for group in 0..16 {
+            let mut batch = ic_db::Batch::new();
+            for id in group * 16..group * 16 + 16 {
+                batch
+                    .replace(&Transfer {
+                        id,
+                        source: id % 16,
+                        target: (id / 4) % 16,
+                        data: vec![0; 4096],
+                    })
+                    .unwrap();
+            }
+            db.commit(batch).unwrap();
+        }
+        return (Vec::new(), 0);
+    }
     let start = counter();
     let query = || db.query::<Transfer>().order_desc(Transfer::ID);
+    if matches!(mode, 7 | 8) {
+        let q = query()
+            .filter_any(&[
+                (Transfer::SOURCE, ic_db::Comparison::Eq, account),
+                (Transfer::TARGET, ic_db::Comparison::Eq, account),
+            ])
+            .limit(16);
+        let page = if mode == 7 {
+            q.keys()
+        } else {
+            q.select(|r| r.id).fetch()
+        }
+        .unwrap();
+        assert_eq!(page.fetched, if mode == 7 { 0 } else { page.rows.len() });
+        return (page.rows, counter() - start);
+    }
     let rows = match mode {
         1 => {
             query()

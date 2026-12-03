@@ -240,3 +240,73 @@ fn value_aggregates_seek_one_unique_owner_and_check_residuals() {
         .unwrap();
     assert_eq!(absent.value.unwrap().amount, 90);
 }
+
+#[test]
+fn covered_key_pages_and_partial_counts_preserve_limits_and_bind_cursors() {
+    let runtime = host(VectorMemory::default());
+    let db = create(&runtime, 1);
+    let query = || {
+        db.query::<Entry>()
+            .eq(Entry::CATEGORY, 0_u8)
+            .order_desc(Entry::ID)
+            .limit(2)
+    };
+    let first = query().keys().unwrap();
+    assert_eq!(
+        (first.rows, first.fetched, first.output_bytes),
+        (vec![8, 6], 0, 16)
+    );
+    let cursor = first.next.unwrap();
+    assert_eq!(query().after(&cursor).keys().unwrap().rows, vec![4, 2]);
+    assert!(matches!(
+        query().after(&cursor).fetch(),
+        Err(ic_db::Error::InvalidCursor)
+    ));
+    let query = || db.query::<Entry>().eq(Entry::CATEGORY, 0_u8).work_limit(2);
+    let first = query().count_page().unwrap();
+    assert_eq!((first.count, first.examined, first.fetched), (2, 2, 0));
+    let cursor = first.next.unwrap();
+    assert!(matches!(
+        query().after(&cursor).keys(),
+        Err(ic_db::Error::InvalidCursor)
+    ));
+    let second = query().after(&cursor).count_page().unwrap();
+    assert_eq!((second.count, second.examined, second.next), (2, 2, None));
+    let sparse = || {
+        db.query::<Entry>()
+            .using_index("category", &[0_u8.into()])
+            .gt(Entry::AMOUNT, 60_u64)
+            .work_limit(2)
+    };
+    let first = sparse().count_page().unwrap();
+    assert_eq!((first.count, first.fetched), (0, 2));
+    let second = sparse().after(first.next.as_ref()).count_page().unwrap();
+    assert_eq!((second.count, second.fetched, second.next), (1, 2, None));
+    let page = sparse().keys().unwrap();
+    assert_eq!((page.rows, page.fetched), (vec![], 2));
+    assert_eq!(
+        sparse().after(page.next.as_ref()).keys().unwrap().rows,
+        vec![8]
+    );
+}
+
+#[test]
+fn scalar_extrema_use_one_index_endpoint_after_a_fixed_prefix() {
+    let runtime = host(VectorMemory::default());
+    let db = create(&runtime, 1);
+    let query = || db.query::<Entry>().eq(Entry::CATEGORY, 1_u8).work_limit(1);
+    let max = query().select(|r| r.amount).max().unwrap();
+    let min = query().min::<AmountOnly>().unwrap();
+    assert_eq!((max.value, max.examined, max.fetched), (Some(70), 1, 1));
+    assert_eq!(
+        (min.value.unwrap().amount, min.examined, min.fetched),
+        (10, 1, 1)
+    );
+    let empty = db
+        .query::<Entry>()
+        .eq(Entry::CATEGORY, 3_u8)
+        .select(|r| r.amount)
+        .max()
+        .unwrap();
+    assert_eq!((empty.value, empty.examined), (None, 0));
+}

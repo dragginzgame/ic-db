@@ -172,6 +172,34 @@ impl<'a, E: Entity, M: Memory, S: Selection<E>> SelectedQuery<'a, E, M, S> {
     }
 }
 
+impl<E: Entity, M: Memory, T> SelectedQuery<'_, E, M, Column<E, T>> {
+    /// Return the minimum present value of this column, or None on empty/all-absent input.
+    /// # Errors
+    /// Uses the work, order and operand rules of [`Query::min`].
+    pub fn min(self) -> Result<super::Aggregate<Option<T>>, Error> {
+        self.extremum(super::aggregate::Extremum::Min)
+    }
+
+    /// Return the maximum present value of this column, or None on empty/all-absent input.
+    /// # Errors
+    /// Uses the work, order and operand rules of [`Query::max`].
+    pub fn max(self) -> Result<super::Aggregate<Option<T>>, Error> {
+        self.extremum(super::aggregate::Extremum::Max)
+    }
+
+    fn extremum(
+        self,
+        kind: super::aggregate::Extremum,
+    ) -> Result<super::Aggregate<Option<T>>, Error> {
+        observe!(query, {
+            self.query
+                .column_extremum(self.selection.position, kind, |bytes| {
+                    super::decode_exact(bytes, self.selection.decode)
+                })
+        })
+    }
+}
+
 fn selected_page<E: Entity, M: Memory, S: Selection<E>>(
     query: Query<'_, E, M>,
     selection: &S,

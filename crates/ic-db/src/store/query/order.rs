@@ -260,6 +260,45 @@ pub(super) fn select_unique_aggregate_path<'a>(
     Ok(())
 }
 
+// Reuse ordering and predicate coverage before committing to an endpoint. Fixed-width
+// required values have a single winning representation and fit the comparison budget.
+pub(super) fn select_extremum_endpoint<'a>(
+    entity: &'a EntitySchema,
+    request: &mut Request<'a>,
+    plan: &mut super::Plan<'a>,
+    field: &crate::FieldSchema,
+) -> Result<bool, Error> {
+    if field.optional || key::fixed_width(field.value).is_none() || request.index.is_some() {
+        return Ok(false);
+    }
+    request.append_order(field.name, SortDirection::Ascending);
+    let path = select(entity, request, super::PlanOutput::ImmediateCount);
+    request.order = None;
+    match path {
+        Ok(Path::Primary) => Ok(page_covers_predicates(entity, request, plan)),
+        Ok(Path::Index(path, _)) => {
+            let covered = covers_keys(
+                entity,
+                request,
+                plan,
+                CoveragePath::Candidate(&path),
+                &|field| {
+                    path.index.fields[..path.fixed]
+                        .contains(&field)
+                        .then(|| fixed::value(entity, request, field))
+                        .flatten()
+                },
+            );
+            if covered {
+                plan.use_index(entity, path);
+            }
+            Ok(covered)
+        }
+        Ok(Path::Filtered { .. }) | Err(Error::InvalidQuery) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 ///
 /// CandidateRank
 /// Lower ranks win. Declaration order defines the planner's tie breakers.
@@ -414,6 +453,26 @@ enum CoveragePath<'a> {
 }
 
 // Plan admission emits one encoded term per predicate, in request order.
+pub(super) fn page_covers_predicates(
+    entity: &EntitySchema,
+    request: &Request<'_>,
+    plan: &super::Plan<'_>,
+) -> bool {
+    if !plan.union.is_empty() {
+        // The merge constructor proved one OR clause. Other clauses require a row.
+        return plan.clauses().count() == 1;
+    }
+    covers_keys(entity, request, plan, CoveragePath::Selected, &|field| {
+        if plan.index.is_none() && entity.primary_key.contains(&field) {
+            fixed::prefix(entity.primary_key, entity, request)
+                .find(|(name, _)| *name == field)
+                .map(|(_, value)| value)
+        } else {
+            fixed_prefix_value(entity, request, plan, field)
+        }
+    })
+}
+
 fn covers_keys<'a>(
     entity: &EntitySchema,
     request: &Request<'_>,

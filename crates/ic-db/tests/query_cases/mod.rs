@@ -3993,6 +3993,7 @@ fn unselected_corruption_is_not_hidden_by_a_false_predicate() {
     ));
     assert!(matches!(
         db.query::<Entry>()
+            .using_index("category", &[])
             .filter("amount", C::Eq, 0_u64)
             .min::<AmountOnly>(),
         Err(Error::Corrupt)
@@ -8093,7 +8094,7 @@ fn grouping_decimal_equality_agrees_with_filters_and_index_order() {
 }
 
 #[test]
-fn extrema_scan_complete_input_and_refuse_ambiguous_shapes() {
+fn extrema_seek_ordered_endpoints_and_refuse_ambiguous_shapes() {
     let backing = VectorMemory::default();
     let runtime = host(backing.clone());
     let db = create(&runtime, 23);
@@ -8126,7 +8127,7 @@ fn extrema_scan_complete_input_and_refuse_ambiguous_shapes() {
         .unwrap();
     assert_eq!(min.value.unwrap().amount, 10);
     assert_eq!(max.value.unwrap().amount, 80);
-    assert_eq!((max.examined, max.fetched, max.output_bytes), (8, 8, 8));
+    assert_eq!((max.examined, max.fetched, max.output_bytes), (1, 1, 8));
     assert_eq!(
         db.query::<Entry>()
             .using_index("category", &[1_u8.into()])
@@ -8146,7 +8147,10 @@ fn extrema_scan_complete_input_and_refuse_ambiguous_shapes() {
             .is_none()
     );
     assert!(matches!(
-        db.query::<Entry>().work_limit(7).max::<AmountOnly>(),
+        db.query::<Entry>()
+            .using_index("category", &[])
+            .work_limit(7)
+            .max::<AmountOnly>(),
         Err(Error::Limit)
     ));
     assert!(matches!(
@@ -10809,6 +10813,17 @@ fn index_entry_counts_are_bounded_and_independent_of_owner_rows() {
     assert_eq!(query().count_index_entries().unwrap().value, 4);
     assert_eq!(query().count().unwrap().value, 4);
     assert!(matches!(query().count_validated(), Err(Error::Corrupt)));
+    let keys = query().keys().unwrap();
+    assert_eq!((keys.rows, keys.fetched), (vec![2, 4, 6, 8], 0));
+    assert_eq!(query().count_page().unwrap().count, 4);
+    assert!(matches!(
+        query().select(|row| row.id).fetch(),
+        Err(Error::Corrupt)
+    ));
+    assert!(matches!(
+        query().gt(Entry::AMOUNT, 0_u64).keys(),
+        Err(Error::Corrupt)
+    ));
     let exists = |ids: &[u64]| {
         db.query::<Entry>()
             .using_index("maybe", &[])

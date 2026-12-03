@@ -211,6 +211,11 @@ impl Plan<'_> {
                 hash.update([directions]);
             }
         }
+        match projection {
+            Some(Projection::Keys) => hash.update(b"primary-keys"),
+            Some(Projection::CountPage) => hash.update(b"count-page"),
+            _ => {}
+        }
         // Projected shapes bind their field selection and column order.
         if let Some(mask) = self.row_output.mask() {
             hash.update(b"projection\0");

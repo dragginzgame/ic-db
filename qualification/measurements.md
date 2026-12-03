@@ -7993,3 +7993,20 @@ To reproduce the current measurements from the repository root:
 cargo build --locked --manifest-path qualification/Cargo.toml -p ic-db-records-benchmark-canister --release --target wasm32-unknown-unknown --features row-width
 IC_DB_ROW_WIDTH_WASM="$PWD/qualification/target/wasm32-unknown-unknown/release/ic_db_records_benchmark_canister.wasm" IC_DB_ROW_WIDTH_MAX=131072 bash scripts/with-pocketic.sh cargo test --locked --manifest-path qualification/Cargo.toml -p ic-db-m0-rollback-driver --test row_width -- --ignored --nocapture
 ```
+
+### Index-only primary-key pages
+
+`make m2-prefix-reads` compares `keys()` against `select(|row| row.id).fetch()` after opening the same installed store. Both operations merge two equality indexes, deduplicate owners, order by descending primary key and return up to 16 IDs. The independent oracle checks the returned IDs. The entity contains 256 rows. The two populated requests fetched zero owner rows with `keys()` and 16 with the validated projection.
+
+| Unselected payload | Account | IDs | Key-page instructions | Validated projection instructions |
+| --- | ---: | ---: | ---: | ---: |
+| 128 B | 0 | 16 | 557,597 | 1,774,803 |
+| 128 B | 14 | 16 | 546,683 | 1,881,919 |
+| 128 B | 99 | 0 | 305,799 | 306,423 |
+| 4 KiB | 0 | 16 | 557,370 | 4,039,778 |
+| 4 KiB | 14 | 16 | 545,878 | 3,986,581 |
+| 4 KiB | 99 | 0 | 306,180 | 306,804 |
+
+These comparisons measure engine instructions in PocketIC. The payload column excludes other fields and framing. Predicate evaluation on unindexed fields still requires owner reads.
+
+At fixed `retained-host,fluent` operations, the uncompressed entity-growth Wasm gained 2,161 bytes at both 8 entities (402,805 to 404,966) and 32 entities (471,878 to 474,039) compared with `db-v0.52.8`. The matched 8-to-32 slope remained 2,878 bytes per added entity, rounded. Both builds used the same source path, toolchain, qualification lockfile and release profile. This measures shared overhead on an existing caller.

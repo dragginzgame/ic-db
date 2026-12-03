@@ -419,6 +419,24 @@ row execution. Metadata and key-only counts trust stored
 counts and keys. Use `.count_validated()` for diagnostics that check each visited
 row and its selected index entry. [Measured count paths](../../qualification/measurements.md#prefix-count-paths-0234)
 
+Use `.keys()?` to page through primary keys in an indexed order. It returns
+the entity’s key type, including a generated composite key. A covered traversal
+trusts index membership and skips the owner lookup. A residual condition reads
+and validates the owner. Use a selected row fetch for reads that require owner
+validation even on a covered index. Each terminal binds its own cursors.
+
+Use `.count_page()?` to count a live traversal in bounded steps. Add each
+page’s `count`, charge its `examined` candidates against your overall work
+budget, and pass `next` to `.after(...)` until it is absent. A page with zero
+matches can still have a continuation. Writes between separate calls can change
+the total. Use the retained count API for revision-checked work across messages.
+
+A single selected column supports `.select(|row| row.amount).max()?.value`
+and `.min()?.value`. When a required fixed-width value follows equality-bound
+index fields and the range proves every predicate, the first or last entry
+supplies the answer. Other shapes use the bounded reducer. Named-record extrema
+use the same optimization.
+
 Other bounded count examples:
 
 ```rust

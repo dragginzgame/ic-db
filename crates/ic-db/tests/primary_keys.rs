@@ -770,6 +770,12 @@ fn composite_owner_suffix_and_cursor_use_the_same_complete_physical_identity() {
             .using_index("rank", &[3u8.into()])
             .limit(1)
     };
+    let page = query().keys().unwrap();
+    assert_eq!(page.fetched, 0);
+    assert_eq!(page.rows[0].wallet, wallet);
+    assert_eq!(page.rows[0].project, Principal::from_slice(&[]));
+    let next = query().after(page.next.as_ref()).keys().unwrap();
+    assert_eq!(next.rows[0].project, Principal::from_slice(&[255; 29]));
     let cursor = query().fetch().unwrap().next.unwrap().to_bytes();
     let index = Membership::SCHEMA
         .indexes

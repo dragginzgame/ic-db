@@ -20,6 +20,7 @@ pub(super) fn entries<'a, M: ic_storage::Memory>(
     map: &'a super::Map<M>,
     bounds: &'a Bounds,
     descending: bool,
+    keys_only: bool,
 ) -> impl FnMut() -> Option<(StoreKey, Vec<u8>)> + 'a {
     enum Scan<P, R> {
         Point(P),
@@ -32,9 +33,21 @@ pub(super) fn entries<'a, M: ic_storage::Memory>(
     move || match &mut scan {
         Scan::Point(key) => {
             let key = key.take()?;
-            map.get(key).map(|bytes| (key.clone(), bytes))
+            if keys_only {
+                map.contains_key(key).then(|| (key.clone(), Vec::new()))
+            } else {
+                map.get(key).map(|bytes| (key.clone(), bytes))
+            }
         }
         Scan::Range(entries) => {
+            if keys_only {
+                let key = if descending {
+                    entries.next_back_key()
+                } else {
+                    entries.next_key()
+                }?;
+                return Some((key, Vec::new()));
+            }
             let entry = if descending {
                 entries.next_back()
             } else {

@@ -1563,6 +1563,10 @@ A Boolean filtered index stores the field and required value in its schema finge
 
 ## 5. Reads and query semantics
 
+Key pages and count pages can consume index membership directly. Applicable predicates must be proven by the admitted traversal. A residual predicate requires owner validation. The explicit key terminal admits the same physical membership trust as covered counts, while ordinary projected reads continue checking each owner. Page counts own no retained state and bind a continuation to the query and terminal. Separate messages observe live data. This differs from the frozen predecessor’s metadata-only exact count, which required a complete cardinality proof. [Frozen exact count](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/session/query/exact_count.rs)
+
+Synchronous scalar extrema may stop at a proven ordered endpoint. A covered range, a required fixed-width operand and a matching physical order establish that the first validated row contains the winning value. Grouped and retained extrema keep their full reduction semantics.
+
 A complete bounded read returns `TooManyRows` when it observes a result beyond
 the caller's row cap, after DISTINCT when applicable. Work and byte exhaustion
 can leave cardinality unknown and return a resource error. The caller can restart

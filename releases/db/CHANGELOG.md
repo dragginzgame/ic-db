@@ -1,5 +1,12 @@
 # IC DB changelog
 
+## [0.52.9] - Unreleased
+
+### 🔄 Changed
+
+- Fluent queries can return pages of primary keys with `keys()` and live partial counts with `count_page()`. Covered scans skip owner-row reads.
+- Single-column projections support `min()` and `max()`. Eligible scalar extrema use an ordered index endpoint.
+
 ## [0.52.8] - 2026-12-03
 
 ### 🔄 Changed

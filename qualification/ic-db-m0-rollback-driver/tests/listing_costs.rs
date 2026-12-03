@@ -716,5 +716,25 @@ async fn equality_prefix_reads_match_separate_seeks() {
     assert_eq!(complete, (0..256).rev().collect::<Vec<_>>());
     assert_eq!(paged, complete);
     println!("complete-read,rows=256,bounded={bounded_cost},paged={paged_cost}");
+    for payload in [128, 4096] {
+        if payload == 4096 {
+            sample(9, 0).await;
+        }
+        for account in [0, 14, 99] {
+            let (keys, fast) = sample(7, account).await;
+            let (checked, ordinary) = sample(8, account).await;
+            let expected = (0..256_u64)
+                .rev()
+                .filter(|id| id % 16 == account || (id / 4) % 16 == account)
+                .take(16)
+                .collect::<Vec<_>>();
+            assert_eq!(keys, expected);
+            assert_eq!(checked, expected);
+            println!(
+                "key-page,payload={payload},account={account},rows={},keys={fast},projected={ordinary}",
+                keys.len()
+            );
+        }
+    }
     owned.drop().await;
 }

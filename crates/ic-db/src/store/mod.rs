@@ -20,7 +20,7 @@ pub(crate) use query::QuerySource;
 pub use query::explain;
 pub use query::{
     Aggregate, AggregateJobs, BrowseEntity, BrowseFrom, BrowsePage, BrowseValue, Column,
-    Comparison, GetMany, GroupCount, GroupCursor, GroupOrder, GroupPage, GroupSummaries,
+    Comparison, CountPage, GetMany, GroupCount, GroupCursor, GroupOrder, GroupPage, GroupSummaries,
     GroupSummary, GroupSummaryPage, GroupValue, JobHandle, JobOutcome, JobStep, OrderTerm, Query,
     QueryCursor, QueryOperand, QueryPage, SelectColumns, SelectedGetMany, SelectedQuery, Selection,
     SortDirection, SummaryMeasure,
