@@ -322,13 +322,13 @@ Index names default to their ordered field names joined by a comma, for example
 same fields require distinct names; uniqueness and membership remain part of each
 index's complete contract. No numeric authoring ID syntax remains supported.
 
-For a scalar reference inside a named record, the entity field declares the member and the target. Schema assembly resolves the complete member index and verifies the leaf type against the target primary key. The index already encodes absence at either the parent or the member, and the admitted fingerprint binds the field, target, selected index and indexed member path. Both commit and schema-copy validation read the reference from those index components. Target deletion seeks the same index under the usual batch bound. The frozen predecessor’s audit found that counting only successful lookups understated the work for repeated collection projections. IC DB’s direct scalar path yields at most one key per declaration per row and uses the existing final-state target set. [Frozen nested-relation audit](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/docs/reports/investigations/nested-relation-integrity-recovery.md) [Installed comparison](../../qualification/README.md#embedded-scalar-references)
+For a scalar reference inside a named record, the entity field declares the member and the target. Schema assembly resolves the complete member index and verifies the leaf type against the target primary key. The index already encodes absence at either the parent or the member, and the admitted fingerprint binds the field, target, selected index and indexed member path. Both commit and schema-copy validation read the reference from those index components. Target deletion seeks the same index under the usual batch bound. The frozen predecessor’s audit found that counting only successful lookups understated the work for repeated collection projections. IC DB’s direct scalar path yields at most one key per declaration per row and uses the existing final-state target set. [Frozen nested-relation audit](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/docs/reports/investigations/nested-relation-integrity-recovery.md) [Installed comparison](../../qualification/measurements.md#embedded-scalar-references)
 
 An entity can declare one scalar primary field or up to four ordered, required scalar fields. Compound keys also admit schema-defined unit enums and Timestamp. Components share the secondary-index encoding, including the canonical one-byte enum ordinal and eight-byte signed timestamp order. The concatenation orders rows lexicographically in declaration order. Four maximum-width Accounts occupy 252 bytes. Equalities on consecutive leading primary fields bound traversal to the matching tuple prefix. A range on the following component narrows both forward and reverse traversal inside it. A nonunique secondary key appends the complete owner, and all secondary values store the owner. The complete physical key and cursor position remain bounded at 512 bytes. The schema fingerprint frames the component names in order and binds each field's type. Scalar and pair fingerprints retain their existing framing.
 
 A compound strong reference is declared on an unfiltered index with as many fields as the target key. All required source fields must match the target key in order and type. Its ordinary index supplies reverse lookups. Batch preparation checks target existence and surviving dependents against the final batch state. Component fields may separately reference a scalar entity.
 
-Rekeying changes row identity. Schema copy rejects a changed primary field, type or order. For a populated scalar-key store, quiesce writes, export the source rows and inbound references with the old schema, construct an old-ID-to-new-pair mapping and check uniqueness. Import into fresh storage in dependency order or bounded final-state batches, remap each inbound reference, and verify counts and lookups before switching the application. Keep the source available for rollback and start new query continuations. IC DB has no automatic cross-store cutover or rekey operation. [Measured layouts](../../qualification/README.md#composite-primary-key-investigation)
+Rekeying changes row identity. Schema copy rejects a changed primary field, type or order. For a populated scalar-key store, quiesce writes, export the source rows and inbound references with the old schema, construct an old-ID-to-new-pair mapping and check uniqueness. Import into fresh storage in dependency order or bounded final-state batches, remap each inbound reference, and verify counts and lookups before switching the application. Keep the source available for rollback and start new query continuations. IC DB has no automatic cross-store cutover or rekey operation. [Measured layouts](../../qualification/measurements.md#composite-primary-key-investigation)
 
 References name their target Rust type. A top-level reference on the leading
 primary field always uses the row key. An explicit reverse index selector on
@@ -371,7 +371,7 @@ including reference targets. This avoids a durable assignment registry while
 retaining the compact physical prefixes. The grammar is version 2; old numbered
 contracts refuse intact. There is no automatic migration or data recreation.
 
-Schema declarations use the design prelude as described in the [schema authoring rules](../../README.md#schema-authoring-rules). The implemented scalar spelling is:
+Schema declarations use the design prelude as described in the [schema authoring rules](../guides/schema.md#schema-authoring-rules). The implemented scalar spelling is:
 
 ```rust
 use ic_db::design::prelude::*;
@@ -690,7 +690,7 @@ query page. An inspection span holds two in-memory `u32` offsets, so a selected 
 can follow a 64 KiB blob. Encoded field lengths already use `u32`. The effective row
 bound is part of schema identity. The original 4096-byte bound retains its original
 fingerprint representation for reopening existing stores. The [installed row-width
-measurements](../../qualification/README.md#encoded-row-width) cover inserts, replacements,
+measurements](../../qualification/measurements.md#encoded-row-width) cover inserts, replacements,
 point reads and trailing-field projections.
 
 The provisional unit-only `Enum` trait/`EnumSchema` give way to one generated
@@ -1528,7 +1528,7 @@ remain observable normal refusals where returned, rather than forced host traps.
 The capacity fixture then freezes the indexed target and copies it to a fresh
 third allocation, adding an empty entity. The independent write-envelope byte
 oracle checks every row and index after each retired source is cleaned. The
-[allocation measurements](../../qualification/README.md#byte-limited-migration-recovery-0276-worktree)
+[allocation measurements](../../qualification/measurements.md#byte-limited-migration-recovery-0276-worktree)
 record physical storage across both migrations. Validation and cleanup must finish within explicit call bounds, with IC
 instruction counts recorded for each phase. This preserves frozen IcyDB's
 indivisible-row/index-work obligation from
@@ -1572,7 +1572,7 @@ tests](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23e
 
 The optional `explain` feature describes the admitted fetch plan from schema and request data. It uses the same physical bounds, clause coverage and ordering decisions as the engine. A bounded sort can therefore be explained before the caller knows whether the actual candidates will fit its work limit. The page owns the execution counters. Frozen IcyDB also kept explanation outside execution. IC DB exposes typed page diagnostics for its fluent interface. [Frozen explanation module](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/query/explain/mod.rs)
 
-Storage checks each encoded map key against the 512-byte bound before binary search. Every in-bound byte string admits a `StoreKey`, whose derived order compares its bytes lexicographically. The borrowed comparator therefore needs no allocation or field decoding. Row and index readers still validate the selected entry. Frozen IcyDB `6d421e3` compares decoded index components in `db/index/key/codec/mod.rs`; IC DB already encodes their ordering in the physical key. [Installed bulk-read measurements](../../qualification/README.md#borrowed-key-comparison-on-storage-0806)
+Storage checks each encoded map key against the 512-byte bound before binary search. Every in-bound byte string admits a `StoreKey`, whose derived order compares its bytes lexicographically. The borrowed comparator therefore needs no allocation or field decoding. Row and index readers still validate the selected entry. Frozen IcyDB `6d421e3` compares decoded index components in `db/index/key/codec/mod.rs`; IC DB already encodes their ordering in the physical key. [Installed bulk-read measurements](../../qualification/measurements.md#borrowed-key-comparison-on-storage-0806)
 
 When two fixed operands have the same integer type, the planner compares their typed values directly. This preserves the order of their physical components across signed boundaries and all supported widths. Other ordered scalar operands retain their component comparison.
 
@@ -1580,13 +1580,13 @@ Ordinary query cursors may expire across deployments. Within a deployment, a cur
 
 For an explicit compound index, plan admission extends the supplied prefix through consecutive components fixed by filters, up to the physical key limit. Range traversal and key-only count coverage use that same prefix to locate the next comparison field. Cursor binding uses the originally admitted prefix and query terms. Frozen IcyDB `6d421e3` also describes an equality prefix followed by one bounded component in `db/access/path/mod.rs`. IC DB uses its encoded prefix directly.
 
-A full primary-key page checks whether the next key belongs to the entity. Storage 0.80.3 advances the positioned iterator without loading an external value. The last returned row remains the continuation. Frozen IcyDB `6d421e3`, `db/executor/pipeline/contracts/execution/inputs.rs`, also discards lookahead after deciding continuation. The primary page needs only the namespace because it has no residual predicate. [Installed page measurements](../../qualification/README.md#primary-page-lookahead-on-storage-0803)
+A full primary-key page checks whether the next key belongs to the entity. Storage 0.80.3 advances the positioned iterator without loading an external value. The last returned row remains the continuation. Frozen IcyDB `6d421e3`, `db/executor/pipeline/contracts/execution/inputs.rs`, also discards lookahead after deciding continuation. The primary page needs only the namespace because it has no residual predicate. [Installed page measurements](../../qualification/measurements.md#primary-page-lookahead-on-storage-0803)
 
-Storage 0.80.0 range entries own their buffered key and value. The shared scanner consumes that entry, then applies IC DB's physical-key, row and index validation to the transferred bytes. Continuation uses the same ordered key as before. Frozen IcyDB `6d421e3`, `db/session/tests/cardinality_tiebreak/seek_intersection.rs`, checks ordered continuation against the remaining results after each token. The installed listing probes qualify that invariant here. [Matched instruction and allocation measurements](../../qualification/README.md#query-reads-and-b-tree-sizing-on-storage-0800)
+Storage 0.80.0 range entries own their buffered key and value. The shared scanner consumes that entry, then applies IC DB's physical-key, row and index validation to the transferred bytes. Continuation uses the same ordered key as before. Frozen IcyDB `6d421e3`, `db/session/tests/cardinality_tiebreak/seek_intersection.rs`, checks ordered continuation against the remaining results after each token. The installed listing probes qualify that invariant here. [Matched instruction and allocation measurements](../../qualification/measurements.md#query-reads-and-b-tree-sizing-on-storage-0800)
 
-Single-result terminals finish query admission before deciding whether they need a cursor binding. A cursorless `first()` or `try_one()` returns an optional row and skips the binding hash. A resumed `first()` checks the incoming binding and physical position. Paged reads and retained jobs continue to bind their query shape. [Single-result measurements](../../qualification/README.md#cursorless-single-result-queries-on-storage-0800)
+Single-result terminals finish query admission before deciding whether they need a cursor binding. A cursorless `first()` or `try_one()` returns an optional row and skips the binding hash. A resumed `first()` checks the incoming binding and physical position. Paged reads and retained jobs continue to bind their query shape. [Single-result measurements](../../qualification/measurements.md#cursorless-single-result-queries-on-storage-0800)
 
-Synchronous count, existence and threshold plans reject incoming cursors and return a scalar. They skip the cursor binding hash after query admission. The plain entity count still reads its maintained metadata directly. A count proven by a bounded key range uses Storage’s key-only iterator, which skips external row payloads. If the final bounds are the same inclusive key, a covered count checks physical presence once. The validated path reads each required row. Frozen IcyDB `6d421e3` also requires an authoritative presence check for a requested primary key in `db/query/plan/covering/mod.rs`. [Exact-key count measurements](../../qualification/README.md#exact-key-counts-on-storage-0802) [Installed range-count comparison](../../qualification/README.md#key-only-range-counts-on-storage-0801) A retained count binds the request so an advance can verify the original query. [Count and existence measurements](../../qualification/README.md#synchronous-count-and-existence-planning-on-storage-0800)
+Synchronous count, existence and threshold plans reject incoming cursors and return a scalar. They skip the cursor binding hash after query admission. The plain entity count still reads its maintained metadata directly. A count proven by a bounded key range uses Storage’s key-only iterator, which skips external row payloads. If the final bounds are the same inclusive key, a covered count checks physical presence once. The validated path reads each required row. Frozen IcyDB `6d421e3` also requires an authoritative presence check for a requested primary key in `db/query/plan/covering/mod.rs`. [Exact-key count measurements](../../qualification/measurements.md#exact-key-counts-on-storage-0802) [Installed range-count comparison](../../qualification/measurements.md#key-only-range-counts-on-storage-0801) A retained count binds the request so an advance can verify the original query. [Count and existence measurements](../../qualification/measurements.md#synchronous-count-and-existence-planning-on-storage-0800)
 
 In application collections, `Id<E>` delegates hashing and ordering to the primary key, as in IcyDB `5538760`, `types/identity/id.rs`. These operations require traits on the key alone.
 Fluent predicates accept an owned or borrowed `Id<E>` wherever they accept
@@ -1648,7 +1648,7 @@ deletion derive the same component from the validated parent span. Frozen IcyDB 
 builder for maintenance and integrity verification
 (`db/index/plan/mod.rs` and `db/index/plan/integrity.rs`). Preserve that
 agreement between typed writes, stored-row decoding and owner verification.
-The [matched index control](../../qualification/README.md#direct-record-member-growth-and-read-cost-0265-development)
+The [matched index control](../../qualification/measurements.md#direct-record-member-growth-and-read-cost-0265-development)
 and physical-key probe cover a required Nat16 member on insert, lookup,
 replacement and deletion. The experiment supported reusing the existing key
 codec and owner verification. A product index must bind both parent and member
@@ -1674,7 +1674,7 @@ complete-key limit, including the suffix on non-unique indexes. Only writes
 and maintenance operations that need physical keys assemble the full keys.
 An ordinary query checks membership for the visited entry; verifying the
 existence of every expected entry belongs to complete collection validation.
-The [three/eight-index listing measurement](../../qualification/README.md#ordered-document-prefix-listing-0234-worktree)
+The [three/eight-index listing measurement](../../qualification/measurements.md#ordered-document-prefix-listing-0234-worktree)
 records both the cost of additional indexes and the effect of this change.
 
 Bounded Blob fields support exact equality/range comparisons, indexes, ordering,
@@ -1693,7 +1693,7 @@ Blob substring matching, sums/averages and primary keys are not admitted.
 Native composition checks cover optional Blob DISTINCT and retained grouped
 min/max whose late winners change prefix membership. Group filtering, aggregate
 ordering and limits apply only to completed winners, with reopen between work
-chunks and result pages; see the [qualification receipt](../../qualification/README.md#blob-prefix-composition-022).
+chunks and result pages; see the [qualification receipt](../../qualification/measurements.md#blob-prefix-composition-022).
 This retains the post-aggregate selection invariant represented in frozen IcyDB
 `6d421e3`'s `executor/aggregate/runtime/tests.rs`, without copying its general
 compiled-expression evaluator. Existing comparison and finalization paths suffice.
@@ -1716,7 +1716,7 @@ the full filter. A fixed key can satisfy an entire OR clause. Any remaining
 row predicate requires reading the owner. As in frozen IcyDB's exact count
 admission (`6d421e3`, `db/session/query/exact_count.rs`), a shortcut requires
 proof for the full predicate. Primary intervals use the existing bounded
-traversal and require no maintained range counters. The [primary-range count measurements](../../qualification/README.md#primary-key-range-count-costs-0235) separate database opening and execution. Index scans retain the work budget. Metadata and index-only counts
+traversal and require no maintained range counters. The [primary-range count measurements](../../qualification/measurements.md#primary-key-range-count-costs-0235) separate database opening and execution. Index scans retain the work budget. Metadata and index-only counts
 trust the corresponding stored state. Explicit `count_validated()` checks the
 visited rows and their selected index entries. Prefix metadata counts remain unimplemented. A work limit is never
 silently reinterpreted as a partial exact result.
@@ -1818,7 +1818,7 @@ entity. The existing projection mask selects stored spans. Typed decoding assemb
 tuples in caller order and the cursor binds that order. Frozen IcyDB `6d421e3`
 also distinguishes projection order from physical order (`db/executor/covering/mod.rs`).
 Here ordinary reads continue to validate the owner, including for an ID-only page.
-The [installed projection comparison](../../qualification/README.md#typed-column-listing-on-pocketic-0273)
+The [installed projection comparison](../../qualification/measurements.md#typed-column-listing-on-pocketic-0273)
 checked SQLite page boundaries for an indexed phase listing and a sparse variant.
 Typed and named ID output each used 16 bytes per match and fetched the same owners.
 Adding the typed ID and then the typed triple to the entity-plus-named build
@@ -1893,7 +1893,7 @@ retain a position before it so the next page retries it; a row exceeding the
 whole response allowance produces an explicit size refusal, not an endless
 empty page or silent skip. These are the implemented progress/retry semantics.
 
-The 0.22.2 [live-page witness](../../qualification/README.md#live-pages-across-writes-and-upgrades-0222)
+The 0.22.2 [live-page witness](../../qualification/measurements.md#live-pages-across-writes-and-upgrades-0222)
 combines both directions, changed ordering keys and predicate membership, inserts
 and unchanged-schema upgrade. A plain tuple oracle fixes the expected repeats,
 omissions and new matches independently of cursor/key decoding. One-candidate
@@ -1954,7 +1954,7 @@ on complete results unless a separately proved execution path can finalize group
 earlier. Page-local deduplication is not whole-query distinct. Completed output
 may itself need bounded pagination and cleanup.
 
-The 0.20 [retained-envelope witness](../../qualification/README.md#retained-aggregate-envelope-020)
+The 0.20 [retained-envelope witness](../../qualification/measurements.md#retained-aggregate-envelope-020)
 qualifies selected count/sum/average finalization at 32 groups and filtered,
 ordered output pages across upgrades. Job state now has its own 16 KiB bound,
 independent of 4 KiB rows. Its numeric grouped DISTINCT workload completes with
@@ -2027,7 +2027,7 @@ qualify the implemented contract, not a production write-rate distribution or
 completion SLA. The witness reuses existing qualification endpoints and adds no
 product mechanism; the historical M0 candidate remains separate evidence.
 
-The [mounted grouped-count witness](../../qualification/README.md#mounted-grouped-count-under-interleaved-writes) qualifies the end of this interval. At a full retained chunk boundary, the scanner probes the range iterator for one more lazy entry. Exhaustion finalizes the job in that advance. Otherwise it checkpoints the last processed key and reads the next candidate on resume. The source revision must remain valid through the call that produces the completed groups. Writes to another entity in the same store can proceed between advances.
+The [mounted grouped-count witness](../../qualification/measurements.md#mounted-grouped-count-under-interleaved-writes) qualifies the end of this interval. At a full retained chunk boundary, the scanner probes the range iterator for one more lazy entry. Exhaustion finalizes the job in that advance. Otherwise it checkpoints the last processed key and reads the next candidate on resume. The source revision must remain valid through the call that produces the completed groups. Writes to another entity in the same store can proceed between advances.
 
 The 0.19 shared-capacity witness fills all 16 job slots with grouped sums,
 grouped counts, grouped DISTINCT counts and an optional-field count on a second entity.
@@ -2045,7 +2045,7 @@ binding. The applicable lesson here is that a continuation cannot acquire a new
 meaning after reuse or against another query. This independently written witness
 checks IC DB's existing retained-slot generations and query binding; it does not
 copy the token MAC, SQL/frontend layers or claim equivalent retained-job support
-in IcyDB. See the [receipt](../../qualification/README.md#shared-retained-job-capacity-019).
+in IcyDB. See the [receipt](../../qualification/measurements.md#shared-retained-job-capacity-019).
 
 The product now provides `start_count`/`resume_count`,
 `start_count_distinct::<Record>`/`resume_count_distinct::<Record>`,
@@ -2088,7 +2088,7 @@ The 0.20 envelope witness exercises invalidation,
 cancellation, interrupted cleanup and slot reuse with all 16 jobs near their
 frame bound, including a maximum-size expiry cleanup. This establishes selected
 logical progress/rollback and costs, not physical shrinking or general allocator reuse.
-On Storage 0.78.8 the [fixed-slot comparison](../../qualification/README.md#fixed-slot-job-cleanup) measured 8.13M cycles for the full warm sweep, down from 30.49M with the map layout.
+On Storage 0.78.8 the [fixed-slot comparison](../../qualification/measurements.md#fixed-slot-job-cleanup) measured 8.13M cycles for the full warm sweep, down from 30.49M with the map layout.
 
 Re-admit the caller's fluent query on each advance. Bind the exact database/schema,
 access path, predicates, source entity, numeric operation, operand/result type and
@@ -2256,7 +2256,7 @@ closed, but supported job cancellation/expiry cleanup remains available even whe
 the executable cannot resume that maintenance version. After supported maintenance
 cancellation restores unchanged source data, an unexpired job can resume its
 original checkpoint. This does not transfer jobs to a published target or bypass
-schema/algorithm identity; the [qualification receipt](../../qualification/README.md#retained-jobs-during-maintenance-018)
+schema/algorithm identity; the [qualification receipt](../../qualification/measurements.md#retained-jobs-during-maintenance-018)
 records the selected lifecycle.
 
 Native and Wasm publication regressions additionally check an unchanged entity whose
@@ -2346,7 +2346,7 @@ entry. A retained unique value stays occupied throughout final-state validation.
 Field-only edits still advance the entity revision. This adopts frozen IcyDB’s
 unchanged-membership rule while retaining IC DB’s existing-owner check.
 [Legacy mutation planner](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3/crates/icydb-core/src/db/index/plan/mod.rs#L270) ·
-[Matched Document edits](../../qualification/README.md#document-replacement-costs).
+[Matched Document edits](../../qualification/measurements.md#document-replacement-costs).
 
 Each entity's existing metadata record holds revision and row count together.
 Preparation checks the final net insert/delete delta once per changed entity;
@@ -2398,7 +2398,7 @@ by upgrade and maintenance. It retains IcyDB's final-batch uniqueness lesson fro
 a value released in the complete intended batch must not block its new owner.
 This is independently implemented qualification, not copied executor code. No
 journal overlay, reverse-reference subsystem or optional-count cache is added.
-The [mixed-history receipt](../../qualification/README.md#mixed-history-qualification-019)
+The [mixed-history receipt](../../qualification/measurements.md#mixed-history-qualification-019)
 owns its small envelope; broader workloads are still needed for general claims.
 
 The initial API uses reads of current state followed by one explicit atomic batch
@@ -2435,7 +2435,7 @@ IC DB transfers the admitted, sorted set of distinct physical keys to Storage
 traps the enclosing message before IC DB publishes row and index writes. This
 keeps physical removal in Storage and final-state admission in IC DB. Storage 0.80.0 groups up to 32 physical deletions per tree transaction.
 The enclosing canister message supplies rollback across those transactions. The
-[earlier qualification](../../qualification/README.md#experimental-sorted-bulk-removal) records the 0.78.9 adapter and prototype.
+[earlier qualification](../../qualification/measurements.md#experimental-sorted-bulk-removal) records the 0.78.9 adapter and prototype.
 
 Preparation establishes structural bounds on encoded bytes, mutations, index
 fan-out and peak memory. Remaining commit failures must roll back. The
@@ -2555,7 +2555,7 @@ not automatic inclusion or removal. Nothing here authorizes changes to IcyDB.
 | Endpoints, guards and lifecycle composition | Canic adapter owned | Direct library use and separately composed Canic endpoints |
 | Wasm build and PocketIC infrastructure | Build mechanics, upstream client and prepared external launcher | No duplicate provisioning/cache/server manager |
 | CLI/schema inspection and queries | `make db` installs; `db` runs | Thin no-SQL client, shared fluent semantics, bounded output, Canic-owned remote integration |
-| Integrity/error/metrics reporting | Optional standalone or host-owned heap counters for synchronous fluent queries, commits and retained job calls | Successful synchronous results report work and encoded bytes. Query-message observations expire at message end. See [recorder scope](../../README.md#observe-database-operations). Optional [failure logs](../../README.md#read-operational-logs) use the same operation boundaries and one bounded standalone or host-owned destination. |
+| Integrity/error/metrics reporting | Optional standalone or host-owned heap counters for synchronous fluent queries, commits and retained job calls | Successful synchronous results report work and encoded bytes. Query-message observations expire at message end. See [recorder scope](../guides/runtime.md#observe-database-operations). Optional [failure logs](../guides/runtime.md#read-operational-logs) use the same operation boundaries and one bounded standalone or host-owned destination. |
 | Old formats, cancelled plans and compatibility aliases | Historical research only | Unsupported bytes rejected intact; no legacy read path |
 | Historical implementation-shape tests | Do not port mechanically | Retain requirements and independent semantic oracles |
 
@@ -2634,9 +2634,9 @@ retained capability scope. Later detail explains the implementation and evidence
 | M0 — Scope and feasibility | Entry review accepted; mechanism probes established the chosen write, schema, query and recovery contracts | Historical probes remain scoped evidence, not product qualification |
 | M1 — Persistent records | Attribute schemas, owned codecs, broad stored types, indexes, final-state batches, references, defaults and managed timestamps; reopen/rollback and selected resource/growth comparisons | Full type-operation combinations, broader member indexes, references inside collections, primary keys wider than four fields and additional authoring policies |
 | M2 — Fluent queries | Bounded predicates, projection, proven ordered paths, bounded complete sorting with per-field directions, live pages, canonical and first-occurrence DISTINCT, grouping, counts/extrema/sums/averages and retained exact aggregation | [Bounded query closeout](#m2-bounded-query-closeout). Larger or cross-message sorting needs a consumer requirement. M4 tracks production workload acceptance and per-entity Wasm cost. |
-| M3 — Schema maintenance | Identified whole-database copy, validation, cutover, cancellation and retired cleanup; upgrade recovery, successive migrations and [byte-limited copy recovery](../../qualification/README.md#byte-limited-migration-recovery-0276-worktree) on maximum-size rows | Added entities start empty; source entities and keys must survive. Broader resource envelopes and long-term allocation policy. Supplier-specific slot reuse remains deferred |
-| M4 — Product qualification | Completed the current mounted-host pass for mixed writes, upgrade, migration, retained counts under contention and [ordinary query calls](../../qualification/README.md#ordinary-query-calls-on-the-mounted-host). SQLite supplies the external query reference. The [qualification guide](../../qualification/README.md#sqlite-reference-and-ic-db-measurements) lists installed workloads and the indexed growth check. | Production workload acceptance remains open. The read-only fixture establishes handler instructions for the measured populations; individual query cycle charges are unavailable. Revisit when an application workload, an attributable charge, or a regression gives a concrete question. |
-| M5 — Extensions | Active. Primary-key upsert is the first selected application journey. The [write contract](#6-writes-commit-and-recovery) covers lazy creation, replacement and retry. A [native batch test](../../crates/ic-db/tests/write_contracts.rs) covers changing a reference and replacing its target in one commit, refusal on a missing target, and reverse-reference enforcement after reopen. The [mounted upsert test](../../qualification/README.md#managed-upsert-across-an-installed-upgrade) covers a committed reply, same-Wasm upgrade, identical replay and atomic unique conflict. | Select further extensions against a concrete caller requirement and observable acceptance case. Open M1–M4 boundaries remain with their respective milestones. |
+| M3 — Schema maintenance | Identified whole-database copy, validation, cutover, cancellation and retired cleanup; upgrade recovery, successive migrations and [byte-limited copy recovery](../../qualification/measurements.md#byte-limited-migration-recovery-0276-worktree) on maximum-size rows | Added entities start empty; source entities and keys must survive. Broader resource envelopes and long-term allocation policy. Supplier-specific slot reuse remains deferred |
+| M4 — Product qualification | Completed the current mounted-host pass for mixed writes, upgrade, migration, retained counts under contention and [ordinary query calls](../../qualification/measurements.md#ordinary-query-calls-on-the-mounted-host). SQLite supplies the external query reference. The [qualification guide](../../qualification/README.md#sqlite-reference-and-ic-db-measurements) lists installed workloads and the indexed growth check. | Production workload acceptance remains open. The read-only fixture establishes handler instructions for the measured populations; individual query cycle charges are unavailable. Revisit when an application workload, an attributable charge, or a regression gives a concrete question. |
+| M5 — Extensions | Active. Primary-key upsert is the first selected application journey. The [write contract](#6-writes-commit-and-recovery) covers lazy creation, replacement and retry. A [native batch test](../../crates/ic-db/tests/write_contracts.rs) covers changing a reference and replacing its target in one commit, refusal on a missing target, and reverse-reference enforcement after reopen. The [mounted upsert test](../../qualification/measurements.md#managed-upsert-across-an-installed-upgrade) covers a committed reply, same-Wasm upgrade, identical replay and atomic unique conflict. | Select further extensions against a concrete caller requirement and observable acceptance case. Open M1–M4 boundaries remain with their respective milestones. |
 
 #### M2 bounded query closeout
 
@@ -2655,32 +2655,32 @@ The result occupies one byte. Covered index ranges need no owner reads.
 
 **Sort decision.** Keep the bounded complete sorter. The largest qualified open-ended workload sorts 512 candidates with a 512-candidate budget, up to four requested sort fields, a 4 KiB comparison key and 128 KiB of retained key/output buffers. Use an order-producing index for larger live listings. Reopen cross-message sorting when an actual query needs an order that an index cannot supply and the consumer can specify input consistency, page semantics and space. Frozen IcyDB’s `6d421e3` executor also separates order admission from bounded selection. Its larger-window machinery has no demonstrated need at a 32-result limit.
 
-**Disposition.** Close feature work for this bounded M2 contract. The composition review and selected SQLite and installed Wasm probes identified no outstanding correctness blocker for these combinations. A wider type/operation combination needs its own admission rule and witness. For M4 adoption, two measured costs remain: 4,504 Wasm bytes per added entity from 8 to 32 in the eight-shape fixture, and 50.30M instructions for a grouped count selecting 415 of 511 rows (32.12M on legacy). Controlled write schedules establish job invalidation and completion behavior; acceptance under real application traffic remains workload-specific. [Closeout measurements](../../qualification/README.md#bounded-m2-closeout-on-pocketic-0276-worktree)
+**Disposition.** Close feature work for this bounded M2 contract. The composition review and selected SQLite and installed Wasm probes identified no outstanding correctness blocker for these combinations. A wider type/operation combination needs its own admission rule and witness. For M4 adoption, two measured costs remain: 4,504 Wasm bytes per added entity from 8 to 32 in the eight-shape fixture, and 50.30M instructions for a grouped count selecting 415 of 511 rows (32.12M on legacy). Controlled write schedules establish job invalidation and completion behavior; acceptance under real application traffic remains workload-specific. [Closeout measurements](../../qualification/measurements.md#bounded-m2-closeout-on-pocketic-0276-worktree)
 
-M4 rechecked both costs on 0.27.8. For the dense category, an owner-validated scalar count with identical predicates used 50.05M instructions and grouping used 50.12M. The eight-shape Wasm slope remained 4,504 bytes per entity from 8 to 32. Within one 64-alternative enum, distinct named scalar payloads added 4,090 bytes over sharing one type. Warm typed query work also increased, leading to the [paired typed-admission experiment](../../qualification/README.md#typed-admission-on-compiled-schema-v1). [Grouped cost controls](../../qualification/README.md#dense-grouped-count-on-0278) and [named-type growth](../../qualification/README.md#entity-and-named-type-growth-on-0278).
+M4 rechecked both costs on 0.27.8. For the dense category, an owner-validated scalar count with identical predicates used 50.05M instructions and grouping used 50.12M. The eight-shape Wasm slope remained 4,504 bytes per entity from 8 to 32. Within one 64-alternative enum, distinct named scalar payloads added 4,090 bytes over sharing one type. Warm typed query work also increased, leading to the [paired typed-admission experiment](../../qualification/measurements.md#typed-admission-on-compiled-schema-v1). [Grouped cost controls](../../qualification/measurements.md#dense-grouped-count-on-0278) and [named-type growth](../../qualification/measurements.md#entity-and-named-type-growth-on-0278).
 
-On 0.28.0, the 8-to-32-entity growth was 2,683 bytes per entity with direct operations, 3,482 with one fluent shape and 4,519 with eight. Further size work should distinguish repeated typed call sites from shared query execution. [Installed growth matrix](../../qualification/README.md#reachable-queries-per-entity-on-0280).
+On 0.28.0, the 8-to-32-entity growth was 2,683 bytes per entity with direct operations, 3,482 with one fluent shape and 4,519 with eight. Further size work should distinguish repeated typed call sites from shared query execution. [Installed growth matrix](../../qualification/measurements.md#reachable-queries-per-entity-on-0280).
 
-Three fetch-wrapper experiments on 0.28.1 left the eight-shape slope above the comparison ceiling. Keep the shared raw executor and the existing session read borrow through typed entity decoding. Revisit this boundary if a candidate preserves that lifetime and improves the measured size and read costs. [Matched PocketIC runs](../../qualification/README.md#fetch-wrapper-experiments-on-0281).
+Three fetch-wrapper experiments on 0.28.1 left the eight-shape slope above the comparison ceiling. Keep the shared raw executor and the existing session read borrow through typed entity decoding. Revisit this boundary if a candidate preserves that lifetime and improves the measured size and read costs. [Matched PocketIC runs](../../qualification/measurements.md#fetch-wrapper-experiments-on-0281).
 
-The [matched per-entity growth comparison](../../qualification/README.md#matched-per-entity-wasm-growth) exercises the same inserts, key lookups and indexed listings on both engines. From 8 to 32 entities, IC DB adds 40% fewer bytes per entity with eight fluent shapes. At 5,818 bytes per entity it fits the 8 KiB budget. Report direct operations and repeated fluent calls separately, and retain read-cost checks when changing either boundary.
+The [matched per-entity growth comparison](../../qualification/measurements.md#matched-per-entity-wasm-growth) exercises the same inserts, key lookups and indexed listings on both engines. From 8 to 32 entities, IC DB adds 40% fewer bytes per entity with eight fluent shapes. At 5,818 bytes per entity it fits the 8 KiB budget. Report direct operations and repeated fluent calls separately, and retain read-cost checks when changing either boundary.
 
-For dense-category grouped reads, a declared equality-plus-range index reduced cost when the amount predicate excluded most owners. On 0.28.1 it also raised the full-category count and insert costs. The fluent query already benefits without a hint. Keep index choice workload-specific. [Matched reads and writes](../../qualification/README.md#grouped-count-with-a-compound-range-index).
+For dense-category grouped reads, a declared equality-plus-range index reduced cost when the amount predicate excluded most owners. On 0.28.1 it also raised the full-category count and insert costs. The fluent query already benefits without a hint. Keep index choice workload-specific. [Matched reads and writes](../../qualification/measurements.md#grouped-count-with-a-compound-range-index).
 
 #### Application qualification
 
-The [installed host comparison](../../qualification/README.md#installed-multi-entity-host-footprint-0291-worktree) measures Wasm and install/upgrade cycles for the records fixture with and without the mounted workload. Sharing aggregate admission through the resolved entity descriptor reduced the combined delta from 127,641 to 125,237 bytes. In a separate matched pair, enabling the same retained counts on a second entity still adds 5,984 bytes. A production canister still needs its own size and cycle budget.
+The [installed host comparison](../../qualification/measurements.md#installed-multi-entity-host-footprint-0291-worktree) measures Wasm and install/upgrade cycles for the records fixture with and without the mounted workload. Sharing aggregate admission through the resolved entity descriptor reduced the combined delta from 127,641 to 125,237 bytes. In a separate matched pair, enabling the same retained counts on a second entity still adds 5,984 bytes. A production canister still needs its own size and cycle budget.
 
-The [skewed application workload](../../qualification/README.md#skewed-application-workload-02310)
+The [skewed application workload](../../qualification/measurements.md#skewed-application-workload-02310)
 checks a 128-item listing and exact count on the same Canic mount. Moving an
 item changes indexed membership and invalidates an in-progress count. A new
 count finishes across upgrade. The fixture measures complete listings before
 and after the first post-upgrade update, with budgets of 1, 8 and 32
 candidates per page and a fixed two-row output limit. The qualification
 application uses eight candidates by default and accepts an explicit budget
-for sparse-page and larger-page comparisons. The [live continuation witness](../../qualification/README.md#live-listing-after-the-cursor-row-is-deleted) also resumes an empty page after its last examined row is deleted and other items enter or leave the filter. A second mounted case holds filter membership fixed and moves two items across a score-order boundary, demonstrating both a repeated ID and a missed ID.
+for sparse-page and larger-page comparisons. The [live continuation witness](../../qualification/measurements.md#live-listing-after-the-cursor-row-is-deleted) also resumes an empty page after its last examined row is deleted and other items enter or leave the filter. A second mounted case holds filter membership fixed and moves two items across a score-order boundary, demonstrating both a repeated ID and a missed ID.
 
-The [mounted batch comparison](../../qualification/README.md#mounted-indexed-updates-by-batch-size) measures total cycles and peak handler work for the same twelve indexed changes committed in batches of one, four and twelve. Each run checks the resulting rows, index order and per-batch revision advancement.
+The [mounted batch comparison](../../qualification/measurements.md#mounted-indexed-updates-by-batch-size) measures total cycles and peak handler work for the same twelve indexed changes committed in batches of one, four and twelve. Each run checks the resulting rows, index order and per-batch revision advancement.
 
 The CLI demonstrates product schemas, bounded queries and aggregates against a
 temporary local fixture. Version 0.18 adds `db migration-demo`
@@ -2738,7 +2738,7 @@ IcyDB `6d421e3`'s `sql_query_result_from_statement_keeps_blob_projection_typed_u
 regression supplies the binary-versus-display distinction; its SQL packaging and
 dynamic result hierarchy are not copied.
 
-The [schema inspection API](../../README.md#inspect-a-compiled-store-schema) borrows
+The [schema inspection API](../guides/schema.md#inspect-a-compiled-store-schema) borrows
 compiled entity descriptors and emits each reachable named definition once. Like frozen
 IcyDB's `db/schema/describe` at `6d421e3`, IC DB reports admitted metadata. Here
 the executable supplies the descriptors, including checked types. Maintained counts
@@ -2752,7 +2752,7 @@ the prepared Testkit launcher owns the server, including a console-specific
 one-hour total command limit with Testkit 0.111.0 and cleanup on exit (the earlier
 0.106.0 launcher used a 24-hour console idle timeout). No heartbeat or silent restart is added.
 Exact commands, limits and regression evidence live in the
-[installed-console guide](../../qualification/README.md#installed-console).
+[installed-console guide](../../qualification/measurements.md#installed-console).
 Frozen IcyDB `6d421e3` supplies the named-schema rendering lesson
 (`shell/render/tests.rs`, `verbose_dossier_golden`) and Rustyline precedent
 (`shell/interactive.rs`); its SQL statement loop and persistent dossier are not
@@ -2780,7 +2780,7 @@ files remain untracked in the read-only review at Canic HEAD `e84702b` on
 At that historical review, application CLI support and a common inspection protocol
 were outstanding. The committed contract and native client below supersede that
 status. See the
-[integration receipt](../../qualification/README.md#canic-typed-application-integration-019).
+[integration receipt](../../qualification/measurements.md#canic-typed-application-integration-019).
 
 This preserves IcyDB's application-supplied, synchronous caller authorization
 before request construction (`crates/icydb/src/guards/mod.rs`, frozen `6d421e3`).
@@ -2815,7 +2815,7 @@ application support. The existing prefix-count experiment stays parked.
 
 SQLite is the sole external result reference. Installed workloads measure IC DB instruction costs, cycles, Wasm size and stable-memory use directly. Historical comparisons remain attributable to the revisions in their receipts.
 
-The native records witness exercises restricted deletion with 511 staged child removals and one surviving reference. After repointing the survivor, the same batch succeeds. Reopen and indexed enumeration recover all 257 children of the adjacent parent. A separate [installed self-reference workload](../../qualification/README.md#cross-chunk-reference-migration-018) measures full-batch refusal with the first or 32nd reverse-index entry still live, followed by bounded deletes across upgrade.
+The native records witness exercises restricted deletion with 511 staged child removals and one surviving reference. After repointing the survivor, the same batch succeeds. Reopen and indexed enumeration recover all 257 children of the adjacent parent. A separate [installed self-reference workload](../../qualification/measurements.md#cross-chunk-reference-migration-018) measures full-batch refusal with the first or 32nd reverse-index entry still live, followed by bounded deletes across upgrade.
 
 The next qualification emphasis is realistic combinations and operational bounds:
 larger/reference-heavy datasets, aggregate contention, entity/query/endpoint
@@ -2830,13 +2830,13 @@ paths. The public operand enum gains a Blob variant; existing schema identities
 and stored row/key/job representations are unchanged. Retained Decimal averages now also exercise the existing console
 adapter through 13 datasets and upgrades, preserving final-only signed even-tie
 rounding, presence counts and fitting averages of widened totals. The
-[Decimal receipt](../../qualification/README.md#retained-decimal-averages-0210)
+[Decimal receipt](../../qualification/measurements.md#retained-decimal-averages-0210)
 distinguishes this from earlier synchronous coverage.
 Frozen IcyDB `6d421e3`'s `value_reducer/tests.rs` and grouped-state
 tests supply the invariant that a selected text value survives later inputs and
 ignores nulls; this witness independently checks durable ownership through heap
 loss rather than copying its value reducer or expression engine. The
-[qualification receipt](../../qualification/README.md#retained-variable-sized-values-0210)
+[qualification receipt](../../qualification/measurements.md#retained-variable-sized-values-0210)
 owns workload bounds and evidence; this is not a matched performance comparison.
 
 The 0.18 `make m3-references` probe now checks 256 rows in 128 reference pairs
@@ -2847,7 +2847,7 @@ final-batch restricted deletion. After publication, 254 references to one target
 exercise refusal beyond a deleted prefix and bounded explicit deletion across an
 upgrade. This qualifies the existing mechanism for one small-row entity, not
 nested references or arbitrary populations. Phase bounds and measured
-instructions live in the [qualification receipt](../../qualification/README.md#cross-chunk-reference-migration-018).
+instructions live in the [qualification receipt](../../qualification/measurements.md#cross-chunk-reference-migration-018).
 
 The M2 slice delivers `Database::query::<E>()` with up to eight comparisons over
 top-level ordered scalar/unit-enum fields, plus absence checks on every optional
@@ -2927,7 +2927,7 @@ The fixture CLI accepts `--text FIELD OP VALUE` for a text literal (including
 an empty string), `--bool FIELD true|false` for Boolean equality, and
 `--compare LEFT OP RIGHT` for a field comparison. Fixing `published` lets an
 ordered Document title listing seek a literal prefix on `(published, title)`.
-The [two-page PocketIC comparison](../../qualification/README.md#ordered-document-prefix-listing-0234-worktree) checks candidate counts, tied titles and continuation cost.
+The [two-page PocketIC comparison](../../qualification/measurements.md#ordered-document-prefix-listing-0234-worktree) checks candidate counts, tied titles and continuation cost.
 Both `db query` and `db aggregate` pass these filters to the fluent builder,
 including on each retained resume. Document queries project `title` and
 optional `note` through typed `fetch_as` records. The output-byte limit
@@ -3358,7 +3358,7 @@ an exact index range in either filter order. At most one owner qualifies, so
 any admitted output order holds. Frozen IcyDB `6d421e3` uses the same reasoning
 for exact primary-key reads in `db/query/plan/covering/mod.rs`. The scanner validates the owner and
 checks residual predicates. Sparse indexes require present values in every
-optional component. After predicate and continuation bounds are intersected, identical inclusive endpoints identify one physical key. Row traversal then uses Storage’s exact lookup and runs the ordinary owner, row and predicate checks on a hit. [Exact-key measurements](../../qualification/README.md#exact-key-fluent-reads-on-storage-0801) Existing
+optional component. After predicate and continuation bounds are intersected, identical inclusive endpoints identify one physical key. Row traversal then uses Storage’s exact lookup and runs the ordinary owner, row and predicate checks on a hit. [Exact-key measurements](../../qualification/measurements.md#exact-key-fluent-reads-on-storage-0801) Existing
 cursors continue on their admitted traversal. Partial keys and OR alternatives
 alone do not prove uniqueness. The literal comparison methods `eq`, `ne`, `lt`, `lte`, `gt` and `gte` follow frozen
 IcyDB `6d421e3`'s `db/query/expr/filter/mod.rs` spellings and construct the same
@@ -3539,7 +3539,7 @@ including records after the eventual output limit would have been filled.
 Observe input exhaustion before sorting; reaching the work bound refuses even
 when the last allowed candidate happens to be the final row. Never return a
 sorted input prefix as a globally ordered result. The installed
-[ranked listing check](../../qualification/README.md#ranked-project-listing)
+[ranked listing check](../../qualification/measurements.md#ranked-project-listing)
 exercises this boundary and compares time-ordered traversal, price-bounded
 complete sorting and equality-prefix complete sorting with SQLite. When the
 price and time indexes coexist, the time index supplies the requested live order.
@@ -3767,7 +3767,7 @@ row decoder to the same tuple-key builder used during accumulation. The 255-key 
 representative. The retained checkpoint avoids replaying input for each page.
 Only projected record bytes count toward the output budget. The 0.25 release used transport version 2 above position 32 and version 1 below or at that boundary. A changed source
 invalidates an unfinished run. Completed pages keep their captured revision.
-The [release-boundary probe](../../qualification/README.md#ordered-distinct-release-compatibility)
+The [release-boundary probe](../../qualification/measurements.md#ordered-distinct-release-compatibility)
 verified that the 0.25.0 candidate resumes both an unfinished canonical DISTINCT
 job and a completed page cursor from 0.24.4.
 For M2, keep exact scattered DISTINCT within one retained frame. Capacity
@@ -3830,7 +3830,7 @@ The first counting terminals are synchronous `count()` and
 `Aggregate<Vec<GroupCount<Record>>>` with execution/encoded-output costs. Counts
 include every matching row; an absent group key is a group, not a discarded
 operand. Empty scalar counts yield zero and empty grouped counts yield no groups.
-`using_index(name, prefix).count_index_entries()` counts physical keys in the selected secondary index range. It accepts the index’s typed leading operands and refuses additional row predicates. It fetches zero owner rows, so a dangling entry contributes to the result. The range iterator proves completion even when its length exactly matches the work limit. One further entry returns `Limit` before its key or value is inspected. The same rule applies to primary-key intervals and covered index ranges selected by `count()`. The operation adds no stored metadata or write work. The [prefix-count comparison](../../qualification/README.md#prefix-count-paths-0234) measures this contract alongside owner validation and legacy maintained counts.
+`using_index(name, prefix).count_index_entries()` counts physical keys in the selected secondary index range. It accepts the index’s typed leading operands and refuses additional row predicates. It fetches zero owner rows, so a dangling entry contributes to the result. The range iterator proves completion even when its length exactly matches the work limit. One further entry returns `Limit` before its key or value is inspected. The same rule applies to primary-key intervals and covered index ranges selected by `count()`. The operation adds no stored metadata or write work. The [prefix-count comparison](../../qualification/measurements.md#prefix-count-paths-0234) measures this contract alongside owner validation and legacy maintained counts.
 
 For membership counts over complete physical keys, a fixed index prefix can
 settle alternatives in a mandatory OR clause. A true alternative admits the
@@ -4131,7 +4131,7 @@ grouped. Float64 sums and averages allocate the 272-byte total. The Float64 algo
 has its own job binding and stores 34 little-endian words with the existing
 presence count. Restore checks the exact payload length and bounds its magnitude
 by the number of present inputs times the maximum finite operand.
-The [installed product witness](../../qualification/README.md#float64-sums-across-upgrade)
+The [installed product witness](../../qualification/measurements.md#float64-sums-across-upgrade)
 covers a real cursor, refusal with preserved backing, a smaller retry and
 reopen after upgrade. Both widths reuse the exact total and present count for averages.
 Finalization divides the magnitude by the present count in subnormal units.
@@ -5081,7 +5081,7 @@ old keys, temporary copies, values and allocator overhead. It is not a peak-memo
 or instruction measurement. Requalify suppliers without optimizing the product
 around current size classes.
 
-A store admits up to 128 entities. Larger schemas should revisit their store boundaries. The [single-store width measurements](../../qualification/README.md#single-store-width-on-pocketic)
+A store admits up to 128 entities. Larger schemas should revisit their store boundaries. The [single-store width measurements](../../qualification/measurements.md#single-store-width-on-pocketic)
 cover game schemas with many small entities. Creation was the largest measured width cost.
 Each validation pass checks the store's metadata before its first page.
 
@@ -5116,11 +5116,11 @@ instruction envelope. The separate `make m1-write-envelope` now exercises a
 32-row/128 KiB batch with eight four-field indexes, 512-byte keys and unindexed padding.
 Independent raw-byte expectations cover all 32 rows and 256 index entries; no
 product budget tracker or mutation executor is added. The
-[qualification contract](../../qualification/README.md#maximum-write-envelope)
+[qualification contract](../../qualification/measurements.md#maximum-write-envelope)
 records the measured costs and limits of this selected shape. Tree size, richer
 constraints/types, allocator history and peak heap need their own evidence. Section 10
 records the first matched scalar costs. The separately selected
-[high-fan-out comparison](../../qualification/README.md#matched-high-fan-out-writes)
+[high-fan-out comparison](../../qualification/measurements.md#matched-high-fan-out-writes)
 uses 48-byte Text values because frozen IcyDB rejects the original large keys
 under its 512-byte index-key bound. Before host reuse and operation-specific
 revision admission, the shared 32-row/eight-index workload measured
@@ -5158,7 +5158,7 @@ For retained aggregates, report peak instructions and attributable cycles per up
 as well as the total cost to finish or invalidate the job. Label handler-only measurements
 and report unavailable cycle charges explicitly.
 
-The [0.22.3 application and growth measurements](../../qualification/README.md#application-workload-and-wasm-growth-on-storage-078)
+The [0.22.3 application and growth measurements](../../qualification/measurements.md#application-workload-and-wasm-growth-on-storage-078)
 qualify one three-entity lifecycle on Storage 0.78.0. In the controlled fluent
 fixture, seven additional typed entities add 4,015 uncompressed Wasm bytes each
 on average. Seven additional shapes on one entity add 1,309 bytes in total.
@@ -5169,14 +5169,14 @@ The [IcyDB comparison matrix](https://github.com/dragginzgame/ic-db/blob/v0.42.5
 was the historical cross-product summary of recorded matched costs, structural differences
 and gaps. The detailed receipts below and in qualification own their evidence.
 
-The [matched first-page fluent probe](../../qualification/README.md#matched-fluent-first-pages-018)
+The [matched first-page fluent probe](../../qualification/measurements.md#matched-fluent-first-pages-018)
 checked six indexed/residual query cases on both typed APIs over 32 rows,
 before and after upgrade. IC DB uses 64.8–73.7% fewer instructions for those
 successful cases. Legacy public-lane scan/sort refusals and differing limit/cursor
 contracts are recorded separately; no broad fluent parity or successful-sort
 speedup follows. The probe reuses the scalar hosts/oracle without product changes.
 
-The 0.19 [grouped comparison](../../qualification/README.md#matched-grouped-aggregates-019)
+The 0.19 [grouped comparison](../../qualification/measurements.md#matched-grouped-aggregates-019)
 adds count/sum/min/max over required Nat64 categories to those same hosts. All 32
 cases agree with independent results before/after upgrade and preserve backing.
 Four-group queries use 74.0–76.0% fewer IC DB instructions. Legacy integer sums
@@ -5185,7 +5185,7 @@ were refused by the frozen public lane, so both final queries use explicit group
 keys. No product mechanism or frozen code is copied or changed. Rich types,
 averages, retained jobs, resource ceilings and contention remain unmatched.
 
-The broader 0.19 [query matrix](../../qualification/README.md#broad-query-matrix-019)
+The broader 0.19 [query matrix](../../qualification/measurements.md#broad-query-matrix-019)
 now checks 195 cases across balanced/skewed 32/128/511-row populations before and
 after upgrade: 4,680 checked executions, 1,908 successful matched pairs and 432
 separately reported legacy sort refusals. The original small-fixture gains do not
@@ -5199,7 +5199,7 @@ needs its own semantic and mixed-selectivity evidence. This benchmark introduces
 no counter, optimizer framework, codec or product behavior change. It retains
 negative results and does not treat unsupported requests as performance wins.
 
-The subsequent [access-path control](../../qualification/README.md#aggregate-access-path-control-019)
+The subsequent [access-path control](../../qualification/measurements.md#aggregate-access-path-control-019)
 confirms that selecting an index unconditionally would regress dense grouping:
 at 511 rows, explicit indexed grouping is about 7× cheaper for missing categories
 but 4.1–4.2× more expensive for the whole input. Even a populated quarter of the
@@ -5207,7 +5207,7 @@ fixture is cheaper through the primary scan. Keep the current default and explic
 selection; do not introduce a supplier-specific crossover constant or infer a
 new optimizer framework from the selective-case loss alone.
 
-The [maintained-prefix candidate](../../qualification/README.md#maintained-prefix-count-candidate-019)
+The [maintained-prefix candidate](../../qualification/measurements.md#maintained-prefix-count-candidate-019)
 is isolated from the product engine. It tests exact stable first-component counters
 with signed net batch deltas and explicit metadata lookup, retaining row-validating
 counting. The selected 512-row count drops from 7.80M to 0.67M instructions, at
@@ -5220,7 +5220,7 @@ bounded publication-validation policy; the current probe only validates counter
 record shape and independently checks selected rebuilt results. No public API,
 format change, automatic planner policy or runtime DDL is adopted by this probe.
 
-The [exact-count scaling probe](../../qualification/README.md#exact-count-scaling-019)
+The [exact-count scaling probe](../../qualification/measurements.md#exact-count-scaling-019)
 records a counterexample to blanket performance claims. IC DB scans and legacy
 reads maintained cardinality: by 128 rows legacy is cheaper for populated entity
 and category counts in this fixture. At 512 rows, IC DB's whole-entity synchronous
@@ -5234,7 +5234,7 @@ atomic updates, format admission and maintenance; this original scan probe chang
 no product mechanism. The preceding grouped receipt now explicitly
 records IC DB's default primary scan versus legacy's selected index.
 
-The [count decomposition](../../qualification/README.md#count-cost-decomposition-019)
+The [count decomposition](../../qualification/measurements.md#count-cost-decomposition-019)
 separates opening from real query execution and fixed-fixture raw supplier
 controls. With 512 rows/129 category matches, indexed work is 7.38M instructions;
 raw index traversal is 1.08M and adding owner-row fetches raises it to 5.58M.
@@ -5243,7 +5243,7 @@ Today `count_validated()` requests that guarantee explicitly. Ordinary `count()`
 can count a fully covered index range without fetching owners. The figures above
 measure the earlier implementation.
 
-The isolated [entity-count candidate](../../qualification/README.md#maintained-entity-count-candidate-019)
+The isolated [entity-count candidate](../../qualification/measurements.md#maintained-entity-count-candidate-019)
 adds eight bytes to the existing revision record, with final batch deltas and no
 extra metadata key/write or WAL. At 512 rows its metadata count costs 574,791
 instructions versus legacy's 1,413,832; the host adds 1,159 Wasm bytes and sampled
@@ -5256,7 +5256,7 @@ cut; earlier formats refuse intact. The adopted physical format versions all
 live/frozen/copy records instead of changing the schema fingerprint. Prefix
 counts require their own bounded storage/write-fan-out decision;
 the addition does not resolve that measured gap. The
-[adopted receipt](../../qualification/README.md#maintained-count-adoption-019)
+[adopted receipt](../../qualification/measurements.md#maintained-count-adoption-019)
 records the final +967 Wasm bytes and about 0.11% sampled write-journey overhead,
 plus product fault and maintenance checks; candidate figures above remain historical.
 
@@ -5264,7 +5264,7 @@ The figures below are an evidence history, tied to their recorded source,
 supplier graph and reachable workload. Successive runs do not form a benchmark
 of the entire current engine. Preserve those identities and limitations; current
 delivery status belongs in section 9. The
-[2026-11-16 scalar refresh](../../qualification/README.md#scalar-comparison-refresh-018)
+[2026-11-16 scalar refresh](../../qualification/measurements.md#scalar-comparison-refresh-018)
 reruns the existing matched workload against current IC DB and frozen IcyDB;
 earlier receipts below remain historical rather than being silently replaced.
 
@@ -5410,7 +5410,7 @@ IC DB source is `14a2810bd7fd59343259d8573305e9d928896946` plus the captured loc
 qualification additions; tracked diffs and per-file hashes identify local changes,
 including untracked fixture files.
 Reproduction and evidence locations are in the
-[qualification instructions](../../qualification/README.md#matched-scalar-records).
+[qualification instructions](../../qualification/measurements.md#matched-scalar-records).
 This adds one private measurement host and shares the existing baseline driver;
 no product crate, runtime dependency, stored representation or engine path changes.
 
@@ -5633,7 +5633,7 @@ describe historical investigations below. While the measured slopes fit, priorit
 query and write costs. Continue reporting whole-host size and operation reachability.
 `make m1-entity-growth` now selects the first controlled 1/8/32-entity probe with
 one endpoint and the same typed scalar operations. Its
-[qualification contract](../../qualification/README.md#controlled-entity-growth)
+[qualification contract](../../qualification/measurements.md#controlled-entity-growth)
 records independent row/index isolation and upgrade checks, complete Wasm/code
 bytes, and separate opening/operation instruction intervals. This applies the
 measurement lesson from IcyDB's
@@ -5686,7 +5686,7 @@ but differs in code bytes from the measured release artifact and does not establ
 a removable-byte total.
 Full results, complete-call cycles, cold
 opening costs, artifact identity and scope are in the
-[fluent composition evidence](../../qualification/README.md#controlled-fluent-composition).
+[fluent composition evidence](../../qualification/measurements.md#controlled-fluent-composition).
 Heterogeneous types, projected/aggregate outputs and Canic endpoint growth remain
 separate work; no blanket monomorphisation or application performance claim follows.
 
@@ -5708,7 +5708,7 @@ seven-added-entity slope falls from 54,386 to 49,916 bytes, or 7,769 to 7,131 by
 per entity. All sampled warm fluent operation instructions/cycles improve; direct
 controls are byte-identical. The current first-query work costs are 123,652 /
 124,063 / 155,848 instructions for one-shape / eight-shape / eight-entity builds.
-The [fluent-boundary result table](../../qualification/README.md#shared-fluent-boundaries-018)
+The [fluent-boundary result table](../../qualification/measurements.md#shared-fluent-boundaries-018)
 records artifacts, fixed-cost tradeoffs and validation. An additional `get` boundary
 was rejected because it saved only about 42 bytes per entity while increasing the
 one-entity read cost. Direct paths remain unchanged. The 2 KB objective / 4 KB
@@ -5726,7 +5726,7 @@ loses another 4,989 raw / 4,992 code bytes; the one-entity eight-shape build add
 cycles. Fluent/mapping costs move by at most two instructions/cycles, including
 one two-unit increase; that small tradeoff is retained with the size reduction.
 Buffered pages and higher-cost traversal candidates were discarded. The
-[direct-traversal evidence](../../qualification/README.md#shared-direct-traversal-018)
+[direct-traversal evidence](../../qualification/measurements.md#shared-direct-traversal-018)
 owns the exact table, qualification and limitations. The original 7,769-byte slope
 is now 18.8% lower, but the combined result still exceeds the 4 KB ceiling.
 
@@ -5742,7 +5742,7 @@ Generated-decoder, key-extraction and batch-append outlining probes saved no byt
 and were removed, applying IcyDB's 0.251 lesson that apparent duplication is not
 necessarily repeated machine code. Consuming the raw page during decoding also
 measured worse and was discarded. The
-[typed conversion evidence](../../qualification/README.md#shared-typed-page-conversion-018)
+[typed conversion evidence](../../qualification/measurements.md#shared-typed-page-conversion-018)
 owns the table and scoped qualification. The 4 KB ceiling remains unmet.
 Further request-default and shared batch-admission probes saved only 82 and 36
 bytes per entity respectively while increasing selected read/insert costs; both
@@ -5760,7 +5760,7 @@ A separate streaming primary-page boundary measures 5,503 bytes without changing
 the API or storing a second page. Neither prototype is retained, and their gains
 are not additive. A matched mixed-integer-width control adds another 609 bytes
 per entity over its uniform control; the original slope is not a general schema
-cost. The [deeper qualification evidence](../../qualification/README.md#deeper-specialization-investigation-018)
+cost. The [deeper qualification evidence](../../qualification/measurements.md#deeper-specialization-investigation-018)
 owns attribution, tradeoffs and exact scope.
 
 Address these boundaries before multiplying typed operations or generated Canic
@@ -5787,7 +5787,7 @@ is now 4,294 raw bytes per entity; direct growth is 2,789. Retain the measured
 tradeoff of up to 98 extra work instructions on first inserts and 44 on a
 two-call read/replace journey; sampled direct/fluent reads use fewer instructions,
 but standalone direct-read total cycles increase. The 4 KB combined ceiling is
-still unmet. The [admitted-descriptor evidence](../../qualification/README.md#admitted-descriptors-at-typed-read-boundaries-018)
+still unmet. The [admitted-descriptor evidence](../../qualification/measurements.md#admitted-descriptors-at-typed-read-boundaries-018)
 owns exact costs, mixed-layout controls and qualification. All earlier query
 context/ownership experiments are removed; the public fluent builder and codecs
 are unchanged by this increment.
@@ -5800,7 +5800,7 @@ improve, while one-entity calls add 20–203 instructions/cycles. Public revisio
 reads also reuse the admitted entity ID, removing a redundant membership lookup:
 sampled reads save 27 instructions/cycles, for 35 extra raw/code bytes in the
 eight-entity build. Ordinary entity-page growth is therefore about 4,298 bytes,
-not a new improvement on 4,294. The [projection/revision evidence](../../qualification/README.md#projection-decoding-and-admitted-revision-reads-018)
+not a new improvement on 4,294. The [projection/revision evidence](../../qualification/measurements.md#projection-decoding-and-admitted-revision-reads-018)
 owns scope and costs. A more aggressive entity-fetch admission split was rejected
 for increased request-handling costs. No authoring, codec, stored representation
 or public builder contract changes; the combined ceiling remains unmet.
@@ -5814,7 +5814,7 @@ recovers most of an observed ordinary-read regression, with 125–161 additional
 sampled instructions/cycles retained for the broader contract relative to the
 earlier baseline; the eight-row sorted case saves 1,777–1,818. Direct reads and
 write journeys remain unchanged in these samples. The
-[expanded-sort measurement](../../qualification/README.md#expanded-sorting-costs-and-direction-admission-018)
+[expanded-sort measurement](../../qualification/measurements.md#expanded-sorting-costs-and-direction-admission-018)
 records exact total/code bytes, costs and limitations. No new proof object, cache
 or persisted representation is added; this does not resolve the entity-growth ceiling.
 
@@ -5867,7 +5867,7 @@ and supplier responsibilities are included.
 
 Canic owns remote inspection, target selection and credentials through
 `canic db inspect`. IC DB qualifies its database behavior behind the mounted
-application handlers. The [mixed-history fixture](../../qualification/README.md#mixed-history-qualification-019)
+application handlers. The [mixed-history fixture](../../qualification/measurements.md#mixed-history-qualification-019)
 exercises authorization, queries, writes and upgrade recovery on PocketIC.
 
 The accepted broad query/type scope remains intact. Nested references/indexes,
@@ -5929,7 +5929,7 @@ Read-only investigation on 2026-11-13:
   checkout as obsolete and deleted it. Its schema proposal and consumer-specific
   milestone gates have been removed. GitHub metadata confirms the authorized
   tier-2 source is private `dragginzgame/toko`, default branch `development`.
-  The [ordered listing probe](../../qualification/README.md#ordered-listing-beyond-one-calls-scan-budget)
+  The [ordered listing probe](../../qualification/measurements.md#ordered-listing-beyond-one-calls-scan-budget)
   records a subsequent pinned review of one marketplace ordering. Future
   compatibility findings must record the inspected revision; repository access
   alone does not validate the withdrawn local observations.
@@ -5964,10 +5964,10 @@ success or refusal. Platform owns the executor; no compatibility executor or
 database endpoint layer is introduced. Storage and frozen IcyDB still select
 Runtime 0.22.5 for raw IC imports. These are supplier-owned boundaries, not a
 second old executor. Old Types 0.20.4 remains only in the frozen IcyDB graph.
-The [adoption receipt](../../qualification/README.md#platform-adoption-019)
+The [adoption receipt](../../qualification/measurements.md#platform-adoption-019)
 records cross-runtime identity persistence and focused rollback/maintenance checks;
 the schema contract, owned durable codec and stored format are unchanged.
-The [0.23.13 refresh](../../qualification/README.md#platform-patch-refresh-019)
+The [0.23.13 refresh](../../qualification/measurements.md#platform-patch-refresh-019)
 adds unused raw memory/cycle APIs without changing the existing executor/identity
 source. Storage remains the allocation/collection owner. The subsequent harness
 migration follows IC Tooling's qualified external-session recipe: the driver
@@ -5977,7 +5977,7 @@ external bootstrap, never as a driver library. Make probes and standalone `db`
 delegate server ownership to that launcher without implicit downloads. No new
 runtime wrapper, pool or server manager is added. Missing/malformed endpoints,
 rollback, CLI startup and observed deletion qualify this narrower boundary; see
-the [receipt](../../qualification/README.md#external-simulator-ownership-019).
+the [receipt](../../qualification/measurements.md#external-simulator-ownership-019).
 Shared fixture declarations now live in a private qualification schema crate,
 preserving two-stage collection with ordinary host/target Cargo dependencies.
 Directory modules and ordinary test modules replace the remaining source-path

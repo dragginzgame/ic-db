@@ -1,5 +1,11 @@
 # IC DB changelog
 
+## [0.52.4] - Unreleased
+
+### 📚 Documentation
+
+- The README walks through a runnable schema and indexed lookup. Dedicated guides cover schema authoring, runtime usage, the CLI, and qualification commands. [#60](https://github.com/dragginzgame/ic-db/issues/60)
+
 ## [0.52.3] - 2026-12-02
 
 ### 🔄 Changed

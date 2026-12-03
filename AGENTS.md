@@ -32,7 +32,7 @@ This overlay owns local authority, product boundaries and qualification choices.
 
 - Import `ic_db::design::prelude::*` wherever a Rust module or example declares
   IC DB schema types. Use unqualified schema attributes and import additional
-  runtime APIs explicitly as needed. Follow the [schema authoring rules](README.md#schema-authoring-rules)
+  runtime APIs explicitly as needed. Follow the [schema authoring rules](docs/guides/schema.md#schema-authoring-rules)
   for reference field naming (`parent_id` for a stored parent ID) and entity option
   placement, including `timestamps` immediately after `fields(...)`.
 - Use attribute-owned declarations with empty struct bodies and logical schema
@@ -58,7 +58,7 @@ This overlay owns local authority, product boundaries and qualification choices.
 - Canic owns remote application inspection, caller identity, transport and endpoint
   qualification. IC DB owns the local fixture console and database semantics.
 - The declaring crate owns the schema build script, build dependency and generated assembly.
-  Follow the [shared schema example](README.md#build-a-shared-schema-in-its-owning-crate).
+  Follow the [shared schema example](docs/guides/schema.md#build-a-shared-schema-in-its-owning-crate).
   Consumers import the canister type and its `CompiledCanister::STORES`. When extracting a
   schema, remove all generation machinery from the consumer in the same patch. Register new
   import-only fixture pairs in the [ownership check](scripts/check-schema-builds.pl) and run
@@ -134,7 +134,7 @@ Qualification must resolve and run independently of the frozen repository, its c
 
 ## Local commands and presentation
 
-The [release scope and recovery contract](README.md#validation-scope-and-recovery)
+The [release scope and recovery contract](docs/operations/development.md#validation-scope-and-recovery)
 owns gate selection. Run `make release-adapter-test` after orchestration changes;
 use the shared runner's retained evidence and saved phases. Partial failed-gate
 logs are not reusable proof; do not add local skip flags or another receipt framework.
