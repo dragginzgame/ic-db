@@ -323,6 +323,26 @@ enum Kind {
     Delete(RowKey),
 }
 
+struct EncodedRow {
+    bytes: Vec<u8>,
+    info: RowInfo,
+}
+
+impl EncodedRow {
+    // Keep encoding and key extraction together so compatible layouts can share them.
+    #[inline(never)]
+    fn from_entity<E: Entity>(row: &E) -> Result<Self, Error> {
+        let bytes = row.encode()?;
+        if bytes.len() > E::SCHEMA.max_row_bytes {
+            return Err(Error::Limit);
+        }
+        Ok(Self {
+            bytes,
+            info: row.__row_info(),
+        })
+    }
+}
+
 impl Batch {
     /// Maximum number of staged row mutations per atomic commit.
     /// The independent 128 KiB limit on encoded new-row payload also applies.
@@ -437,17 +457,21 @@ impl Batch {
     }
 
     fn put<E: Entity>(&mut self, row: &E, mode: WriteMode) -> Result<(), Error> {
-        let bytes = row.encode()?;
-        if bytes.len() > E::SCHEMA.max_row_bytes {
-            return Err(Error::Limit);
-        }
-        // encode() admitted field/row bounds. Keys come from that same typed
-        // value; decoding freshly encoded bytes would duplicate codec work.
-        let info = row.__row_info();
+        self.put_encoded(E::SCHEMA, mode, EncodedRow::from_entity(row))
+    }
+
+    #[inline(never)]
+    fn put_encoded(
+        &mut self,
+        entity: &'static EntitySchema,
+        mode: WriteMode,
+        row: Result<EncodedRow, Error>,
+    ) -> Result<(), Error> {
+        let EncodedRow { bytes, info } = row?;
         let len = bytes.len();
         self.push(
             Mutation {
-                entity: E::SCHEMA,
+                entity,
                 kind: Kind::Put(mode, bytes, info),
             },
             len,

@@ -5081,11 +5081,11 @@ old keys, temporary copies, values and allocator overhead. It is not a peak-memo
 or instruction measurement. Requalify suppliers without optimizing the product
 around current size classes.
 
-A store admits up to 128 entities. Larger schemas should revisit their store boundaries. The [single-store width measurements](../../qualification/measurements.md#single-store-width-on-pocketic)
-cover game schemas with many small entities. Creation was the largest measured width cost.
+A store admits up to 256 entities. Schema copy persists their zero-based positions in one byte (0 through 255). The [single-store width measurements](../../qualification/measurements.md#single-store-width-on-pocketic)
+cover game schemas with many small entities. From 128 to 256 entities, creation instructions more than doubled while post-upgrade open rose by less than 1%.
 Each validation pass checks the store's metadata before its first page.
 
-Current bounds: 128 entities/store, 32 fields/entity, 64 UTF-8 bytes/name, eight indexes/
+Current bounds: 256 entities/store, 32 fields/entity, 64 UTF-8 bytes/name, eight indexes/
 entity and four components/index; 512 mutations/batch, 128 KiB total encoded new-row
 payload, 16 KiB/row by default (explicit entity limit up to 128 KiB), 512 bytes/complete index key, and 1–32 rows/page. The flat scalar codec checks the input row
 bound and field lengths before allocating owned values; total variable payload

@@ -19,7 +19,7 @@ Run these commands from the repository root. The private qualification workspace
 | Native result agreement with SQLite | `make m2-sqlite-reference` |
 | Installed listing, sort and ranking costs with SQLite result checks | `make m2-listing-costs m2-sort-costs m2-ranked-listing` |
 | IC DB query results and handler instructions across query shapes | `make m2-query-matrix` |
-| Reachable Wasm bytes per entity from 8 to 32 entities | `make m4-indexed-growth` |
+| Reachable Wasm bytes per entity from 8 to 32, plus eight fluent shapes at 128 entities and the 256-entity store limit | `make m4-indexed-growth` |
 
 The native comparison runs without a simulator. Prepare PocketIC once with `make m0-setup` before running installed workloads. The query matrix checks independently calculated results and records handler instructions in `queries.csv`. SQLite is the external database reference. Use installed instruction and cycle measurements to assess IC execution costs.
 

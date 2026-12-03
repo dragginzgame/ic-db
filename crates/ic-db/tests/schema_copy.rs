@@ -835,7 +835,8 @@ fn copy_position_frames_accept_only_the_canonical_encoding() {
         (31, true),
         (32, true),
         (127, true),
-        (128, false),
+        (128, true),
+        (255, true),
     ] {
         let frame = [header.as_slice(), &[9, position], &[0; 4]].concat();
         RawMap::load(lease()).insert(manifest.clone(), frame);
@@ -848,6 +849,77 @@ fn copy_position_frames_accept_only_the_canonical_encoding() {
             "checkpoint position {position}"
         );
     }
+}
+
+#[test]
+fn full_store_resumes_and_finishes_its_last_entity() {
+    let mut entities: Vec<&'static ic_db::EntitySchema> = Vec::new();
+    for i in 0..254 {
+        let name = Box::leak(format!("Filler{i:03}").into_boxed_str());
+        entities.push(Box::leak(Box::new(ic_db::EntitySchema {
+            id: ic_db::__private::handle(name),
+            name,
+            ..*Other::SCHEMA
+        })));
+    }
+    entities.extend([Other::SCHEMA, Source::SCHEMA]);
+    let source = Schema::new(&entities).unwrap();
+    entities[255] = Target::SCHEMA;
+    let target = Schema::new(&entities).unwrap();
+    entities.push(TimedSource::SCHEMA);
+    assert!(matches!(Schema::new(&entities), Err(Error::InvalidSchema)));
+
+    let runtime = host(VectorMemory::default());
+    let source_lease = || runtime.open_memory(&key("copy.source.v1")).unwrap();
+    let target_lease = || runtime.open_memory(&key("copy.target.v1")).unwrap();
+    let transition = SchemaTransition::new(&source, &target, "widen", 1, &[7]).unwrap();
+    let mut db = Database::create(source_lease(), source.clone(), [1; 16]).unwrap();
+    let mut batch = Batch::new();
+    batch.insert(&Source { id: 1, value: 3 }).unwrap();
+    db.commit(batch).unwrap();
+    drop(
+        db.begin_maintenance(&transition)
+            .unwrap()
+            .begin_copy(target_lease(), source.clone(), target.clone(), [2; 16])
+            .unwrap(),
+    );
+
+    // Seed the checkpoint after the 254 empty fillers. The engine writes the
+    // next checkpoint itself and must complete position 255 without wrapping.
+    let mut raw = RawMap::load(target_lease());
+    let mut frame = raw.get(&[0]).unwrap();
+    assert!(frame.ends_with(&[1, 0, 0, 0, 0]));
+    frame.truncate(frame.len() - 5);
+    frame.extend_from_slice(&[9, 254, 0, 0, 0, 0]);
+    raw.insert(vec![0], frame);
+    drop(raw);
+    let resume = || {
+        SchemaCopy::resume(
+            source_lease(),
+            target_lease(),
+            source.clone(),
+            target.clone(),
+            &transition,
+        )
+        .unwrap()
+    };
+    let mut copy = resume();
+    assert_eq!(copy.next_entity(), Some("Other"));
+    assert!(!copy.copy_unchanged::<Other>(32, 4096).unwrap().complete);
+    drop(copy);
+    let mut copy = resume();
+    assert_eq!(copy.next_entity(), Some("Thing"));
+    assert!(copy.copy_next(32, 4096, transform).unwrap().complete);
+    drop(copy);
+    let mut copy = resume();
+    assert_eq!(copy.status(), CopyStatus::Validating);
+    for _ in 0..32 {
+        if copy.validate_next(32).unwrap() {
+            break;
+        }
+    }
+    let db = copy.publish().unwrap();
+    assert_eq!(db.get::<Target>(1).unwrap().unwrap().value, 10);
 }
 
 fn finish_copy(copy: &mut SchemaCopy) {

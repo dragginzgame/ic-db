@@ -38,11 +38,26 @@ def endpoint(count, shapes):
     ]
     arms.extend(f'{i+2} => {query(cond)}' for i, cond in enumerate(FILTERS[:shapes]))
     operations = 'match mode { ' + ',\n'.join(arms) + ', _ => panic!("mode") }'
-    dispatch = ',\n'.join(f'{i} => operate!(Entry{i:02})' for i in range(count))
-    body = (
-        setup + '\nmacro_rules! operate { ($entity:ident) => {{'
-        + operations + '}} }\nmatch selector {' + dispatch + ', _ => panic!("selector") }'
-    )
+
+    def dispatch(selectors):
+        arms = ',\n'.join(f'{i} => operate!(Entry{i:02})' for i in selectors)
+        return ('macro_rules! operate { ($entity:ident) => {{' + operations + '}} }\n'
+                + 'match selector {' + arms + ', _ => panic!("selector") }')
+
+    if count > 32:
+        # A single dispatcher with 1,024 fluent call sites exceeds the IC's
+        # per-function complexity limit. Keep the entity and query reachability.
+        groups = range(0, count, 16)
+        helpers = ''.join(
+            f'#[inline(never)] fn group_{i}(database: &mut Database, selector: u8, mode: u8, '
+            + '(id, category, amount): Row) -> Vec<Row> {\n'
+            + dispatch(range(i, i + 16)) + '\n}\n' for i in groups
+        )
+        routes = ','.join(f'{i // 16} => group_{i}(&mut database, selector, mode, (id, category, amount))'
+                          for i in groups)
+        body = setup + helpers + 'match selector / 16 {' + routes + ', _ => panic!("selector") }'
+    else:
+        body = setup + '\n' + dispatch(range(count))
     return '''
 // exercise
 // Run one runtime-selected typed operation for the growth comparison.
@@ -82,12 +97,19 @@ def build(root, out):
         shutil.copyfile(ROOT / name, dest)
     workspace = root / "qualification"
     current = (workspace / CURRENT / "src/lib.rs").read_text()
-    for count in (1, 8, 32):
-        for shapes in (0, 1, 8):
+    for count in (1, 8, 32, 128, 256):
+        for shapes in ((8,) if count > 32 else (0, 1, 8)):
             package = CURRENT
             source = host_source(current, shapes)
             selected = ['retained-host']
-            if count > 1:
+            if count > 32:
+                # Extend the fixture's largest declaration group for this capacity control.
+                last = "Entry31 = 31,"
+                assert source.count(last) == 1
+                extra = "".join(f"        Entry{i:02} = {i},\n" for i in range(32, count))
+                source = source.replace(last, last + "\n" + extra)
+                selected.append('entities-32')
+            elif count > 1:
                 selected.append(f'entities-{count}')
             features = ['--features', ','.join(selected)]
             (workspace / package / 'src/lib.rs').write_text(source + endpoint(count, shapes))

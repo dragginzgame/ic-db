@@ -821,6 +821,8 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             };
             fn key(&self) -> Self::Key { #key_expr }
 
+            // Keep equivalent key extraction shareable across typed write sites.
+            #[inline(never)]
             fn __row_info(&self) -> ::ic_db::__private::RowInfo {
                 let row = self;
 
@@ -838,6 +840,8 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
                 Ok(())
             }
 
+            // The same row layout can share an encoder across entities in Wasm.
+            #[inline(never)]
             fn encode(&self) -> Result<::std::vec::Vec<u8>, ::ic_db::Error> {
                 #validate_managed
                 let mut writer = ::ic_db::__private::Encoder::for_entity(<Self as ::ic_db::Entity>::SCHEMA);

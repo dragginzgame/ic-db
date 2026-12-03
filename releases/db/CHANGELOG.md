@@ -1,5 +1,16 @@
 # IC DB changelog
 
+## [0.52.7] - Unreleased
+
+### 🔄 Changed
+
+- A store now admits up to 256 entities. Existing stores and schema-copy checkpoints use the same encoding.
+
+### ⚡ Performance
+
+- Canisters that use the same fluent queries across many entity types share more of the code for reading a page and applying its row limit.
+- Batch writes prepare the encoded row and its index keys together, allowing entities with matching layouts to share more generated write code. The indexed growth benchmark also exercises stores with 128 and 256 entities.
+
 ## [0.52.6] - 2026-12-03
 
 ### 🔄 Changed

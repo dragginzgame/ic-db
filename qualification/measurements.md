@@ -278,7 +278,7 @@ IC_DB_IDENTITY_WASM="$PWD/qualification/target/wasm32-unknown-unknown/release/ic
 
 SQLite is the only external database used for result comparisons. Run `make m2-sqlite-reference` for native result checks, including 195 scalar cases at three populations on balanced and skewed data. After `make m0-setup`, run `make m2-listing-costs`, `make m2-sort-costs` and `make m2-ranked-listing` for installed listings, ordering and ranking against SQLite.
 
-`make m2-query-matrix` checks IC DB results against independently calculated tuples and records handler instructions in `queries.csv`. The `m2-fluent-workload`, `m2-keyset-workload`, `m2-aggregate-workload` and `m2-count-workload` targets exercise individual workloads. `make m4-indexed-growth` checks reachable operations and the 8-to-32-entity Wasm budget. These commands use the IC DB fixture and PocketIC.
+`make m2-query-matrix` checks IC DB results against independently calculated tuples and records handler instructions in `queries.csv`. The `m2-fluent-workload`, `m2-keyset-workload`, `m2-aggregate-workload` and `m2-count-workload` targets exercise individual workloads. `make m4-indexed-growth` checks reachable operations, the 8-to-32-entity Wasm budget and eight fluent shapes at 128 and 256 entities. These commands use the IC DB fixture and PocketIC.
 
 Earlier cross-engine measurements and their commands are historical receipts. The [last comparison matrix](https://github.com/dragginzgame/ic-db/blob/v0.42.5/qualification/README.md#comparison-with-frozen-icydb) and its runners belong to v0.42.5.
 
@@ -1629,8 +1629,8 @@ Measured 2026-11-20 with PocketIC 16.1.0. The 32-entity case used the original
 32-entity admission limit. The same build refused 33 during schema generation with `InvalidSchema`.
 For the other three measurements, a disposable source copy changed only the
 schema admission comparison from `entities.len() > 32` to `entities.len() > 500`.
-The supported cap is now 128. The 500-entity column records the earlier experiment. Exercise a selected width with
-`make m1-store-width STORE_WIDTH=72` (also accepts 32, 33 and 128). This probe is
+The initial supported increase was to 128. The 500-entity column records the earlier experiment. Exercise a selected width with
+`make m1-store-width STORE_WIDTH=72` (also accepts 32, 33, 128 and 256). This probe is
 independent of the historical entity-growth benchmark.
 
 | IC instructions per operation | 32 | 33 | 72 | 500 |
@@ -1656,11 +1656,28 @@ a 500-entity target, reopening persisted progress at positions 31, 32, 255,
 256 and 498 before validating and publishing. A producer declaring 501 distinct
 entities refused during schema generation in that experiment.
 
-At the supported 128-entity cap, `make m1-store-width STORE_WIDTH=128` passed
+When the supported cap was 128, `make m1-store-width STORE_WIDTH=128` passed
 on PocketIC. The create-and-insert update used 33,894,476 cycles and the
 post-upgrade update used 11,165,683 cycles. A separate native migration with
 128 source and target entities resumed at positions 31, 32, 126 and 127, then
 validated and published. A producer with 129 distinct entities failed schema admission.
+
+### 256-entity store qualification
+
+The same producer-owned game schema ran at widths 128 and 256 on the same checkout. The fixture verified its rows and strong-reference enforcement after an executable upgrade. Counts below are IC instructions for the indicated operation on this workload.
+
+| Operation | 128 entities | 256 entities |
+| --- | ---: | ---: |
+| Cold schema admission | 1,127,601 | 2,249,203 |
+| Store creation | 12,722,222 | 27,495,839 |
+| Two-row insert commit | 752,306 | 807,738 |
+| Post-upgrade store open | 267,347 | 269,858 |
+| Late-entity primary lookup | 68,094 | 72,505 |
+| Restricted delete refusal | 304,872 | 332,110 |
+| Two-row delete commit | 1,120,482 | 1,185,258 |
+| 512-row delete commit | 126,313,979 | 142,202,712 |
+
+The separate indexed-growth fixture makes all entities and eight fluent shapes per entity reachable. The uncompressed Wasm sizes were 941,787 bytes at 128 entities and 1,502,620 at 256, or 4,382 bytes per additional entity. Both fixtures use the same groups of 16 entities for request dispatch. The native maintenance regression reopens a checkpoint written at position 255, copies the final row, validates and publishes. Schema admission refuses 257 distinct entities.
 
 ## Controlled entity growth
 
@@ -4055,6 +4072,60 @@ IC_DB_COUNT_EVIDENCE_DIR="$PWD/qualification/target/evidence/count-paths-0278-fi
 ### Matched per-entity Wasm growth
 
 The IC DB budget is 8,192 uncompressed Wasm bytes per added reachable entity. The paired qualification checks each workload separately across the 24 added entities from 8 to 32. Older receipts use the budget in force when they were recorded.
+
+#### Fluent page reads against DB 0.52.6
+
+The baseline was `db-v0.52.6` at `88eefbf`. Both builds used the locked qualification release profile, one indexed three-field entity layout and the same runtime-selected operations. The candidate shares the database borrow in page reads and keeps the by-value `limit` step out of typed callers. Run `make m4-indexed-growth` to build and install the uniform variants.
+
+| Operations per entity | Baseline bytes per added entity | Revised bytes per added entity | Whole 32-entity Wasm, before → after |
+| --- | ---: | ---: | ---: |
+| Insert and primary lookup | 1,518 | 1,518 | 347,125 → 347,125 |
+| Add one fluent query shape | 2,219 | 2,117 | 444,807 → 442,040 |
+| Add eight fluent query shapes | 5,808 | 5,364 | 556,224 → 545,750 |
+
+With eight query shapes the single-entity build grew by 548 bytes and the eight-entity build grew by 177 bytes. The 32-entity build saved 10,474 bytes, all in the code section. A separate control using Nat32 categories on alternating entities and Nat64 on the others reduced the eight-shape slope from 5,751 to 5,305 bytes per entity. Each installed artifact passed the independent row oracle for every entity and reachable shape.
+
+The driver sampled canister balance deltas on the last entity of the 8- and 32-entity eight-shape builds. Each fluent update cost 656–732 additional cycles (under 0.01%). The sampled insert and point-read charges matched the baseline on both layouts.
+
+#### Generated row encoding and index-key extraction
+
+With the fluent page change above as the baseline, keeping the generated row encoder and key extraction in separate functions allowed equivalent entity layouts to share their code. The same nine installed variants used the same release profile and exercised every indexed query and write against the row oracle.
+
+| Reachable operations | Before, bytes per added entity | After, bytes per added entity | Whole 32-entity Wasm, before → after |
+| --- | ---: | ---: | ---: |
+| Insert and primary lookup | 1,518 | 1,255 | 347,125 → 339,238 |
+| Add one fluent query shape | 2,117 | 1,857 | 442,040 → 434,143 |
+| Add eight fluent query shapes | 5,364 | 5,103 | 545,750 → 537,829 |
+
+The slope uses the 8- and 32-entity artifacts. The single-entity builds grew by 184–207 bytes. With alternating Nat32 and Nat64 categories, the eight-shape slope fell from 5,305 to 5,047 bytes per entity. Across both layouts the sampled inserts cost 498–499 additional cycles (under 0.007%), and sampled point reads and fluent queries used 10 fewer cycles each.
+
+#### Sharing batch preparation and typed page reads
+
+The next comparison uses the generated row codec result above as its baseline. The batch shares its encoded-row size check and mutation preparation across entity types. The fluent builder carries the entity descriptor into the typed page read. Encoding and index-key extraction still use the entity's generated methods.
+
+| Reachable operations | Before, bytes per added entity | After, bytes per added entity | Whole 32-entity Wasm, before → after |
+| --- | ---: | ---: | ---: |
+| Insert and primary lookup | 1,255 | 1,173 | 339,238 → 336,833 |
+| Add one fluent query shape | 1,857 | 1,819 | 434,143 → 433,126 |
+| Add eight fluent query shapes | 5,103 | 4,800 | 537,829 → 528,609 |
+
+The single-entity artifacts grew by 251, 1,977 and 2,001 bytes respectively. All three eight-entity artifacts shrank. Alternating Nat32 and Nat64 categories reduced the eight-shape slope from 5,047 to 4,744 bytes per entity and saved 8,925 bytes at 32 entities. PocketIC verified all 18 artifacts against the row oracle. Across the two layouts, the sampled inserts cost 71–72 additional cycles, primary lookups 10, and fluent queries 28–32. Every increase was below 0.001% of the measured call.
+
+#### Batch writes at 128 entities
+
+The write path now prepares the encoded bytes and index keys together. Compatible entity layouts can share that function. The common batch function handles its result and stages the mutation. This removes the indirect callback previously used to extract keys after checking the encoded row size.
+
+| Operations | Previous bytes per added entity, 8–32 | Revised bytes per added entity, 8–32 | Whole 32-entity Wasm, before → after |
+| --- | ---: | ---: | ---: |
+| Insert and primary lookup | 1,173 | 1,096 | 336,833 → 334,592 |
+| Add one fluent query shape | 1,819 | 1,743 | 433,126 → 430,874 |
+| Add eight fluent query shapes | 4,800 | 4,724 | 528,609 → 526,357 |
+
+At 128 entities the eight-shape Wasm fell from 950,304 to 941,785 bytes, saving 8,519 bytes. Both capacity builds use eight fixture dispatch functions, each serving 16 entities. A single function containing all 1,024 fluent call sites exceeded the IC's per-function complexity limit at install. The nine smaller workloads retain their original dispatch. Compare the capacity builds directly to each other.
+
+The single-entity uniform builds grew by 120–131 bytes. With alternating Nat32 and Nat64 categories, the eight-shape slope fell from 4,744 to 4,670 bytes per added entity. PocketIC exercised inserts, primary lookups and all reachable fluent shapes for every entity in both revised layouts, including the capacity builds. In the uniform fixture, sampled inserts cost 801 more cycles at 8 and 32 entities and 805 more at 128 (under 0.011% per call). Sampled primary lookups and fluent queries had identical cycle charges before and after.
+
+#### Historical 0.29.1 and 0.28.2 comparisons
 
 The isolated 0.29.1 worktree run installed and exercised all 18 variants. From 8 to 32 entities, IC DB added 1,521 bytes per entity for insert and lookup, 2,415 with one indexed listing, and 5,818 with eight listings (rounded). Frozen IcyDB added 4,337, 5,399 and 9,695 bytes respectively. All six slopes repeat the earlier comparison to the nearest byte. The ordinary legacy matrix host also rebuilt byte-for-byte identically while the disposable growth workspace compiled its own schema. [Current artifact sizes and hashes](measurements/0.29.1-matched-growth.tsv)
 

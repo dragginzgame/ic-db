@@ -58,7 +58,8 @@ pub const fn check_schema_member(path: &str, root: &str, members: Option<&str>) 
     }
 }
 
-pub(crate) const MAX_ENTITIES: u8 = 128;
+// Schema copy checkpoints store a zero-based entity position in one byte.
+const MAX_ENTITIES: usize = u8::MAX as usize + 1;
 pub(crate) const MAX_FIELDS: usize = 32;
 
 // FNV-1a is only a compact physical handle, never schema authority. Admission
@@ -735,7 +736,7 @@ impl Schema {
         entities: &[&'static EntitySchema],
         reference_error: impl Fn(&str, &FieldSchema, &str, Option<(&str, FieldType)>) -> E,
     ) -> Result<Self, E> {
-        if entities.is_empty() || entities.len() > usize::from(MAX_ENTITIES) {
+        if entities.is_empty() || entities.len() > MAX_ENTITIES {
             return Err(Error::InvalidSchema.into());
         }
         let mut entities = entities.to_vec();

@@ -179,11 +179,12 @@ fn selected_page<E: Entity, M: Memory, S: Selection<E>>(
     let positions = selection.positions();
     let positions = positions.as_ref();
     let raw = fetch_rows(
-        &*query.db.read()?,
+        &query.db,
         E::SCHEMA,
         query.request,
         Some(super::Projection::Columns(positions)),
-    )?;
+    )?
+    .page;
     let mut slots = [0, 1, 2, 3];
     let order = &mut slots[..positions.len()];
     order.sort_unstable_by_key(|&index| positions[index]);

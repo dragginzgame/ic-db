@@ -215,8 +215,8 @@ pub struct OtherUser {}
 
 
 def store_width(root, width):
-    if width not in (32, 33, 72, 128):
-        sys.exit("supported probe widths: 32, 33, 72, 128")
+    if width not in (32, 33, 72, 128, 256):
+        sys.exit("supported probe widths: 32, 33, 72, 128, 256")
     templates = HERE / "store-width"
     model = (templates / "model.rs").read_text()
     fillers = "".join(f"rule!(Rule{i:03});\n" for i in range(width - 2))

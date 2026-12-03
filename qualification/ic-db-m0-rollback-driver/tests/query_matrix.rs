@@ -593,8 +593,10 @@ async fn indexed_entity_growth() {
     let mut receipt =
         String::from("engine\tentities\tfluent_shapes\twasm_bytes\tcode_bytes\tsha256\n");
     let mut eight_entity_bytes = std::collections::BTreeMap::new();
-    for count in [1_u8, 8, 32] {
-        for shapes in [0_u8, 1, 8] {
+    for count in [1_u16, 8, 32, 128, 256] {
+        let last = u8::try_from(count - 1).unwrap();
+        let workloads: &[u8] = if count > 32 { &[8] } else { &[0, 1, 8] };
+        for &shapes in workloads {
             let label = format!("ic-db-{count}-{shapes}");
             let (wasm, facts) = artifact::read(
                 std::fs::File::open(directory.join(format!("{label}.wasm"))).unwrap(),
@@ -606,6 +608,12 @@ async fn indexed_entity_growth() {
             pic.add_cycles(canister, 100_000_000_000_000).await;
             pic.install_canister(canister, wasm, vec![], None).await;
             let call = async |selector: u8, mode: u8, row: Row| {
+                // Sample the last entity at the same population and call order in each matched build.
+                let balance = if count >= 8 && shapes == 8 && selector == last {
+                    Some(pic.cycle_balance(canister).await)
+                } else {
+                    None
+                };
                 let bytes = pic
                     .update_call(
                         canister,
@@ -615,11 +623,15 @@ async fn indexed_entity_growth() {
                     )
                     .await
                     .unwrap_or_else(|e| panic!("{label} entity={selector} mode={mode}: {e:?}"));
+                if let Some(before) = balance {
+                    let cycles = before - pic.cycle_balance(canister).await;
+                    println!("indexed-growth-cost {label} mode={mode} row={row:?} cycles={cycles}");
+                }
                 decode::<Vec<Row>>(2, &bytes)
             };
             // Overlapping keys expose cross-entity dispatch mistakes. A distinct
             // category supplies an excluded high-value row in every entity.
-            for entity in 0..count {
+            for entity in 0..=last {
                 for (id, category, amount) in [(3, 7, 30), (1, 7, 10), (2, 7, 20), (4, 8, 40)] {
                     assert!(
                         call(entity, 0, (id, category, amount + u64::from(entity)))
@@ -628,7 +640,7 @@ async fn indexed_entity_growth() {
                     );
                 }
             }
-            for entity in 0..count {
+            for entity in 0..=last {
                 let offset = u64::from(entity);
                 let input = (2, 7, 20 + offset);
                 assert_eq!(call(entity, 1, input).await, [input]);

@@ -798,6 +798,7 @@ pub struct Query<'a, E, M: Memory> {
     db: QuerySource<'a, M>,
     request: Request<'a>,
     entity: PhantomData<E>,
+    schema: &'static EntitySchema,
 }
 impl<M: Memory> Database<M> {
     /// Begin a live primary-key-ordered query. Admission occurs on `fetch`.
@@ -807,14 +808,15 @@ impl<M: Memory> Database<M> {
     }
 }
 impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
-    // Keep construction, filter and order_by out of the caller. These builders
-    // can share Wasm across entities since none of them reads E::SCHEMA.
+    // Carry the descriptor into page execution so entities with matching row
+    // layouts can share the same compiled fetch path.
     #[inline(never)]
     pub(crate) fn new(db: QuerySource<'a, M>) -> Self {
         Self {
             db,
             request: Request::default(),
             entity: PhantomData,
+            schema: E::SCHEMA,
         }
     }
 
@@ -1155,6 +1157,8 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// For grouped aggregates, cap the complete selected result instead; use
     /// `group_page` to set a retained grouped response's page size separately.
     #[must_use]
+    // Share the by-value builder step across repeated typed call sites.
+    #[inline(never)]
     pub fn limit(mut self, rows: usize) -> Self {
         self.request.rows = rows;
 
@@ -1199,7 +1203,9 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     }
 
     fn entity_page(self) -> Result<QueryPage<E>, Error> {
-        fetch_rows(&*self.db.read()?, E::SCHEMA, self.request, None)?.decode_rows(E::decode)
+        fetch_rows(&self.db, self.schema, self.request, None)?
+            .page
+            .decode_rows(E::decode)
     }
 
     /// Collect the complete ordered result within a maximum of 0..=512 matching rows.
@@ -1295,11 +1301,12 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
 
     fn projected_page<R: Value>(self) -> Result<QueryPage<R>, Error> {
         let raw = fetch_rows(
-            &*self.db.read()?,
+            &self.db,
             E::SCHEMA,
             self.request,
             Some(Projection::Record(R::definition())),
-        )?;
+        )?
+        .page;
 
         raw.decode_rows(decode_record)
     }
@@ -1954,21 +1961,30 @@ fn consume_index_component(
     key::consume_component(remaining, field, index.present_only, Error::InvalidCursor)
 }
 
-// Admission, execution and request cleanup share one entity-independent boundary.
+// Entity decoding keeps the read guard through the terminal expression. Projections
+// take the page at the statement boundary before decoding their owned bytes.
+struct ReadPage<'a, M: Memory> {
+    page: QueryPage<Vec<u8>>,
+    _read: QueryRead<'a, M>,
+}
+
+// Borrowing, admission, execution and request cleanup share one entity-independent boundary.
 // Only conversion of the returned bytes remains in the typed public terminals.
 #[inline(never)]
 #[expect(
     clippy::needless_pass_by_value,
     reason = "own the request so predicate cleanup stays outside entity-specialized terminals"
 )]
-fn fetch_rows<M: Memory>(
-    db: &Database<M>,
+fn fetch_rows<'a, M: Memory>(
+    source: &'a QuerySource<'_, M>,
     entity: &EntitySchema,
     request: Request<'_>,
     projection: Option<Projection<'_>>,
-) -> Result<QueryPage<Vec<u8>>, Error> {
-    let plan = Plan::for_database(db, entity, &request, projection, PlanOutput::Rows)?;
-    execute(&db.map, entity, &request, &plan, None)
+) -> Result<ReadPage<'a, M>, Error> {
+    let db = source.read()?;
+    let plan = Plan::for_database(&db, entity, &request, projection, PlanOutput::Rows)?;
+    let page = execute(&db.map, entity, &request, &plan, None)?;
+    Ok(ReadPage { page, _read: db })
 }
 
 fn execute<M: Memory>(

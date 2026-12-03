@@ -4,7 +4,6 @@ use super::{Maintenance, SchemaTransition, decode as decode_source};
 use crate::{
     Batch, Entity, Error, PrimaryKey, QueryCursor, Schema,
     codec::{Decoder, Encoder},
-    schema::MAX_ENTITIES,
     store::Database,
     store::{
         ENTITY_PREFIX_BYTES, ENTITY_STATE_TAG, INDEX_TAG, LIST_LINK_TAG, Map, ROW_TAG,
@@ -106,7 +105,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Identity, AllocationRole<TargetPro
                 0
             } else {
                 let entity = reader.nat8()?;
-                if !(1..MAX_ENTITIES).contains(&entity) {
+                if entity == 0 {
                     return Err(Error::Corrupt);
                 }
 
