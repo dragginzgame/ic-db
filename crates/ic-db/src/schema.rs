@@ -216,6 +216,10 @@ pub struct IndexSchema {
 }
 
 impl IndexSchema {
+    pub(crate) fn covers_all_rows(&self) -> bool {
+        !self.present_only && self.filter.is_none()
+    }
+
     /// An admitted equality prefix identifies at most one owner when it fixes the entire unique key.
     pub(crate) fn is_unique_lookup(&self, fixed_components: usize) -> bool {
         self.unique && fixed_components == self.fields.len()
@@ -377,7 +381,19 @@ impl EntitySchema {
     }
 
     pub(crate) fn has_managed(&self) -> bool {
-        self.fields.iter().any(|field| field.managed.is_some())
+        self.managed_fields().next().is_some()
+    }
+
+    fn managed_fields(&self) -> impl Iterator<Item = crate::ManagedTimestamp> {
+        self.fields.iter().filter_map(|field| field.managed)
+    }
+
+    pub(crate) fn managed_roles(&self) -> [bool; 2] {
+        let mut roles = [false; 2];
+        for role in self.managed_fields() {
+            roles[role.slot()] = true;
+        }
+        roles
     }
 
     pub(crate) fn leading_key_type(&self) -> Result<FieldType, Error> {
@@ -581,6 +597,131 @@ pub struct SchemaDescription<'a> {
     pub types: Vec<&'static crate::TypeSchema>,
 }
 
+fn validate_weak_reference(field: &FieldSchema, weak: &WeakReferenceSchema) -> Result<(), Error> {
+    let item = match field.value {
+        FieldType::List { item, .. } => *item,
+        scalar => scalar,
+    };
+    let source = match weak.member {
+        Some(member) => {
+            crate::member::RecordMember::resolve(item, member)
+                .map_err(|_| Error::InvalidSchema)?
+                .field()
+                .value
+        }
+        None => item,
+    };
+    if field.reference.is_some()
+        || field.managed.is_some()
+        || !crate::primary::KeyComponent::supports(source)
+        || source != weak.key.1
+    {
+        return Err(Error::InvalidSchema);
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct ReferenceAdmission {
+    list_fanout: u32,
+    list_indexes: BTreeSet<u32>,
+}
+
+impl ReferenceAdmission {
+    fn admit<E: From<Error>>(
+        &mut self,
+        entity: &EntitySchema,
+        field: &FieldSchema,
+        reference: ReferenceSchema,
+        entities: &[&EntitySchema],
+        reference_error: &impl Fn(&str, &FieldSchema, &str, Option<(&str, FieldType)>) -> E,
+    ) -> Result<Option<&'static str>, E> {
+        let (source, reverse_name) = if let FieldType::List { max_items, .. } = field.value {
+            self.list_fanout = self
+                .list_fanout
+                .checked_add(max_items)
+                .ok_or(Error::InvalidSchema)?;
+            if self.list_fanout > 32
+                || reference.index != Some(handle(field.name))
+                || !self.list_indexes.insert(handle(field.name))
+            {
+                return Err(Error::InvalidSchema.into());
+            }
+            (*field, Some(field.name))
+        } else if entity.primary_key.first() == Some(&field.name) {
+            if reference.index.is_some() {
+                return Err(Error::InvalidSchema.into());
+            }
+            (*field, None)
+        } else {
+            let index = entity
+                .indexes
+                .iter()
+                .find(|index| Some(index.id) == reference.index && index.covers_all_rows())
+                .ok_or(Error::InvalidSchema)?;
+            (entity.reference_source(field, index)?, Some(index.name))
+        };
+        let Some(target) = entities
+            .iter()
+            .find(|target| target.id == reference.entity && target.name == reference.entity_name)
+        else {
+            return Err(reference_error(
+                entity.name,
+                &source,
+                reference.entity_name,
+                None,
+            ));
+        };
+        let key_type = target
+            .leading_key_type()
+            .map_err(|_| Error::InvalidSchema)?;
+        let referenced_type = match source.value {
+            FieldType::List { item, .. } => *item,
+            scalar => scalar,
+        };
+        if target.primary_key.len() != 1 || referenced_type != key_type {
+            return Err(reference_error(
+                entity.name,
+                &source,
+                target.name,
+                Some((target.primary_key[0], key_type)),
+            ));
+        }
+        Ok(reverse_name)
+    }
+}
+
+fn validate_compound_references(
+    entity: &EntitySchema,
+    entities: &[&EntitySchema],
+) -> Result<(), Error> {
+    for index in entity.indexes {
+        if let Some(name) = index.reference {
+            let target = entities
+                .iter()
+                .find(|e| e.name == name)
+                .ok_or(Error::InvalidSchema)?;
+            if index.fields.len() < 2
+                || index.fields.len() != target.primary_key.len()
+                || !index.covers_all_rows()
+                || !index
+                    .fields
+                    .iter()
+                    .zip(target.primary_key)
+                    .all(|(source, key)| {
+                        entity
+                            .field_by_name(source)
+                            .zip(target.field_by_name(key))
+                            .is_some_and(|(s, t)| !s.optional && s.value == t.value)
+                    })
+            {
+                return Err(Error::InvalidSchema);
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Schema {
     /// Validate one bounded compiled schema and compute its canonical fingerprint.
     /// # Errors
@@ -592,7 +733,7 @@ impl Schema {
     // The host formats reference failures at the same check used by ordinary admission.
     pub(crate) fn admit_schema<E: From<Error>>(
         entities: &[&'static EntitySchema],
-        reference_error: impl FnOnce(&str, &FieldSchema, &str, Option<(&str, FieldType)>) -> E,
+        reference_error: impl Fn(&str, &FieldSchema, &str, Option<(&str, FieldType)>) -> E,
     ) -> Result<Self, E> {
         if entities.is_empty() || entities.len() > usize::from(MAX_ENTITIES) {
             return Err(Error::InvalidSchema.into());
@@ -656,8 +797,7 @@ impl Schema {
                 bytes.extend((entity.max_row_bytes as u32).to_le_bytes());
             }
             bytes.extend((entity.fields.len() as u32).to_le_bytes());
-            let mut list_fanout = 0;
-            let mut list_indexes = BTreeSet::new();
+            let mut references = ReferenceAdmission::default();
             for field in entity.fields {
                 name(&mut bytes, field.name)?;
                 encode_type(
@@ -668,81 +808,12 @@ impl Schema {
                 )?;
                 types.include(field.value)?;
                 if let Some(weak) = field.weak_reference {
-                    let item = match field.value {
-                        FieldType::List { item, .. } => *item,
-                        scalar => scalar,
-                    };
-                    let source = match weak.member {
-                        Some(member) => {
-                            crate::member::RecordMember::resolve(item, member)
-                                .map_err(|_| Error::InvalidSchema)?
-                                .field()
-                                .value
-                        }
-                        None => item,
-                    };
-                    if field.reference.is_some()
-                        || field.managed.is_some()
-                        || !crate::primary::KeyComponent::supports(source)
-                        || source != weak.key.1
-                    {
-                        return Err(Error::InvalidSchema.into());
-                    }
+                    validate_weak_reference(field, weak)?;
                 }
                 if let Some(reference) = field.reference {
-                    let (source, reverse_name) =
-                        if let FieldType::List { max_items, .. } = field.value {
-                            list_fanout += max_items;
-                            if list_fanout > 32
-                                || reference.index != Some(handle(field.name))
-                                || !list_indexes.insert(handle(field.name))
-                            {
-                                return Err(Error::InvalidSchema.into());
-                            }
-                            (*field, Some(field.name))
-                        } else if entity.primary_key.first() == Some(&field.name) {
-                            if reference.index.is_some() {
-                                return Err(Error::InvalidSchema.into());
-                            }
-                            (*field, None)
-                        } else {
-                            let index = entity
-                                .indexes
-                                .iter()
-                                .find(|index| {
-                                    Some(index.id) == reference.index
-                                        && !index.present_only
-                                        && index.filter.is_none()
-                                })
-                                .ok_or(Error::InvalidSchema)?;
-                            (entity.reference_source(field, index)?, Some(index.name))
-                        };
-                    let Some(target) = entities.iter().find(|target| {
-                        target.id == reference.entity && target.name == reference.entity_name
-                    }) else {
-                        return Err(reference_error(
-                            entity.name,
-                            &source,
-                            reference.entity_name,
-                            None,
-                        ));
-                    };
-                    let key_type = target
-                        .leading_key_type()
-                        .map_err(|_| Error::InvalidSchema)?;
-                    let referenced_type = match source.value {
-                        FieldType::List { item, .. } => *item,
-                        scalar => scalar,
-                    };
-                    if target.primary_key.len() != 1 || referenced_type != key_type {
-                        return Err(reference_error(
-                            entity.name,
-                            &source,
-                            target.name,
-                            Some((target.primary_key[0], key_type)),
-                        ));
-                    }
-                    name(&mut bytes, target.name)?;
+                    let reverse_name =
+                        references.admit(entity, field, reference, &entities, &reference_error)?;
+                    name(&mut bytes, reference.entity_name)?;
                     if let Some(name_of_index) = reverse_name {
                         name(&mut bytes, name_of_index)?;
                     } else {
@@ -765,31 +836,7 @@ impl Schema {
                 name(&mut bytes, name_part)?;
             }
             entity.encode_indexes(&mut bytes)?;
-            for index in entity.indexes {
-                if let Some(name) = index.reference {
-                    let target = entities
-                        .iter()
-                        .find(|e| e.name == name)
-                        .ok_or(Error::InvalidSchema)?;
-                    if index.fields.len() < 2
-                        || index.fields.len() != target.primary_key.len()
-                        || index.filter.is_some()
-                        || index.present_only
-                        || !index
-                            .fields
-                            .iter()
-                            .zip(target.primary_key)
-                            .all(|(source, key)| {
-                                entity
-                                    .field_by_name(source)
-                                    .zip(target.field_by_name(key))
-                                    .is_some_and(|(s, t)| !s.optional && s.value == t.value)
-                            })
-                    {
-                        return Err(Error::InvalidSchema.into());
-                    }
-                }
-            }
+            validate_compound_references(entity, &entities)?;
         }
         types.encode(&mut bytes)?;
         // Versioned policy trailer only for schemas that declare defaults. Existing

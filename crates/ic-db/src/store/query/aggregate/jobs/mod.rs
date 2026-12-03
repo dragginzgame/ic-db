@@ -197,9 +197,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
     ) -> Result<JobHandle, Error> {
         let plan = self.aggregate_plan(input.projection(), false)?;
         let (mut reducer, expected) = self.retained_count_state(&plan, input)?;
-        if self.request.bytes < 8 {
-            return Err(Error::RowTooLarge);
-        }
+        self.admit_count_output()?;
 
         start(
             jobs,

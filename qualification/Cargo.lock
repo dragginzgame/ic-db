@@ -258,9 +258,9 @@ dependencies = [
 
 [[package]]
 name = "canic"
-version = "0.298.2"
+version = "0.300.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e2a65e56dab96abf32ef405312556dc83fd47e69c25ca8f4ac50520ab3696d5"
+checksum = "f0cfbb7c55603c4b7f9029ca645c8b0f2bfdf1c6313d3be0e5157fde47ed3606"
 dependencies = [
  "canic-macros",
  "ic-auth-wire",
@@ -282,9 +282,9 @@ dependencies = [
 
 [[package]]
 name = "canic-macros"
-version = "0.298.2"
+version = "0.300.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6ad86e6db21496eee39b988a97aba1bde4a0080f81cc6927c04aea523ca41b8"
+checksum = "e76e7a735aff9f25af968b45fa45ad541a892d5771c7b9d566898e805ea0696f"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -907,9 +907,9 @@ dependencies = [
 
 [[package]]
 name = "ic-blob-storage"
-version = "0.118.1"
+version = "0.118.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b455f58a5293547ac9e28c9cc5c4cf0cd7b46c699c3ceef7b4560d2c38fb41e0"
+checksum = "a7f01acd144251f671b1f265939495d55fb4c502b688aa16bcfa006b3f557e36"
 dependencies = [
  "ic-logging",
  "ic-metrics",
@@ -922,9 +922,9 @@ dependencies = [
 
 [[package]]
 name = "ic-blob-storage-wire"
-version = "0.118.1"
+version = "0.118.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78d06868d0c1ec027d1daf53bef0eead085c1c424991572c7a1d5ae6c5923de4"
+checksum = "f004675146a2a84297818b256b4e5be0b780200367415c03af1bf8be6a5a7e9f"
 dependencies = [
  "ic-blob-storage",
  "ic-platform-types",
@@ -1162,9 +1162,9 @@ dependencies = [
 
 [[package]]
 name = "ic-entropy"
-version = "0.7.4"
+version = "0.7.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2e1fa024e2c840c96028c853ea1fb2df84bdad6c4bbeb4b00ef8b7a6323baa9"
+checksum = "c2eb777a6d963c1882ad4867632249dc4bdd8efe84a79cd53a5199a697d8ef38"
 dependencies = [
  "ic-logging",
  "ic-metrics",
@@ -1184,9 +1184,9 @@ dependencies = [
 
 [[package]]
 name = "ic-jobs"
-version = "0.40.1"
+version = "0.40.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aac8ff86748c3234a13a1b06119b52b94030af9b78af167f645487dea443ac22"
+checksum = "163da3d84660a025b43b73461eeb278b7db39ba0efb0184ecfff62340c377a93"
 dependencies = [
  "chrono",
  "ic-metrics",
@@ -1287,9 +1287,9 @@ dependencies = [
 
 [[package]]
 name = "ic-timers"
-version = "0.46.21"
+version = "0.46.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72f426a9ec6ffc56f47127a1e143df0431db074fd792b49e577428366668723d"
+checksum = "90790cb0d304b1f1d00b87fe41303734262e9579ad5dc26d46ec0ea617f8b6bc"
 dependencies = [
  "ic-metrics",
  "ic-platform-runtime",
@@ -1801,9 +1801,9 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkg-config"

@@ -2,14 +2,14 @@
 
 use super::{Maintenance, SchemaTransition, decode as decode_source};
 use crate::{
-    Batch, Entity, EntitySchema, Error, PrimaryKey, QueryCursor, Schema,
+    Batch, Entity, Error, PrimaryKey, QueryCursor, Schema,
     codec::{Decoder, Encoder},
     schema::MAX_ENTITIES,
     store::Database,
     store::{
-        ENTITY_PREFIX_BYTES, Map, collect_references, entity_state_key, index_entries,
-        live_manifest, manifest_key, read_entity_state, row_key, validate_index_owner,
-        validate_reference_target,
+        ENTITY_PREFIX_BYTES, ENTITY_STATE_TAG, INDEX_TAG, LIST_LINK_TAG, Map, ROW_TAG,
+        collect_references, entity_state_key, index_entries, live_manifest, manifest_key,
+        read_entity_state, row_key, validate_index_owner, validate_reference_target,
     },
     store_key::StoreKey,
 };
@@ -172,22 +172,13 @@ fn admit(source: &Schema, target: &Schema, transition: &SchemaTransition) -> Res
                 source.field_by_name(name).map(|f| f.value)
                     != target.field_by_name(name).map(|f| f.value)
             })
-            || managed_roles(source) != managed_roles(target)
+            || source.managed_roles() != target.managed_roles()
         {
             return Err(Error::InvalidTransition);
         }
     }
 
     Ok(())
-}
-
-fn managed_roles(entity: &EntitySchema) -> [bool; 2] {
-    let mut roles = [false; 2];
-    for policy in entity.fields.iter().filter_map(|field| field.managed) {
-        roles[policy.slot()] = true;
-    }
-
-    roles
 }
 
 /// A bounded copy result. Completion means all source rows were copied, not
@@ -290,7 +281,22 @@ impl<M: Memory> Maintenance<M> {
     }
 }
 
+struct CopyCheckpoint {
+    phase: TargetProgress,
+    manifest: Vec<u8>,
+}
+
 impl<M: Memory> SchemaCopy<M> {
+    fn prepare_checkpoint(&self, phase: TargetProgress) -> Result<CopyCheckpoint, Error> {
+        let manifest = self.identity.encode(AllocationRole::Target(&phase))?;
+        Ok(CopyCheckpoint { phase, manifest })
+    }
+
+    fn apply_checkpoint(&mut self, checkpoint: CopyCheckpoint) {
+        self.target.map.insert(manifest_key(), checkpoint.manifest);
+        self.phase = checkpoint.phase;
+    }
+
     /// Resume only the recorded source/target pair and exact transformation.
     /// # Errors
     /// Refuses swapped, unrelated, live, cancelled or corrupt allocations intact.
@@ -439,7 +445,7 @@ impl<M: Memory> SchemaCopy<M> {
             TargetProgress::Copying(entity, page.next)
         };
         let complete = matches!(phase, TargetProgress::Copied);
-        let checkpoint = self.identity.encode(AllocationRole::Target(&phase))?;
+        let checkpoint = self.prepare_checkpoint(phase)?;
         let mut batch = Batch::new();
         for (row, source_bytes) in decoded.into_iter().zip(page.rows) {
             let times = if managed {
@@ -456,8 +462,7 @@ impl<M: Memory> SchemaCopy<M> {
         }
         self.target.commit(batch)?;
         // No recoverable refusal after commit begins. The IC message owns rollback.
-        self.target.map.insert(manifest_key(), checkpoint);
-        self.phase = phase;
+        self.apply_checkpoint(checkpoint);
 
         Ok(CopyStep { rows, complete })
     }
@@ -481,15 +486,14 @@ impl<M: Memory> SchemaCopy<M> {
         } else {
             TargetProgress::Cancelling
         };
-        let checkpoint = self.identity.encode(AllocationRole::Target(&phase))?;
+        let checkpoint = self.prepare_checkpoint(phase)?;
         let live =
             complete.then(|| live_manifest(self.identity.transition.source, self.identity.source));
         crate::store::remove_prepared(&mut self.target.map, keys);
-        self.target.map.insert(manifest_key(), checkpoint);
+        self.apply_checkpoint(checkpoint);
         if let Some(live) = live {
             self.source.insert(manifest_key(), live);
         }
-        self.phase = phase;
 
         Ok(complete)
     }
@@ -527,10 +531,9 @@ impl<M: Memory> SchemaCopy<M> {
                 ValidationPass::Target => TargetProgress::Ready,
             },
         };
-        let checkpoint = self.identity.encode(AllocationRole::Target(&phase))?;
         let complete = matches!(phase, TargetProgress::Ready);
-        self.target.map.insert(manifest_key(), checkpoint);
-        self.phase = phase;
+        let checkpoint = self.prepare_checkpoint(phase)?;
+        self.apply_checkpoint(checkpoint);
 
         Ok(complete)
     }
@@ -667,13 +670,13 @@ fn validate_page<M: Memory>(
             );
             let entity = schema.entity_by_id(id).ok_or(Error::Corrupt)?;
 
-            match key.first() {
-                Some(1) if *key == entity_state_key(entity.id) => {
+            match key.first().copied() {
+                Some(ENTITY_STATE_TAG) if *key == entity_state_key(entity.id) => {
                     if bytes.len() != if entity.auto_increment { 24 } else { 16 } {
                         return Err(Error::Corrupt);
                     }
                 }
-                Some(2) => {
+                Some(ROW_TAG) => {
                     let peer_entity = peer_schema.entity_by_id(id).ok_or(Error::Corrupt)?;
                     let info = entity.inspect_row(&bytes)?;
                     let owner = info.key;
@@ -692,8 +695,8 @@ fn validate_page<M: Memory>(
                     }
                     // The row-key check above established the canonical owner bytes.
                     let encoded_owner = &key[ENTITY_PREFIX_BYTES..];
-                    for (index, _) in index_entries(entity, &info)? {
-                        if map.get(&index).as_deref() != Some(encoded_owner) {
+                    for index in index_entries(entity, &info)? {
+                        if map.get(&index.key).as_deref() != Some(encoded_owner) {
                             return Err(Error::Corrupt);
                         }
                     }
@@ -703,7 +706,7 @@ fn validate_page<M: Memory>(
                         validate_reference_target(map, schema, target, id)?;
                     }
                 }
-                Some(3 | 4) => {
+                Some(INDEX_TAG | LIST_LINK_TAG) => {
                     validate_index_owner(map, entity, key, &bytes)?;
                 }
                 _ => return Err(Error::Corrupt),

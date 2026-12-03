@@ -3,7 +3,7 @@
 use super::float_sum::{Binary32Sum, Binary64Sum};
 use super::{
     super::Plan, Aggregate, Completed, EncodedValue, GroupOrder, GroupSummaries, GroupSummary,
-    GroupValue, Query, Reducer, ReductionPlan, SummaryMeasure,
+    GroupValue, Query, Reducer, ReductionPlan, SummaryMeasure, SummaryPlan,
 };
 use crate::{
     Decimal, Entity, EntitySchema, Error, FieldType, IndexValue, TypeBody, TypeSchema, Value,
@@ -105,11 +105,16 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         self,
     ) -> Result<GroupSummaries<K, S, A>, Error> {
         observe!(query, {
-            let (mut plan, initial, sum) = self.summary_plan::<K, S, A>()?;
-            super::super::order::select_unique_aggregate_path(E::SCHEMA, &self.request, &mut plan)?;
-            super::group_output(
-                self.grouped(&plan, initial, Some(sum))?,
+            let mut summary = self.summary_plan::<K, S, A>()?;
+            super::super::order::select_unique_aggregate_path(
+                E::SCHEMA,
                 &self.request,
+                &mut summary.plan,
+            )?;
+            self.grouped(
+                &summary.plan,
+                summary.reducer,
+                Some(summary.sum_output),
                 decode_summary,
             )
         })
@@ -117,7 +122,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
 
     pub(super) fn summary_plan<K: Value, S: Value, A: Value>(
         &self,
-    ) -> Result<(Plan<'a>, Reducer, ValueSchema), Error> {
+    ) -> Result<SummaryPlan<'a>, Error> {
         let request = &self.request.groups;
         let order = request.order.unwrap_or_default();
         if !matches!(
@@ -132,7 +137,11 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         if sum.position != average.position {
             return Err(Error::InvalidQuery);
         }
-        Ok((plan, Reducer::Numeric(average), sum.output))
+        Ok(SummaryPlan {
+            plan,
+            reducer: Reducer::Numeric(average),
+            sum_output: sum.output,
+        })
     }
 
     // One admission path for synchronous, grouped and retained numeric terminals.

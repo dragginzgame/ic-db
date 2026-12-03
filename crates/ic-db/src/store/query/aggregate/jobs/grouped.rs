@@ -269,8 +269,13 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     }
 
     fn summary_job<K: Value, S: Value, A: Value>(&self) -> Result<GroupJob<'a>, Error> {
-        let (plan, reducer, sum) = self.summary_plan::<K, S, A>()?;
-        self.retained_groups(plan, reducer, Some(sum), None)
+        let summary = self.summary_plan::<K, S, A>()?;
+        self.retained_groups(
+            summary.plan,
+            summary.reducer,
+            Some(summary.sum_output),
+            None,
+        )
     }
 
     pub(super) fn start_group_value(

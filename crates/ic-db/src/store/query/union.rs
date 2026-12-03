@@ -45,9 +45,10 @@ pub(super) fn prefixes(
             return None;
         }
         let field = &entity.fields[term.field.position];
-        let index = entity.indexes.iter().find(|idx| {
-            !idx.unique && !idx.present_only && idx.filter.is_none() && idx.fields == [field.name]
-        })?;
+        let index = entity
+            .indexes
+            .iter()
+            .find(|idx| !idx.unique && idx.covers_all_rows() && idx.fields == [field.name])?;
         let mut bytes = super::super::index_prefix(entity.id, index.id);
         value.append_component(field.optional, &mut bytes);
         if bytes.len() + max_owner_bytes > crate::MAX_INDEX_KEY_BYTES {
@@ -149,7 +150,7 @@ impl<'a, M: Memory> Merge<'a, M> {
             }
         }
         Ok(Some((
-            StoreKey::new(super::super::prefix(2, entity, &owner))?,
+            StoreKey::new(super::super::prefix(super::super::ROW_TAG, entity, &owner))?,
             owner,
         )))
     }

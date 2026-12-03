@@ -538,7 +538,7 @@ enum RowGoal {
 
 impl RowGoal {
     fn row_budget(self, requested: usize) -> Result<usize, Error> {
-        if !(1..=32).contains(&requested) {
+        if !(1..=super::MAX_PAGE_ROWS).contains(&requested) {
             return Err(Error::Limit);
         }
         match self {
@@ -586,7 +586,7 @@ impl Default for Request<'_> {
             descending: false,
             distinct: false,
             goal: RowGoal::Page,
-            rows: 32,
+            rows: super::MAX_PAGE_ROWS,
             work: 128,
             bytes: MAX_OUTPUT,
             cursor: None,
@@ -600,7 +600,8 @@ impl Default for Request<'_> {
 impl<'a> Request<'a> {
     fn within_limits(&self) -> bool {
         !self.over_limit
-            && (matches!(self.goal, RowGoal::Complete(_)) || (1..=32).contains(&self.rows))
+            && (matches!(self.goal, RowGoal::Complete(_))
+                || (1..=super::MAX_PAGE_ROWS).contains(&self.rows))
             && (1..=MAX_WORK).contains(&self.work)
             && (1..=MAX_OUTPUT).contains(&self.bytes)
     }
@@ -1671,6 +1672,26 @@ fn admit_output(size: usize, limit: usize, used: &mut usize) -> Result<(), Error
     Ok(())
 }
 
+// Check the encoded size before allocation, then charge the capacity actually retained.
+fn retain_row_bytes(
+    used: &mut usize,
+    key_size: usize,
+    size: usize,
+    copy: impl FnOnce() -> Vec<u8>,
+) -> Result<Vec<u8>, Error> {
+    let with_key = *used + key_size;
+    if with_key + size > MAX_STATE_BYTES {
+        return Err(Error::Limit);
+    }
+    let row = copy();
+    let total = with_key + row.capacity();
+    if total > MAX_STATE_BYTES {
+        return Err(Error::Limit);
+    }
+    *used = total;
+    Ok(row)
+}
+
 // Size and copy already validated projection spans using the same field mask.
 fn projection_size(spans: &[FieldSpan], mask: u32) -> usize {
     set_bit_positions(mask).map(|i| spans[i].len()).sum()
@@ -1832,7 +1853,7 @@ impl<'a> Plan<'a> {
             union: Vec::new(),
             primary,
             index: None,
-            prefix: prefix(2, entity.id, &[]),
+            prefix: prefix(super::ROW_TAG, entity.id, &[]),
             cursor_prefix_len: ENTITY_PREFIX_BYTES,
             fixed_components: 0,
             terms: Vec::new(),
@@ -2172,8 +2193,9 @@ fn execute_inner<M: Memory>(
         if matches {
             match &mut output {
                 ScanOutput::Aggregate(accumulator) => {
-                    accumulator.push(entity, &values, &bytes, &spans, &mut component)?;
-                    if matches!(accumulator, aggregate::Accumulator::Until(remaining) if **remaining == 0)
+                    if accumulator
+                        .push(entity, &values, &bytes, &spans, &mut component)?
+                        .is_break()
                     {
                         // The last required match proves the threshold, even at the work boundary.
                         return Ok(page);

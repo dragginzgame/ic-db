@@ -1,5 +1,12 @@
 # IC DB changelog
 
+## [0.52.6] - Unreleased
+
+### 🔄 Changed
+
+- Schema validation, indexed writes and restricted deletes share the rules for which indexes cover every row. Grouped queries share result finalization, and bounded sorting and DISTINCT use the same memory accounting.
+- The private qualification workspace now uses Canic 0.300.0.
+
 ## [0.52.5] - 2026-12-03
 
 ### 🔄 Changed

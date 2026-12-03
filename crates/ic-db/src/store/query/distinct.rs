@@ -1,8 +1,8 @@
 //! Projected equality: adjacent live pages or one bounded complete collection.
 
 use super::{
-    INDEX_PREFIX_BYTES, MAX_DISTINCT_VALUES, MAX_STATE_BYTES, Plan, Request, admit_ordered_fields,
-    admit_output, comparison_key, consume_index_component, copy_projection, projection_size,
+    INDEX_PREFIX_BYTES, MAX_DISTINCT_VALUES, Plan, Request, admit_ordered_fields, admit_output,
+    comparison_key, consume_index_component, copy_projection, projection_size, retain_row_bytes,
 };
 use crate::codec::FieldSpan;
 use crate::{EntitySchema, Error, IndexSchema, IndexValue};
@@ -239,15 +239,9 @@ impl Collection {
         }
         let size = projection_size(spans, self.projected);
         admit_output(size, request.bytes, &mut self.output_bytes)?;
-        if self.state_bytes + scratch.len() + size > MAX_STATE_BYTES {
-            return Err(Error::Limit);
-        }
-        let row = copy_projection(bytes, spans, self.projected, size);
-        let charge = scratch.len() + row.capacity();
-        if self.state_bytes + charge > MAX_STATE_BYTES {
-            return Err(Error::Limit);
-        }
-        self.state_bytes += charge;
+        let row = retain_row_bytes(&mut self.state_bytes, scratch.len(), size, || {
+            copy_projection(bytes, spans, self.projected, size)
+        })?;
         self.seen.insert(position, Box::from(scratch.as_slice()));
         self.rows.push(row);
 

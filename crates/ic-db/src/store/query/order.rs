@@ -386,7 +386,7 @@ fn rank_candidate<'a>(
     let bounded = !(single_owner && covered)
         && super::range::has_secondary_bound(entity, plan, &path, can_probe);
     // A complete sparse traversal already skips rows with absent components.
-    if values.is_empty() && !bounded && !covered && !index.present_only && index.filter.is_none() {
+    if values.is_empty() && !bounded && !covered && index.covers_all_rows() {
         return Ok(None);
     }
     let score = CandidateRank {

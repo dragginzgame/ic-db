@@ -1,8 +1,8 @@
 //! Complete bounded sorting; no prefix answers, cursor state or generic sorter.
 
 use super::{
-    MAX_COMPARISON_KEY, MAX_STATE_BYTES, Plan, QueryPage, Request, admit_output, copy_projection,
-    projection_size,
+    MAX_COMPARISON_KEY, Plan, QueryPage, Request, admit_output, copy_projection, projection_size,
+    retain_row_bytes,
 };
 use crate::codec::FieldSpan;
 use crate::{EntitySchema, Error, IndexValue};
@@ -103,18 +103,12 @@ impl<'a> Collection<'a> {
             .row_output
             .mask()
             .map_or(bytes.len(), |mask| projection_size(spans, mask));
-        if self.state_bytes + key.len() + size > MAX_STATE_BYTES {
-            return Err(Error::Limit);
-        }
-        let row = plan.row_output.mask().map_or_else(
-            || bytes.to_vec(),
-            |mask| copy_projection(bytes, spans, mask, size),
-        );
-        let charge = key.len() + row.capacity();
-        if self.state_bytes + charge > MAX_STATE_BYTES {
-            return Err(Error::Limit);
-        }
-        self.state_bytes += charge;
+        let row = retain_row_bytes(&mut self.state_bytes, key.len(), size, || {
+            plan.row_output.mask().map_or_else(
+                || bytes.to_vec(),
+                |mask| copy_projection(bytes, spans, mask, size),
+            )
+        })?;
         self.rows.insert(
             position,
             Row {

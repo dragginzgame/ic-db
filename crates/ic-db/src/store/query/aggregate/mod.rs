@@ -16,11 +16,17 @@ use crate::{
     Entity, EntitySchema, Error, FieldType, IndexValue, TypeSchema, Value, ValueSchema, key,
 };
 use ic_storage::Memory;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, ops::ControlFlow};
 
 struct ReductionPlan<'a> {
     plan: Plan<'a>,
     reducer: Reducer,
+}
+
+struct SummaryPlan<'a> {
+    plan: Plan<'a>,
+    reducer: Reducer,
+    sum_output: ValueSchema,
 }
 
 const MAX_GROUPS: usize = 32;
@@ -505,11 +511,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         ReductionPlan { mut plan, reducer }: ReductionPlan<'_>,
     ) -> Result<Aggregate<Vec<GroupValue<K, R>>>, Error> {
         super::order::select_unique_aggregate_path(E::SCHEMA, &self.request, &mut plan)?;
-        group_output(
-            self.grouped(&plan, reducer, None)?,
-            &self.request,
-            decode_group_value,
-        )
+        self.grouped(&plan, reducer, None, decode_group_value)
     }
 
     /// Whether at least one row matches, without materializing an entity.
@@ -546,9 +548,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// Supplier corruption traps without repair, as for ordinary query execution.
     pub fn count(self) -> Result<Aggregate<u64>, Error> {
         observe!(query, {
-            if self.request.bytes < 8 {
-                return Err(Error::RowTooLarge);
-            }
+            self.admit_count_output()?;
             self.count_until(u64::MAX)
         })
     }
@@ -561,6 +561,13 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// either reaching the threshold or exhausting the input.
     pub fn has_at_least(self, minimum: u64) -> Result<Aggregate<bool>, Error> {
         observe!(query, { Ok(self.count_until(minimum)?.at_least(minimum)) })
+    }
+
+    fn admit_count_output(&self) -> Result<(), Error> {
+        if self.request.bytes < size_of::<u64>() {
+            return Err(Error::RowTooLarge);
+        }
+        Ok(())
     }
 
     fn count_until(self, stop: u64) -> Result<Aggregate<u64>, Error> {
@@ -648,9 +655,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// reports corruption encountered during traversal.
     pub fn count_validated(self) -> Result<Aggregate<u64>, Error> {
         observe!(query, {
-            if self.request.bytes < 8 {
-                return Err(Error::RowTooLarge);
-            }
+            self.admit_count_output()?;
             self.validated_count_until(u64::MAX)
         })
     }
@@ -670,9 +675,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
             if self.request.index.is_none() || !self.request.predicates.is_empty() {
                 return Err(Error::InvalidQuery);
             }
-            if self.request.bytes < 8 {
-                return Err(Error::RowTooLarge);
-            }
+            self.admit_count_output()?;
             let plan = self.count_plan(None)?;
 
             self.count_keys(&plan, u64::MAX)
@@ -717,9 +720,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// Supplier corruption traps without repair.
     pub fn count_field(self, field: &str) -> Result<Aggregate<u64>, Error> {
         observe!(query, {
-            if self.request.bytes < 8 {
-                return Err(Error::RowTooLarge);
-            }
+            self.admit_count_output()?;
             let mut plan = self.count_plan(None)?;
             self.select_aggregate_row_path(&mut plan, None)?;
             let reducer = self.count_reducer(Some(field))?;
@@ -740,9 +741,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// Supplier corruption traps without repair.
     pub fn count_distinct<K: Value>(self) -> Result<Aggregate<u64>, Error> {
         observe!(query, {
-            if self.request.bytes < 8 {
-                return Err(Error::RowTooLarge);
-            }
+            self.admit_count_output()?;
             let mut plan = self.count_plan(Some(K::definition()))?;
             self.select_aggregate_row_path(&mut plan, None)?;
             let projected = plan.row_output.mask().ok_or(Error::InvalidQuery)?;
@@ -861,11 +860,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
             let fixed = super::fixed::fixed_fields(E::SCHEMA, &self.request, &plan);
             *mask &= !(grouped | fixed);
         }
-        group_output(
-            self.grouped(&plan, reducer, None)?,
-            &self.request,
-            decode_group_count,
-        )
+        self.grouped(&plan, reducer, None, decode_group_count)
     }
 
     fn count_reducer(&self, field: Option<&str>) -> Result<Reducer, Error> {
@@ -892,19 +887,35 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         )
     }
 
-    fn grouped(
+    fn grouped<T>(
         &self,
         plan: &Plan<'_>,
         initial: Reducer,
         summary_sum: Option<ValueSchema>,
-    ) -> Result<(Groups, QueryPage<Vec<u8>>), Error> {
+        decode: fn(&[u8], Completed) -> Result<T, Error>,
+    ) -> Result<Aggregate<Vec<T>>, Error> {
         self.request.groups.admit_start_page()?;
         let mut groups = self
             .request
             .admit_groups(E::SCHEMA, plan, initial, summary_sum)?;
         let page = self.scan_aggregate(plan, Accumulator::Groups(&mut groups))?;
 
-        Ok((groups, page))
+        let mut output_bytes = 0;
+        let value = groups
+            .into_output(self.request.rows)?
+            .into_iter()
+            .map(|(key, result)| {
+                admit_output(
+                    key.len() + result.encoded_len(),
+                    self.request.bytes,
+                    &mut output_bytes,
+                )?;
+
+                decode(&key, result)
+            })
+            .collect::<Result<_, Error>>()?;
+
+        Ok(page.into_aggregate(value, output_bytes))
     }
 
     fn count_plan(&self, output: Option<&TypeSchema>) -> Result<Plan<'a>, Error> {
@@ -1017,29 +1028,6 @@ impl QueryPage<Vec<u8>> {
     }
 }
 
-fn group_output<T>(
-    (groups, page): (Groups, QueryPage<Vec<u8>>),
-    request: &super::Request<'_>,
-    decode: fn(&[u8], Completed) -> Result<T, Error>,
-) -> Result<Aggregate<Vec<T>>, Error> {
-    let mut output_bytes = 0;
-    let value = groups
-        .into_output(request.rows)?
-        .into_iter()
-        .map(|(key, result)| {
-            admit_output(
-                key.len() + result.encoded_len(),
-                request.bytes,
-                &mut output_bytes,
-            )?;
-
-            decode(&key, result)
-        })
-        .collect::<Result<_, Error>>()?;
-
-    Ok(page.into_aggregate(value, output_bytes))
-}
-
 fn decode_group_count<K: Value>(key: &[u8], result: Completed) -> Result<GroupCount<K>, Error> {
     Ok(GroupCount {
         key: decode_record(key)?,
@@ -1086,18 +1074,21 @@ impl Accumulator<'_> {
         bytes: &[u8],
         spans: &[FieldSpan],
         scratch: &mut Vec<u8>,
-    ) -> Result<(), Error> {
+    ) -> Result<ControlFlow<()>, Error> {
         match self {
             Self::Until(remaining) => {
                 **remaining -= 1;
 
-                Ok(())
+                if **remaining == 0 {
+                    return Ok(ControlFlow::Break(()));
+                }
             }
             Self::Scalar(state) => {
-                state.push(entity, values, bytes, spans, scratch, MAX_STATE_BYTES)
+                state.push(entity, values, bytes, spans, scratch, MAX_STATE_BYTES)?
             }
-            Self::Groups(state) => state.push(entity, values, bytes, spans, scratch),
+            Self::Groups(state) => state.push(entity, values, bytes, spans, scratch)?,
         }
+        Ok(ControlFlow::Continue(()))
     }
 }
 

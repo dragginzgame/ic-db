@@ -29,6 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Identifier at the start of every current live store manifest.
 pub const MANIFEST_FORMAT: &str = "ICMF0001";
+const MAX_PAGE_ROWS: usize = 32;
 const MAX_BATCH_BYTES: usize = 128 * 1024;
 type Map<M> = StableBTreeMap<StoreKey, Vec<u8>, M>;
 type BulkRowVisitor<'a> = dyn FnMut(usize, &[u8]) -> Result<(), Error> + 'a;
@@ -69,7 +70,7 @@ fn read_index_owner<M: Memory>(
     encoded: &[u8],
 ) -> Result<(RowKey, Vec<u8>), Error> {
     let owner = entity.decode_key(encoded)?;
-    let key = prefix(2, entity.id, encoded);
+    let key = prefix(ROW_TAG, entity.id, encoded);
     let row = map.get(&StoreKey::new(key)?).ok_or(Error::Corrupt)?;
 
     Ok((owner, row))
@@ -87,6 +88,12 @@ fn validate_index_owner<M: Memory>(
     validate_index_entry(entity, &entity.inspect_row(&row)?, owner, key)
 }
 
+struct IndexedRow {
+    index_key: StoreKey,
+    owner: RowKey,
+    bytes: Vec<u8>,
+}
+
 // The typed caller checks the decoded row's index components against this key.
 #[inline(never)]
 fn next_index<M: Memory>(
@@ -94,7 +101,7 @@ fn next_index<M: Memory>(
     entries: &mut MapIter<'_, StoreKey, Vec<u8>, M>,
     prefix: &[u8],
     entity: &EntitySchema,
-) -> Result<Option<(StoreKey, RowKey, Vec<u8>)>, Error> {
+) -> Result<Option<IndexedRow>, Error> {
     let Some(entry) = entries.next() else {
         return Ok(None);
     };
@@ -104,7 +111,11 @@ fn next_index<M: Memory>(
     let (key, owner) = entry.into_pair();
     let (id, bytes) = read_index_owner(map, entity, &owner)?;
 
-    Ok(Some((key, id, bytes)))
+    Ok(Some(IndexedRow {
+        index_key: key,
+        owner: id,
+        bytes,
+    }))
 }
 
 #[inline(never)]
@@ -115,7 +126,7 @@ fn index_prefix_key(
     limit: usize,
 ) -> Result<StoreKey, Error> {
     let index = entity.index_by_name(index).ok_or(Error::InvalidSchema)?;
-    if values.is_empty() || !(1..=32).contains(&limit) {
+    if values.is_empty() || !(1..=MAX_PAGE_ROWS).contains(&limit) {
         return Err(Error::Limit);
     }
 
@@ -280,6 +291,11 @@ struct PreparedBatch {
     removes: BTreeSet<StoreKey>,
     writes: BTreeMap<StoreKey, Vec<u8>>,
 }
+enum UniqueDecision {
+    Apply,
+    AlreadyPresent,
+}
+
 enum CommitMode<'a> {
     Ordinary,
     Returning(ReturningRow<'a>),
@@ -337,7 +353,7 @@ impl Batch {
             return Err(Error::ManagedField);
         }
 
-        self.save(row, WriteMode::Insert)
+        self.put(row, WriteMode::Insert)
     }
 
     /// Resolve a typed insert input, append it to this batch and return its full row.
@@ -365,7 +381,7 @@ impl Batch {
             .operation_time
             .get_or_insert_with(crate::Timestamp::now);
         let row = input.__into_entity(Some(time), identity)?;
-        self.save(
+        self.put(
             &row,
             if identity.is_some() {
                 WriteMode::Issued
@@ -734,10 +750,10 @@ impl<M: Memory> Database<M> {
         after: Option<E::Key>,
         limit: usize,
     ) -> Result<Page<E>, Error> {
-        if !(1..=32).contains(&limit) {
+        if !(1..=MAX_PAGE_ROWS).contains(&limit) {
             return Err(Error::Limit);
         }
-        let prefix = prefix(2, entity.id, &[]);
+        let prefix = prefix(ROW_TAG, entity.id, &[]);
         let lower = match after {
             Some(key) => std::ops::Bound::Excluded(row_key(entity.id, key.into_row_key())),
             None => std::ops::Bound::Included(
@@ -799,16 +815,15 @@ impl<M: Memory> Database<M> {
         let mut rows = Vec::new();
         let mut entries = self.map.range(prefix.clone()..);
         for _ in 0..limit {
-            let Some((key, id, bytes)) = next_index(&self.map, &mut entries, &prefix, entity)?
-            else {
+            let Some(entry) = next_index(&self.map, &mut entries, &prefix, entity)? else {
                 break;
             };
-            let row = E::decode(&bytes)?;
+            let row = E::decode(&entry.bytes)?;
             let info = row.__row_info();
             visit_index_components(entity, &info, |idx, components| {
                 check_component_framing(entity, idx, components)
             })?;
-            validate_index_entry(entity, &info, id, &key)?;
+            validate_index_entry(entity, &info, entry.owner, &entry.index_key)?;
             rows.push(row);
         }
 
@@ -853,23 +868,23 @@ impl<M: Memory> Database<M> {
         let index = entity
             .indexes
             .iter()
-            .filter(|index| {
-                index.fields.first() == Some(&field)
-                    && index.filter.is_none()
-                    && !index.present_only
-            })
+            .filter(|index| index.fields.first() == Some(&field) && index.covers_all_rows())
             .min_by_key(|index| index.fields.len())
             .ok_or(Error::InvalidQuery)?;
         let prefix = StoreKey::new(admit_index_prefix(entity, index, &[value])?)?;
         let mut entries = self.map.range(prefix.clone()..);
         let mut keys = Vec::new();
         while keys.len() < limit {
-            let Some((key, owner, row)) = next_index(&self.map, &mut entries, &prefix, entity)?
-            else {
+            let Some(entry) = next_index(&self.map, &mut entries, &prefix, entity)? else {
                 break;
             };
-            validate_index_entry(entity, &entity.inspect_row(&row)?, owner, &key)?;
-            keys.push(owner);
+            validate_index_entry(
+                entity,
+                &entity.inspect_row(&entry.bytes)?,
+                entry.owner,
+                &entry.index_key,
+            )?;
+            keys.push(entry.owner);
         }
         let staged = keys.len();
         if staged > Batch::MAX_MUTATIONS - batch.mutations.len() {
@@ -1029,15 +1044,12 @@ impl<M: Memory> Database<M> {
         let mut entities = BTreeMap::new();
         let mut required = BTreeSet::new();
         let mut deleted = Vec::new();
-        let mut index_runs = Vec::new();
+        let mut index_runs = DeleteIndexRuns {
+            direction: None,
+            slots: Vec::new(),
+        };
         for mut mutation in batch.mutations {
-            let direction = deleted.last().and_then(|&(entity, key)| {
-                (entity == mutation.entity.id && matches!(mutation.kind, Kind::Delete(_)))
-                    .then(|| mutation.key() < key)
-            });
-            if direction.is_none() {
-                index_runs.clear();
-            }
+            index_runs.begin(&mutation, deleted.last());
             self.schema.admits(mutation.entity)?;
             let key = row_key(mutation.entity.id, mutation.key());
             if !targets.insert(key.clone()) {
@@ -1084,7 +1096,6 @@ impl<M: Memory> Database<M> {
                     old,
                     &mut after_indexes,
                     &mut removes,
-                    direction,
                     &mut index_runs,
                 )?;
             }
@@ -1100,7 +1111,11 @@ impl<M: Memory> Database<M> {
                 }
                 Kind::Put(mode, bytes, info) => {
                     writes.insert(key, bytes);
-                    for (key, is_unique) in after_indexes {
+                    for IndexEntry {
+                        key,
+                        unique: is_unique,
+                    } in after_indexes
+                    {
                         if is_unique && !unique.insert(key.clone()) {
                             return Err(Error::UniqueViolation);
                         }
@@ -1118,23 +1133,7 @@ impl<M: Memory> Database<M> {
         if matches!(mode, CommitMode::Returning(_)) {
             return Err(Error::Missing);
         }
-        // Check existing owners only after all releases in this batch are known.
-        let mut skip_insert = false;
-        for key in unique {
-            if let CommitMode::IfAbsent { entity, prefix } = &mode
-                && key.starts_with(prefix)
-            {
-                if let Some(encoded) = self.map.get(&key) {
-                    validate_index_owner(&self.map, entity, &key, &encoded)?;
-                    skip_insert = true;
-                }
-                continue;
-            }
-            if self.map.contains_key(&key) && !removes.contains(&key) {
-                return Err(Error::UniqueViolation);
-            }
-        }
-        if skip_insert {
+        if let UniqueDecision::AlreadyPresent = self.check_unique_keys(unique, &removes, &mode)? {
             // No candidate row will be published to satisfy its own references.
             self.validate_required_targets(&required, &removes, &BTreeMap::new())?;
             return Ok(None);
@@ -1147,6 +1146,31 @@ impl<M: Memory> Database<M> {
             }
         }
         Ok(Some(PreparedBatch { removes, writes }))
+    }
+
+    fn check_unique_keys(
+        &self,
+        unique: BTreeSet<StoreKey>,
+        removes: &BTreeSet<StoreKey>,
+        mode: &CommitMode<'_>,
+    ) -> Result<UniqueDecision, Error> {
+        // Check existing owners only after all releases in this batch are known.
+        let mut decision = UniqueDecision::Apply;
+        for key in unique {
+            if let CommitMode::IfAbsent { entity, prefix } = mode
+                && key.starts_with(prefix)
+            {
+                if let Some(encoded) = self.map.get(&key) {
+                    validate_index_owner(&self.map, entity, &key, &encoded)?;
+                    decision = UniqueDecision::AlreadyPresent;
+                }
+                continue;
+            }
+            if self.map.contains_key(&key) && !removes.contains(&key) {
+                return Err(Error::UniqueViolation);
+            }
+        }
+        Ok(decision)
     }
 
     // Reuse the prepared final rows and ordinary index changes. No durable
@@ -1177,7 +1201,7 @@ impl<M: Memory> Database<M> {
     ) -> Result<(), Error> {
         // A lower-bound seek proves the gap before its first physical key is empty.
         // Keep one such gap only for this immutable preparation pass.
-        let mut gap: Option<(StoreKey, Option<StoreKey>)> = None;
+        let mut gap = None;
         for &(target, id) in deleted {
             for entity in self.schema.entities() {
                 let scalar = entity.fields.iter().filter_map(|field| {
@@ -1185,8 +1209,15 @@ impl<M: Memory> Database<M> {
                     Some(match reference.index {
                         Some(index) => reference_prefix(entity, field, index, id)
                             .and_then(StoreKey::new)
-                            .map(|prefix| (prefix, false)),
-                        None => Ok((row_key(entity.id, id), true)),
+                            .map(ReverseLookup::Secondary),
+                        None => {
+                            let key = row_key(entity.id, id);
+                            Ok(if entity.primary_key.len() == 1 {
+                                ReverseLookup::Exact(key)
+                            } else {
+                                ReverseLookup::PrimaryPrefix(key)
+                            })
+                        }
                     })
                 });
                 let composite = entity
@@ -1200,63 +1231,99 @@ impl<M: Memory> Database<M> {
                     .map(|index| {
                         let mut prefix = index_prefix(entity.id, index.id);
                         id.append_to(&mut prefix);
-                        StoreKey::new(prefix).map(|prefix| (prefix, false))
+                        StoreKey::new(prefix).map(ReverseLookup::Secondary)
                     });
                 for path in scalar.chain(composite) {
-                    let (prefix, primary) = path?;
-                    if primary && entity.primary_key.len() == 1 {
-                        if !removes.contains(&prefix)
-                            && let Some(bytes) = self.map.get(&prefix)
-                        {
-                            if entity.inspect_row(&bytes)?.key != id {
-                                return Err(Error::Corrupt);
-                            }
-                            return Err(Error::ReferenceViolation);
-                        }
-                        continue;
-                    }
-                    if let Some((start, next)) = &gap
-                        && start <= &prefix
-                        && next
-                            .as_ref()
-                            .is_none_or(|key| key > &prefix && !key.starts_with(&prefix))
-                    {
-                        continue;
-                    }
-                    // Each skipped entry belongs to a distinct changed row in
-                    // this range. At most one batch of skips plus one survivor.
-                    let mut entries = self.map.range(prefix.clone()..);
-                    for position in 0..=Batch::MAX_MUTATIONS {
-                        let entry = match entries.next() {
-                            Some(entry) if entry.key().starts_with(&prefix) => entry,
-                            boundary => {
-                                if position == 0 && deleted.len() > 1 {
-                                    gap = Some((prefix, boundary.map(|entry| entry.key().clone())));
-                                }
-                                break;
-                            }
-                        };
-                        if removes.contains(entry.key()) {
-                            if position == Batch::MAX_MUTATIONS {
-                                return Err(Error::Corrupt);
-                            }
-                            continue;
-                        }
-                        if primary {
-                            let owner = entity.decode_key(&entry.key()[ENTITY_PREFIX_BYTES..])?;
-                            if entity.inspect_row(&entry.value())?.key != owner {
-                                return Err(Error::Corrupt);
-                            }
-                        } else {
-                            validate_index_owner(&self.map, entity, entry.key(), &entry.value())?;
-                        }
-
-                        return Err(Error::ReferenceViolation);
-                    }
+                    path?.validate(&self.map, entity, id, removes, &mut gap, deleted.len() > 1)?;
                 }
             }
         }
 
+        Ok(())
+    }
+}
+
+struct EmptyGap {
+    start: StoreKey,
+    next_key: Option<StoreKey>,
+}
+
+impl EmptyGap {
+    fn covers_prefix(&self, prefix: &StoreKey) -> bool {
+        &self.start <= prefix
+            && self
+                .next_key
+                .as_ref()
+                .is_none_or(|key| key > prefix && !key.starts_with(prefix))
+    }
+}
+
+enum ReverseLookup {
+    Exact(StoreKey),
+    PrimaryPrefix(StoreKey),
+    Secondary(StoreKey),
+}
+
+impl ReverseLookup {
+    fn validate<M: Memory>(
+        &self,
+        map: &Map<M>,
+        entity: &EntitySchema,
+        id: RowKey,
+        removes: &BTreeSet<StoreKey>,
+        gap: &mut Option<EmptyGap>,
+        remember_gap: bool,
+    ) -> Result<(), Error> {
+        let prefix = match self {
+            Self::Exact(key) => {
+                if !removes.contains(key)
+                    && let Some(bytes) = map.get(key)
+                {
+                    if entity.inspect_row(&bytes)?.key != id {
+                        return Err(Error::Corrupt);
+                    }
+                    return Err(Error::ReferenceViolation);
+                }
+                return Ok(());
+            }
+            Self::PrimaryPrefix(prefix) | Self::Secondary(prefix) => prefix,
+        };
+        if gap.as_ref().is_some_and(|gap| gap.covers_prefix(prefix)) {
+            return Ok(());
+        }
+        // Each skipped entry belongs to a distinct changed row in
+        // this range. At most one batch of skips plus one survivor.
+        let mut entries = map.range(prefix.clone()..);
+        for position in 0..=Batch::MAX_MUTATIONS {
+            let entry = match entries.next() {
+                Some(entry) if entry.key().starts_with(prefix) => entry,
+                boundary => {
+                    if position == 0 && remember_gap {
+                        *gap = Some(EmptyGap {
+                            start: prefix.clone(),
+                            next_key: boundary.map(|entry| entry.key().clone()),
+                        });
+                    }
+                    break;
+                }
+            };
+            if removes.contains(entry.key()) {
+                if position == Batch::MAX_MUTATIONS {
+                    return Err(Error::Corrupt);
+                }
+                continue;
+            }
+            if matches!(self, Self::PrimaryPrefix(_)) {
+                let owner = entity.decode_key(&entry.key()[ENTITY_PREFIX_BYTES..])?;
+                if entity.inspect_row(&entry.value())?.key != owner {
+                    return Err(Error::Corrupt);
+                }
+            } else {
+                validate_index_owner(map, entity, entry.key(), &entry.value())?;
+            }
+
+            return Err(Error::ReferenceViolation);
+        }
         Ok(())
     }
 }
@@ -1301,34 +1368,27 @@ fn reconcile_indexes<'a, M: Memory>(
     map: &'a Map<M>,
     mutation: &Mutation,
     old: &[u8],
-    after_indexes: &mut Vec<(StoreKey, bool)>,
+    after_indexes: &mut Vec<IndexEntry>,
     removes: &mut BTreeSet<StoreKey>,
-    direction: Option<bool>,
-    index_runs: &mut Vec<Option<MapIter<'a, StoreKey, Vec<u8>, M>>>,
+    index_runs: &mut DeleteIndexRuns<'a, M>,
 ) -> Result<(), Error> {
     let info = mutation.entity.inspect_row(old)?;
     if info.key != mutation.key() {
         return Err(Error::Corrupt);
     }
     let owner = info.key.encode();
-    for (slot, (key, _)) in index_entries(mutation.entity, &info)?
+    for (slot, IndexEntry { key, .. }) in index_entries(mutation.entity, &info)?
         .into_iter()
         .enumerate()
     {
-        let value = if let Some(descending) = direction
-            && key.first() == Some(&3)
-        {
-            read_adjacent_index(map, index_runs, slot, &key, descending)
-        } else {
-            map.get(&key)
-        };
+        let value = index_runs.read(map, slot, &key);
         if value.as_deref() != Some(owner.as_slice()) {
             return Err(Error::Corrupt);
         }
 
         // Same physical key and owner: leave the verified entry in place.
         // Its unique value remains occupied during final-state admission.
-        if let Some(position) = after_indexes.iter().position(|(after, _)| *after == key) {
+        if let Some(position) = after_indexes.iter().position(|after| after.key == key) {
             after_indexes.remove(position);
         } else {
             removes.insert(key);
@@ -1340,37 +1400,56 @@ fn reconcile_indexes<'a, M: Memory>(
 // Probe at most one neighboring entry per expected secondary key. A gap or different order
 // switches that slot to point reads for the rest of the same-entity delete run.
 // Every successful probe checks the full key; the caller checks its stored owner.
-fn read_adjacent_index<'a, M: Memory>(
-    map: &'a Map<M>,
-    runs: &mut Vec<Option<MapIter<'a, StoreKey, Vec<u8>, M>>>,
-    slot: usize,
-    key: &StoreKey,
-    descending: bool,
-) -> Option<Vec<u8>> {
-    if slot == runs.len() {
-        let entries = if descending {
-            map.range(..=key.clone())
-        } else {
-            map.range(key.clone()..)
-        };
-        runs.push(Some(entries));
-    }
-    let run = &mut runs[slot];
-    if let Some(entry) = run.as_mut().and_then(|entries| {
-        if descending {
-            entries.next_back()
-        } else {
-            entries.next()
+struct DeleteIndexRuns<'a, M: Memory> {
+    direction: Option<bool>,
+    slots: Vec<Option<MapIter<'a, StoreKey, Vec<u8>, M>>>,
+}
+
+impl<'a, M: Memory> DeleteIndexRuns<'a, M> {
+    fn begin(&mut self, mutation: &Mutation, previous: Option<&(u32, RowKey)>) {
+        self.direction = previous.and_then(|&(entity, key)| {
+            (entity == mutation.entity.id && matches!(mutation.kind, Kind::Delete(_)))
+                .then(|| mutation.key() < key)
+        });
+        if self.direction.is_none() {
+            self.slots.clear();
         }
-    }) && entry.key() == key
-    {
-        return Some(entry.value());
     }
-    *run = None;
-    map.get(key)
+    fn read(&mut self, map: &'a Map<M>, slot: usize, key: &StoreKey) -> Option<Vec<u8>> {
+        let Some(descending) = self.direction.filter(|_| key.first() == Some(&INDEX_TAG)) else {
+            return map.get(key);
+        };
+        let runs = &mut self.slots;
+        if slot == runs.len() {
+            let entries = if descending {
+                map.range(..=key.clone())
+            } else {
+                map.range(key.clone()..)
+            };
+            runs.push(Some(entries));
+        }
+        let run = &mut runs[slot];
+        if let Some(entry) = run.as_mut().and_then(|entries| {
+            if descending {
+                entries.next_back()
+            } else {
+                entries.next()
+            }
+        }) && entry.key() == key
+        {
+            return Some(entry.value());
+        }
+        *run = None;
+        map.get(key)
+    }
 }
 
 // Physical key headers contain a namespace tag and fixed-width schema handles.
+const ENTITY_STATE_TAG: u8 = 1;
+const ROW_TAG: u8 = 2;
+const INDEX_TAG: u8 = 3;
+const LIST_LINK_TAG: u8 = 4;
+
 const ENTITY_PREFIX_BYTES: usize = 1 + size_of::<u32>();
 const INDEX_PREFIX_BYTES: usize = ENTITY_PREFIX_BYTES + size_of::<u32>();
 
@@ -1384,7 +1463,7 @@ fn prefix(tag: u8, entity: u32, suffix: &[u8]) -> Vec<u8> {
 }
 
 fn entity_state_key(entity: u32) -> StoreKey {
-    StoreKey::new(prefix(1, entity, &[])).expect("entity state key fits")
+    StoreKey::new(prefix(ENTITY_STATE_TAG, entity, &[])).expect("entity state key fits")
 }
 
 fn read_revision<M: Memory>(map: &Map<M>, entity: &EntitySchema) -> Result<u64, Error> {
@@ -1497,18 +1576,18 @@ fn read_entity_state<M: Memory>(map: &Map<M>, entity: &EntitySchema) -> Result<E
 }
 
 fn row_key(entity: u32, id: RowKey) -> StoreKey {
-    let mut key = prefix(2, entity, &[]);
+    let mut key = prefix(ROW_TAG, entity, &[]);
     id.append_to(&mut key);
 
     StoreKey::new(key).expect("bounded primary key fits")
 }
 
 fn index_prefix(entity: u32, index: u32) -> Vec<u8> {
-    prefix(3, entity, &index.to_be_bytes())
+    prefix(INDEX_TAG, entity, &index.to_be_bytes())
 }
 // One entry per distinct target of a list field, suffixed by its owner key.
 fn list_target_prefix(entity: u32, field: u32, target: RowKey) -> Vec<u8> {
-    let mut key = prefix(4, entity, &field.to_be_bytes());
+    let mut key = prefix(LIST_LINK_TAG, entity, &field.to_be_bytes());
     target.append_to(&mut key);
     key
 }
@@ -1568,7 +1647,7 @@ fn visit_index_components(
     }
     for (index, values) in entity.indexes.iter().zip(&info.indexes) {
         let Some(values) = values else {
-            if index.present_only || index.filter.is_some() {
+            if !index.covers_all_rows() {
                 continue;
             }
 
@@ -1598,7 +1677,12 @@ fn check_component_framing(
     Ok(())
 }
 
-fn index_entries(entity: &EntitySchema, info: &RowInfo) -> Result<Vec<(StoreKey, bool)>, Error> {
+struct IndexEntry {
+    key: StoreKey,
+    unique: bool,
+}
+
+fn index_entries(entity: &EntitySchema, info: &RowInfo) -> Result<Vec<IndexEntry>, Error> {
     let mut entries = Vec::new();
     visit_index_components(entity, info, |index, values| {
         check_component_framing(entity, index, values)?;
@@ -1607,7 +1691,10 @@ fn index_entries(entity: &EntitySchema, info: &RowInfo) -> Result<Vec<(StoreKey,
         if !index.unique {
             info.key.append_to(&mut key);
         }
-        entries.push((StoreKey::new(key)?, index.unique));
+        entries.push(IndexEntry {
+            key: StoreKey::new(key)?,
+            unique: index.unique,
+        });
 
         Ok(())
     })?;
@@ -1617,7 +1704,10 @@ fn index_entries(entity: &EntitySchema, info: &RowInfo) -> Result<Vec<(StoreKey,
         if links.insert((field, target)) {
             let mut key = list_target_prefix(entity.id, field, target);
             info.key.append_to(&mut key);
-            entries.push((StoreKey::new(key)?, false));
+            entries.push(IndexEntry {
+                key: StoreKey::new(key)?,
+                unique: false,
+            });
         }
     }
     Ok(entries)
@@ -1639,61 +1729,71 @@ fn validate_index_entry(
     let (header, payload) = key
         .split_at_checked(INDEX_PREFIX_BYTES)
         .ok_or(Error::Corrupt)?;
-    let list_link = header[0] == 4;
-    if (!list_link && header[0] != 3) || header[1..ENTITY_PREFIX_BYTES] != entity.id.to_be_bytes() {
+    if header[1..ENTITY_PREFIX_BYTES] != entity.id.to_be_bytes() {
         return Err(Error::Corrupt);
     }
-    let mut matches = false;
+    let id = u32::from_be_bytes(
+        header[ENTITY_PREFIX_BYTES..]
+            .try_into()
+            .map_err(|_| Error::Corrupt)?,
+    );
     let owner = owner.encode();
-    visit_index_components(entity, info, |index, values| {
-        if list_link {
-            check_component_framing(entity, index, values)?;
-        }
-        let suffix = if index.unique {
-            &[][..]
-        } else {
-            owner.as_slice()
-        };
-        if INDEX_PREFIX_BYTES + values.len() + suffix.len() > crate::MAX_INDEX_KEY_BYTES {
-            return Err(Error::Limit);
-        }
-        if !list_link && header[ENTITY_PREFIX_BYTES..] == index.id.to_be_bytes() {
-            matches = payload.strip_prefix(values) == Some(suffix);
-        }
-
-        Ok(())
-    })?;
-    if list_link {
-        let index = u32::from_be_bytes(
-            header[ENTITY_PREFIX_BYTES..]
-                .try_into()
-                .map_err(|_| Error::Corrupt)?,
-        );
-        let item = entity
-            .fields
-            .iter()
-            .find_map(|field| match (field.reference, field.value) {
-                (Some(reference), FieldType::List { item, .. })
-                    if reference.index == Some(index) =>
-                {
-                    Some(*item)
+    let matches = match header[0] {
+        INDEX_TAG => {
+            let mut found = false;
+            visit_index_components(entity, info, |index, values| {
+                let suffix = index_suffix(index, values, &owner)?;
+                if index.id == id {
+                    found = payload.strip_prefix(values) == Some(suffix);
                 }
-                _ => None,
-            })
-            .ok_or(Error::Corrupt)?;
-        // Both components are bounded primary keys. Decode the target once even
-        // if the owner repeats a reference in its list.
-        let target = RowKey::decode(
-            payload
-                .strip_suffix(owner.as_slice())
-                .ok_or(Error::Corrupt)?,
-            item,
-        )?;
-        matches = info.list_links.contains(&(index, target));
-    }
-    if !matches {
-        return Err(Error::Corrupt);
-    }
+                Ok(())
+            })?;
+            found
+        }
+        LIST_LINK_TAG => {
+            visit_index_components(entity, info, |index, values| {
+                check_component_framing(entity, index, values)?;
+                index_suffix(index, values, &owner)?;
+                Ok(())
+            })?;
+            list_link_matches(entity, info, id, &owner, payload)?
+        }
+        _ => return Err(Error::Corrupt),
+    };
+    if matches { Ok(()) } else { Err(Error::Corrupt) }
+}
 
-    Ok(())
+fn index_suffix<'a>(
+    index: &crate::IndexSchema,
+    values: &[u8],
+    owner: &'a [u8],
+) -> Result<&'a [u8], Error> {
+    let suffix = if index.unique { &[] } else { owner };
+    if INDEX_PREFIX_BYTES + values.len() + suffix.len() > crate::MAX_INDEX_KEY_BYTES {
+        return Err(Error::Limit);
+    }
+    Ok(suffix)
+}
+
+fn list_link_matches(
+    entity: &EntitySchema,
+    info: &RowInfo,
+    index: u32,
+    owner: &[u8],
+    payload: &[u8],
+) -> Result<bool, Error> {
+    let item = entity
+        .fields
+        .iter()
+        .find_map(|field| match (field.reference, field.value) {
+            (Some(reference), FieldType::List { item, .. }) if reference.index == Some(index) => {
+                Some(*item)
+            }
+            _ => None,
+        })
+        .ok_or(Error::Corrupt)?;
+    // Both components are bounded primary keys. Decode the target once even
+    // if the owner repeats a reference in its list.
+    let target = RowKey::decode(payload.strip_suffix(owner).ok_or(Error::Corrupt)?, item)?;
+    Ok(info.list_links.contains(&(index, target)))
 }
