@@ -12,7 +12,7 @@ pub use storage::AggregateJobs;
 
 use super::{
     super::{Map, Plan, Query, QueryCursor, Request, execute_inner},
-    Accumulator, CountInput, Reducer,
+    Accumulator, CountInput, Reducer, ReductionPlan,
     numeric::Operation,
     scalar_output,
 };
@@ -392,9 +392,9 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         jobs: &mut AggregateJobs<M>,
         now: Timestamp,
         expires: Timestamp,
-        admitted: (Plan<'_>, Reducer),
+        admitted: ReductionPlan<'_>,
     ) -> Result<JobHandle, Error> {
-        let (plan, mut reducer) = admitted;
+        let ReductionPlan { plan, mut reducer } = admitted;
 
         start(
             jobs,
@@ -411,9 +411,9 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         jobs: &mut AggregateJobs<M>,
         handle: &JobHandle,
         point: ResumePoint,
-        admitted: (Plan<'_>, Reducer),
+        admitted: ReductionPlan<'_>,
     ) -> Result<JobStep<Option<R>>, Error> {
-        let (plan, reducer) = admitted;
+        let ReductionPlan { plan, reducer } = admitted;
         self.advance_scalar(
             jobs,
             handle,

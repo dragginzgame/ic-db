@@ -99,7 +99,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         let scan_prefix = range::ScanPrefix::new(entity, request, &plan);
         let mut range_predicates = Vec::new();
         let mut residual = Vec::new();
-        for (clause, terms) in request.clauses().zip(plan.clauses()) {
+        for (clause, terms) in plan.admitted_clauses(request) {
             if range::bounds_clause(entity, &plan, &scan_prefix, terms)? {
                 range_predicates.push(predicates(clause));
             }
@@ -114,8 +114,8 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
                         .find(|(field, _)| *field == name)
                         .map(|(_, value)| *value)
                 },
-            ) && !scan_prefix.tail_proves_clause(entity, terms)
-            {
+                || &scan_prefix,
+            ) {
                 residual.push(predicates(clause));
             }
         }

@@ -320,73 +320,90 @@ pub(super) fn select_filtered_path<'a>(
         });
     }
     let exact_id = fixed == entity.primary_key.len();
-    let can_probe = probe.is_some();
     let mut best = None;
     for index in entity.indexes {
-        let values = leading_equalities(entity, request, index);
-        if !complete_membership(entity, index, index.fields, &values, request) {
-            continue;
-        }
-        let Some(path) = automatic_prefix(entity, index, &values)? else {
+        let Some(candidate) = rank_candidate(entity, request, plan, index, probe, exact_id)? else {
             continue;
         };
-        let covered = probe == Some(super::probe::MemberProbe::CountWithRows)
-            && covers_keys(
-                entity,
-                request,
-                plan,
-                CoveragePath::Candidate(&path),
-                &|field| fixed::prefix_value(index.fields, &values, field),
-            );
-        let single_owner = index.is_unique_lookup(path.fixed);
-        // The exact key proves exhaustion in one visit. If it also covers
-        // every predicate, no other candidate can improve the work bound.
-        if single_owner && covered {
-            return Ok(FilteredPath {
-                index: Some(path),
-                keys_cover_predicates: true,
-            });
+        // A covered unique key proves exhaustion in one visit.
+        if !candidate.rank.multiple_owners && candidate.path.keys_cover_predicates {
+            return Ok(candidate.path);
         }
-        if !covered
-            && (exact_id
-                || (!single_owner
-                    && !super::range::preserves_primary_bounds(entity, plan, &path, can_probe)))
+        if best
+            .as_ref()
+            .is_none_or(|old: &RankedPath| candidate.rank < old.rank)
         {
-            continue;
-        }
-        let (fixed, width, name) = rank(index, path.fixed);
-        let bounded = super::range::has_secondary_bound(entity, plan, &path, can_probe);
-        // A complete sparse traversal already skips rows with absent components.
-        if values.is_empty()
-            && !bounded
-            && !covered
-            && !index.present_only
-            && index.filter.is_none()
-        {
-            continue;
-        }
-        let score = CandidateRank {
-            multiple_owners: !single_owner,
-            requires_owner_read: !covered,
-            fixed_components: fixed,
-            lacks_secondary_bound: !bounded,
-            index_width: width,
-            index_name: name,
-        };
-        if best.as_ref().is_none_or(|(old, _)| score < *old) {
-            best = Some((score, (path, covered)));
+            best = Some(candidate);
         }
     }
-    Ok(match best {
-        Some((_, (path, covered))) => FilteredPath {
-            index: Some(path),
-            keys_cover_predicates: covered,
-        },
-        None => FilteredPath {
+    Ok(best.map_or(
+        FilteredPath {
             index: None,
             keys_cover_predicates: false,
         },
-    })
+        |winner| winner.path,
+    ))
+}
+
+struct RankedPath<'a> {
+    rank: CandidateRank<'a>,
+    path: FilteredPath<'a>,
+}
+
+fn rank_candidate<'a>(
+    entity: &'a EntitySchema,
+    request: &Request<'_>,
+    plan: &super::Plan<'a>,
+    index: &'a IndexSchema,
+    probe: Option<super::probe::MemberProbe>,
+    exact_id: bool,
+) -> Result<Option<RankedPath<'a>>, Error> {
+    let can_probe = probe.is_some();
+    let values = leading_equalities(entity, request, index);
+    if !complete_membership(entity, index, index.fields, &values, request) {
+        return Ok(None);
+    }
+    let Some(path) = automatic_prefix(entity, index, &values)? else {
+        return Ok(None);
+    };
+    let covered = probe == Some(super::probe::MemberProbe::CountWithRows)
+        && covers_keys(
+            entity,
+            request,
+            plan,
+            CoveragePath::Candidate(&path),
+            &|field| fixed::prefix_value(index.fields, &values, field),
+        );
+    let single_owner = index.is_unique_lookup(path.fixed);
+    if !covered
+        && (exact_id
+            || (!single_owner
+                && !super::range::preserves_primary_bounds(entity, plan, &path, can_probe)))
+    {
+        return Ok(None);
+    }
+    let (fixed, width, name) = rank(index, path.fixed);
+    let bounded = !(single_owner && covered)
+        && super::range::has_secondary_bound(entity, plan, &path, can_probe);
+    // A complete sparse traversal already skips rows with absent components.
+    if values.is_empty() && !bounded && !covered && !index.present_only && index.filter.is_none() {
+        return Ok(None);
+    }
+    let score = CandidateRank {
+        multiple_owners: !single_owner,
+        requires_owner_read: !covered,
+        fixed_components: fixed,
+        lacks_secondary_bound: !bounded,
+        index_width: width,
+        index_name: name,
+    };
+    Ok(Some(RankedPath {
+        rank: score,
+        path: FilteredPath {
+            index: Some(path),
+            keys_cover_predicates: covered,
+        },
+    }))
 }
 
 #[derive(Clone, Copy)]
@@ -412,21 +429,25 @@ fn covers_keys<'a>(
     let owner = std::cell::LazyCell::new(|| {
         super::range::ScanPrefix::for_path(entity, request, index, fixed, prefix)
     });
-    request
-        .clauses()
-        .zip(plan.clauses())
-        .all(|(clause, terms)| {
-            clause_covered(entity, (index, fixed, prefix.len()), clause, terms, lookup)
-                || (entity.primary_key.len() > 1 && owner.tail_proves_clause(entity, terms))
-        })
+    plan.admitted_clauses(request).all(|(clause, terms)| {
+        clause_covered(
+            entity,
+            (index, fixed, prefix.len()),
+            clause,
+            terms,
+            lookup,
+            || &owner,
+        )
+    })
 }
 
-pub(super) fn clause_covered<'a>(
+pub(super) fn clause_covered<'a, 'p>(
     entity: &EntitySchema,
     (index, fixed, prefix_len): (Option<&IndexSchema>, usize, usize),
     clause: &[Predicate<'_>],
     terms: &[super::Term<'_>],
     lookup: &dyn Fn(&str) -> Option<IndexValue<'a>>,
+    owner: impl FnOnce() -> &'p super::range::ScanPrefix,
 ) -> bool {
     let key_proves_clause = clause.iter().zip(terms).any(|(p, term)| {
         // Every entry in an admitted sparse path has all its components.
@@ -441,6 +462,7 @@ pub(super) fn clause_covered<'a>(
 
     key_proves_clause
         || super::range::key_range_proves_clause(entity, index, fixed, terms, prefix_len)
+        || (entity.primary_key.len() > 1 && owner().tail_proves_clause(entity, terms))
 }
 
 fn leading_equalities<'a>(

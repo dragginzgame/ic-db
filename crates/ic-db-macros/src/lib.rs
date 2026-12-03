@@ -6,6 +6,7 @@
 
 mod enumeration;
 mod field;
+mod indexes;
 mod insert;
 mod map;
 mod ownership;
@@ -678,182 +679,16 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             "indexes require distinct names of 1..64 bytes (maximum eight); use name to disambiguate",
         ));
     }
-    let mut compound_targets = Vec::new();
-    let mut descriptions = Vec::new();
-    let mut encoded_indexes = Vec::new();
-    for field in &mut authored {
-        if let Some(reference) = &mut field.reference {
-            let field::ReferenceKind::Strong { index: selected } = &mut reference.kind else {
-                continue;
-            };
-            if field.many.is_some() {
-                if selected.is_some() {
-                    return Err(fail("list references maintain their own reverse index"));
-                }
-                *selected = Some(field.name.clone());
-                continue;
-            }
-            let path = reference.member.as_ref().map_or_else(
-                || field.name.clone(),
-                |member| format!("{}.{member}", field.name),
-            );
-            if primary.first() == Some(&path) {
-                if selected.is_some() {
-                    return Err(fail(&format!(
-                        "reference {}.{} uses the primary key; remove `index` from `references`",
-                        item.ident, field.name
-                    )));
-                }
-                continue;
-            }
-            let candidates: Vec<_> = indexes
-                .iter()
-                .filter(|index| {
-                    !index.present_only
-                        && index.filter.is_none()
-                        && index.fields.first() == Some(&path)
-                })
-                .map(|index| index.name.as_str())
-                .collect();
-            match (selected.as_deref(), candidates.as_slice()) {
-                (Some(name), _) if candidates.contains(&name) => {}
-                (None, [name]) => *selected = Some((*name).to_owned()),
-                (requested, eligible) => {
-                    let reason = match requested {
-                        Some(name) => format!("cannot use index {name:?}"),
-                        None => "requires one matching index".to_owned(),
-                    };
-                    let hint = if eligible.is_empty() {
-                        format!("declare an unfiltered index beginning with {:?}", path)
-                    } else {
-                        format!("select one with `index = ...` from {eligible:?}")
-                    };
-                    return Err(fail(&format!(
-                        "reference {}.{} {reason}; {hint}",
-                        item.ident, field.name
-                    )));
-                }
-            }
-        }
-    }
-    let named_fields = || authored.iter().zip(&field_ids);
+    indexes::resolve_references(&item.ident, &mut authored, &primary, &indexes)?;
     let mut unique_keys = unique::Keys::default();
-    for index in indexes {
-        let index_name = &index.name;
-        let unique = index.unique;
-        let present_only = index.present_only;
-        let names = &index.fields;
-        let mut filter_schema = quote!(None);
-        let mut membership = None;
-        if let Some((field, expected)) = &index.filter {
-            let (_, ident) = named_fields()
-                .find(|(f, _)| {
-                    f.name == *field
-                        && !f.optional
-                        && f.many.is_none()
-                        && matches!(f.kind, field::Kind::Bool)
-                })
-                .ok_or_else(|| fail("index filter requires a required primitive Bool field"))?;
-            if unique || names.iter().any(|name| name.contains('.')) {
-                return Err(fail(
-                    "filtered indexes require nonunique top-level key fields",
-                ));
-            }
-            filter_schema = quote!(Some((#field, #expected)));
-            membership = Some(if *expected {
-                quote!(row.#ident)
-            } else {
-                quote!(!row.#ident)
-            });
-        }
-        let reference = match &index.reference {
-            None => quote!(None),
-            Some(target) => {
-                if !(2..=4).contains(&names.len())
-                    || index.filter.is_some()
-                    || present_only
-                    || !names.iter().all(|name| {
-                        authored
-                            .iter()
-                            .any(|f| f.name == *name && f.required_key(true))
-                    })
-                {
-                    return Err(fail(
-                        "a compound reference requires an unfiltered index over two to four required key fields",
-                    ));
-                }
-                compound_targets.push(target.clone());
-                quote!(Some(<#target as ::ic_db::__private::ReferenceTarget>::NAME))
-            }
-        };
-        descriptions.push(quote! { ::ic_db::IndexSchema { id: ::ic_db::__private::handle(#index_name), name: #index_name, fields: &[#(#names),*], unique: #unique, present_only: #present_only, filter: #filter_schema, reference: #reference } });
-        if let [path] = index.fields.as_slice()
-            && let Some((parent, member)) = path.split_once('.')
-        {
-            let (parent_field, parent) = named_fields()
-                .find(|(field, _)| field.name == parent)
-                .ok_or_else(|| fail("unknown record-member index parent"))?;
-            if index.unique || index.present_only {
-                return Err(fail(
-                    "a record-member index requires one scalar member and cannot be unique or present-only",
-                ));
-            }
-            let optional = parent_field.optional;
-            let member: syn::Ident = syn::parse_str(member)?;
-            let component = quote! {{
-                let (member, optional) = (&parent.#member).__ic_db_member_presence();
-                ::ic_db::__private::IndexComponent { value: member.map(|value| (*value).__ic_db_member_operand()).into(), optional: #optional || optional }
-            }};
-            let component = if optional {
-                quote! { row.#parent.as_ref().map_or(::ic_db::__private::IndexComponent { value: ::ic_db::IndexValue::Absent, optional: true }, |parent| #component) }
-            } else {
-                quote! {{ let parent = &row.#parent; #component }}
-            };
-            encoded_indexes.push(quote! {{
-                use ::ic_db::__private::{MemberOperand as _, MemberPresence as _};
-                ::ic_db::__private::encode_index(&[#component], false)
-            }});
-            continue;
-        }
-        let invalid_components =
-            || fail("index requires 1..4 distinct supported scalar or unit-enum fields");
-        let unique_fields: BTreeSet<_> = index.fields.iter().collect();
-        if index.fields.is_empty()
-            || index.fields.len() > 4
-            || unique_fields.len() != index.fields.len()
-        {
-            return Err(invalid_components());
-        }
-        let components = index
-            .fields
-            .iter()
-            .map(|name| {
-                named_fields()
-                    .find(|(f, _)| &f.name == name && f.many.is_none())
-                    .ok_or_else(invalid_components)
-            })
-            .collect::<syn::Result<Vec<_>>>()?;
-        let has_optional = components.iter().any(|(field, _)| field.optional);
-        if present_only != (unique && has_optional) {
-            return Err(fail(
-                "optional unique indexes require present_only; present_only requires uniqueness and an optional component",
-            ));
-        }
-        let operands = components.iter().map(|(field, ident)| {
-            let value = field.index_value(ident);
-            let optional = field.optional;
-
-            quote!(::ic_db::__private::IndexComponent { value: #value, optional: #optional })
-        });
-        if unique {
-            unique_keys.add(&item, index_name, &components);
-        }
-        let encoded = quote!(::ic_db::__private::encode_index(&[#(#operands),*], #present_only));
-        encoded_indexes.push(match membership {
-            Some(condition) => quote!(if #condition { #encoded } else { None }),
-            None => encoded,
-        });
-    }
+    let resolved = indexes
+        .iter()
+        .map(|index| indexes::resolve(index, &item, &authored, &field_ids, &mut unique_keys))
+        .collect::<syn::Result<Vec<_>>>()?;
+    let descriptions = resolved.iter().map(|index| &index.schema);
+    let encoded_indexes = resolved.iter().map(|index| &index.encoded);
+    let compound_targets = indexes.iter().filter_map(|index| index.reference.as_ref());
+    let named_fields = || authored.iter().zip(&field_ids);
     let lookup_keys = unique_keys.declarations;
     let name = &item.ident;
     let attrs = crate::schema_attrs(&item.attrs)?;

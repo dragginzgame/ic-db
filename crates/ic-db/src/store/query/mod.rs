@@ -1764,6 +1764,13 @@ impl<'a> Plan<'a> {
         self.terms.split_inclusive(|term| !term.or_next)
     }
 
+    fn admitted_clauses<'p, 'r>(
+        &'p self,
+        request: &'p Request<'r>,
+    ) -> impl Iterator<Item = (&'p [Predicate<'r>], &'p [Term<'a>])> {
+        request.clauses().zip(self.clauses())
+    }
+
     fn use_index(&mut self, entity: &EntitySchema, path: order::IndexPath<'a>) {
         self.index = Some(path.index);
         self.cursor_prefix_len = path.prefix.len();
@@ -1974,22 +1981,50 @@ enum Scan<'a, R, M: Memory> {
     Merged(union::Merge<'a, M>),
 }
 
+enum IndexEvidence<'a> {
+    Primary,
+    Secondary,
+    Merged(&'a [StoreKey]),
+}
+
+impl<'a> IndexEvidence<'a> {
+    fn keys(self, stored_key: &'a StoreKey) -> Option<&'a [StoreKey]> {
+        match self {
+            Self::Primary => None,
+            Self::Secondary => Some(std::slice::from_ref(stored_key)),
+            Self::Merged(keys) => Some(keys),
+        }
+    }
+}
+
+struct Candidate<'a> {
+    stored_key: StoreKey,
+    stored_value: Vec<u8>,
+    evidence: IndexEvidence<'a>,
+}
+
 impl<R, M: Memory> Scan<'_, R, M>
 where
     R: FnMut() -> Option<(StoreKey, Vec<u8>)>,
 {
-    fn next(
+    fn next<'a>(
         &mut self,
         entity: u32,
-        keys: &mut Vec<StoreKey>,
-    ) -> Result<Option<(StoreKey, Vec<u8>)>, Error> {
-        match self {
-            Self::Primary(next) | Self::Secondary(next) => Ok(next()),
+        keys: &'a mut Vec<StoreKey>,
+    ) -> Result<Option<Candidate<'a>>, Error> {
+        let (entry, evidence) = match self {
+            Self::Primary(next) => (next(), IndexEvidence::Primary),
+            Self::Secondary(next) => (next(), IndexEvidence::Secondary),
             Self::Merged(merge) => {
                 keys.clear();
-                merge.next(entity, keys)
+                (merge.next(entity, keys)?, IndexEvidence::Merged(keys))
             }
-        }
+        };
+        Ok(entry.map(|(stored_key, stored_value)| Candidate {
+            stored_key,
+            stored_value,
+            evidence,
+        }))
     }
 }
 
@@ -2065,17 +2100,19 @@ fn execute_inner<M: Memory>(
     // Inspection overwrites every declared field's span, including absent fields.
     let mut spans = [FieldSpan::default(); crate::schema::MAX_FIELDS];
     let mut index_info = None;
-    while let Some((stored_key, stored_value)) = scan.next(entity.id, &mut union_keys)? {
+    while let Some(Candidate {
+        stored_key,
+        stored_value,
+        evidence,
+    }) = scan.next(entity.id, &mut union_keys)?
+    {
         // Overlapping entries count separately, but an owner is emitted atomically.
         // A fresh page has enough work for every prefix, so a retry makes progress.
-        let index_keys = match &scan {
-            Scan::Primary(_) => None,
-            Scan::Secondary(_) => Some(std::slice::from_ref(&stored_key)),
-            Scan::Merged(_) => Some(union_keys.as_slice()),
-        };
+        let merged = matches!(evidence, IndexEvidence::Merged(_));
+        let index_keys = evidence.keys(&stored_key);
         let cost = index_keys.map_or(1, <[_]>::len);
         if cost > request.work - page.examined {
-            if matches!(scan, Scan::Merged(_)) && request.goal == RowGoal::Page {
+            if merged && request.goal == RowGoal::Page {
                 page.next = Some(plan.cursor(&stored_key, Resume::Retry));
                 return Ok(page);
             }

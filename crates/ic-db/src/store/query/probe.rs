@@ -148,7 +148,7 @@ fn point_members<'a>(
             );
         }
     }
-    for (i, (clause, terms)) in request.clauses().zip(plan.clauses()).enumerate() {
+    for (i, (clause, terms)) in plan.admitted_clauses(request).enumerate() {
         if i == seed_index {
             continue;
         }

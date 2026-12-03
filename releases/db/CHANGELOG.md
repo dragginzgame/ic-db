@@ -1,5 +1,19 @@
 # IC DB changelog
 
+## [0.52.5] - Unreleased
+
+### 🔄 Changed
+
+- Query execution and explanations share the same index-coverage decision. Schema macros resolve each secondary index’s metadata and row encoder together.
+
+### 🐛 Fixed
+
+- The CLI schema heading now lists the primary-key fields without describing generated keys as application-supplied.
+
+### 🛠️ Tooling
+
+- Both workspaces use Toko Tooling 0.47.4, including tracked Markdown counts through `toko-cloc --docs .`.
+
 ## [0.52.4] - 2026-12-03
 
 ### 📚 Documentation

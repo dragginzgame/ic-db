@@ -3,7 +3,7 @@
 use super::float_sum::{Binary32Sum, Binary64Sum};
 use super::{
     super::Plan, Aggregate, Completed, EncodedValue, GroupOrder, GroupSummaries, GroupSummary,
-    GroupValue, Query, Reducer, SummaryMeasure,
+    GroupValue, Query, Reducer, ReductionPlan, SummaryMeasure,
 };
 use crate::{
     Decimal, Entity, EntitySchema, Error, FieldType, IndexValue, TypeBody, TypeSchema, Value,
@@ -34,9 +34,8 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// Supplier corruption traps without repair.
     pub fn sum<R: Value>(self) -> Result<Aggregate<Option<R>>, Error> {
         observe!(query, {
-            let (plan, reducer) = self.numeric_plan::<R>(None, Operation::Sum)?;
-
-            self.scalar_value(plan, reducer)
+            let admitted = self.numeric_plan::<R>(None, Operation::Sum)?;
+            self.scalar_value(admitted)
         })
     }
 
@@ -53,9 +52,8 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// Supplier corruption traps without repair.
     pub fn group_sum<K: Value, R: Value>(self) -> Result<Aggregate<Vec<GroupValue<K, R>>>, Error> {
         observe!(query, {
-            let (plan, reducer) = self.numeric_plan::<R>(Some(K::definition()), Operation::Sum)?;
-
-            self.group_values(plan, reducer)
+            let admitted = self.numeric_plan::<R>(Some(K::definition()), Operation::Sum)?;
+            self.group_values(admitted)
         })
     }
 
@@ -74,9 +72,8 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// Supplier corruption traps without repair.
     pub fn avg<R: Value>(self) -> Result<Aggregate<Option<R>>, Error> {
         observe!(query, {
-            let (plan, reducer) = self.numeric_plan::<R>(None, Operation::Average)?;
-
-            self.scalar_value(plan, reducer)
+            let admitted = self.numeric_plan::<R>(None, Operation::Average)?;
+            self.scalar_value(admitted)
         })
     }
 
@@ -90,10 +87,8 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// Supplier corruption traps without repair.
     pub fn group_avg<K: Value, R: Value>(self) -> Result<Aggregate<Vec<GroupValue<K, R>>>, Error> {
         observe!(query, {
-            let (plan, reducer) =
-                self.numeric_plan::<R>(Some(K::definition()), Operation::Average)?;
-
-            self.group_values(plan, reducer)
+            let admitted = self.numeric_plan::<R>(Some(K::definition()), Operation::Average)?;
+            self.group_values(admitted)
         })
     }
 
@@ -145,9 +140,12 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         &self,
         group: Option<&TypeSchema>,
         operation: Operation,
-    ) -> Result<(Plan<'a>, Reducer), Error> {
+    ) -> Result<ReductionPlan<'a>, Error> {
         let (plan, state) = self.numeric_state_plan(R::definition(), group, operation)?;
-        Ok((plan, Reducer::Numeric(state)))
+        Ok(ReductionPlan {
+            plan,
+            reducer: Reducer::Numeric(state),
+        })
     }
 
     fn numeric_state_plan(

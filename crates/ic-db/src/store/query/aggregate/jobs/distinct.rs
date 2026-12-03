@@ -1,7 +1,7 @@
 //! Retained tuple DISTINCT counts using the existing exact key-set reducer.
 
 use super::{
-    super::{Completed, GroupCount, Query, Reducer, decode_record},
+    super::{Completed, GroupCount, Query, Reducer, ReductionPlan, decode_record},
     AggregateJobs, CountInput, GroupCursor, GroupPage, JobHandle, JobStep, ResumePoint,
 };
 use crate::{Entity, Error, Timestamp, Value};
@@ -27,7 +27,15 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     ) -> Result<JobHandle, Error> {
         observe!(start, {
             let plan = self.aggregate_plan(Some(K::definition()), true)?;
-            self.start_group_value(jobs, now, expires, (plan, Reducer::Keys(0)))
+            self.start_group_value(
+                jobs,
+                now,
+                expires,
+                ReductionPlan {
+                    plan,
+                    reducer: Reducer::Keys(0),
+                },
+            )
         })
     }
 

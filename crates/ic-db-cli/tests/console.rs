@@ -237,6 +237,7 @@ fn console_schema_json_is_complete_selected_and_pipeable() {
     assert!(tables.status.success());
     let table = String::from_utf8_lossy(&tables.stdout);
     assert!(table.contains("Schema: 1 entity"));
+    assert!(table.lines().any(|line| line == "Primary key: id"));
     assert!(table.contains("Reference index"));
     assert!(
         table

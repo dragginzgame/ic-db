@@ -4,7 +4,7 @@ use super::{
     super::super::Plan,
     super::{
         Accumulator, Completed, GroupCount, GroupOrder, GroupSummaryPage, GroupValue, Groups,
-        Query, Reducer, decode_group_count, decode_group_value,
+        Query, Reducer, ReductionPlan, decode_group_count, decode_group_value,
         numeric::{Operation, decode_summary},
     },
     AggregateJobs, CountInput, GroupPage, JobHandle, JobStep, ResumePoint, field_binding, pages,
@@ -138,7 +138,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     }
 
     fn group_count_job<K: Value>(&self, input: CountInput<'_>) -> Result<GroupJob<'a>, Error> {
-        let (plan, reducer) = self.group_count_plan::<K>(input)?;
+        let ReductionPlan { plan, reducer } = self.group_count_plan::<K>(input)?;
         self.retained_groups(plan, reducer, None, input.field())
     }
 
@@ -278,10 +278,10 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         jobs: &mut AggregateJobs<M>,
         now: Timestamp,
         expires: Timestamp,
-        admitted: (Plan<'_>, Reducer),
+        admitted: ReductionPlan<'_>,
     ) -> Result<JobHandle, Error> {
         self.request.groups.admit_start_page()?;
-        let (plan, reducer) = admitted;
+        let ReductionPlan { plan, reducer } = admitted;
 
         let job = self.retained_groups(plan, reducer, None, None)?;
         self.start_group_job(jobs, now, expires, job)
@@ -309,9 +309,9 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         jobs: &mut AggregateJobs<M>,
         handle: &JobHandle,
         point: ResumePoint,
-        admitted: (Plan<'_>, Reducer),
+        admitted: ReductionPlan<'_>,
     ) -> Result<JobStep<GroupPage<GroupValue<K, R>>>, Error> {
-        let (plan, reducer) = admitted;
+        let ReductionPlan { plan, reducer } = admitted;
         let job = self.retained_groups(plan, reducer, None, None)?;
 
         self.resume_groups(jobs, handle, point, job, decode_group_value)

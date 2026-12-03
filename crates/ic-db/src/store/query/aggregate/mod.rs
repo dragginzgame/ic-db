@@ -18,6 +18,11 @@ use crate::{
 use ic_storage::Memory;
 use std::collections::BTreeMap;
 
+struct ReductionPlan<'a> {
+    plan: Plan<'a>,
+    reducer: Reducer,
+}
+
 const MAX_GROUPS: usize = 32;
 
 #[derive(Clone, Copy)]
@@ -414,12 +419,11 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     }
 
     fn extremum<R: Value>(self, kind: Extremum) -> Result<Aggregate<Option<R>>, Error> {
-        let (plan, reducer) = self.extremum_plan::<R>(kind)?;
-
-        self.scalar_value(plan, reducer)
+        let admitted = self.extremum_plan::<R>(kind)?;
+        self.scalar_value(admitted)
     }
 
-    fn extremum_plan<R: Value>(&self, kind: Extremum) -> Result<(Plan<'a>, Reducer), Error> {
+    fn extremum_plan<R: Value>(&self, kind: Extremum) -> Result<ReductionPlan<'a>, Error> {
         let plan = self.aggregate_plan(Some(R::definition()), false)?;
         let reducer = Reducer::extremum(
             E::SCHEMA,
@@ -427,13 +431,15 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
             kind,
         )?;
 
-        Ok((plan, reducer))
+        Ok(ReductionPlan { plan, reducer })
     }
 
     fn scalar_value<R: Value>(
         self,
-        mut plan: Plan<'_>,
-        mut reducer: Reducer,
+        ReductionPlan {
+            mut plan,
+            mut reducer,
+        }: ReductionPlan<'_>,
     ) -> Result<Aggregate<Option<R>>, Error> {
         super::order::select_unique_aggregate_path(E::SCHEMA, &self.request, &mut plan)?;
         let page = self.scan_aggregate(&plan, Accumulator::Scalar(&mut reducer))?;
@@ -475,31 +481,32 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         self,
         kind: Extremum,
     ) -> Result<Aggregate<Vec<GroupValue<K, R>>>, Error> {
-        let (plan, initial) = self.group_extremum_plan::<K, R>(kind)?;
-
-        self.group_values(plan, initial)
+        let admitted = self.group_extremum_plan::<K, R>(kind)?;
+        self.group_values(admitted)
     }
 
     fn group_extremum_plan<K: Value, R: Value>(
         &self,
         kind: Extremum,
-    ) -> Result<(Plan<'a>, Reducer), Error> {
+    ) -> Result<ReductionPlan<'a>, Error> {
         let mut plan = self.aggregate_plan(Some(K::definition()), true)?;
         let operand = admit_projection(E::SCHEMA, R::definition())?;
         let initial = Reducer::extremum(E::SCHEMA, operand, kind)?;
         plan.selected |= operand;
 
-        Ok((plan, initial))
+        Ok(ReductionPlan {
+            plan,
+            reducer: initial,
+        })
     }
 
     fn group_values<K: Value, R: Value>(
         self,
-        mut plan: Plan<'_>,
-        initial: Reducer,
+        ReductionPlan { mut plan, reducer }: ReductionPlan<'_>,
     ) -> Result<Aggregate<Vec<GroupValue<K, R>>>, Error> {
         super::order::select_unique_aggregate_path(E::SCHEMA, &self.request, &mut plan)?;
         group_output(
-            self.grouped(&plan, initial, None)?,
+            self.grouped(&plan, reducer, None)?,
             &self.request,
             decode_group_value,
         )
@@ -570,16 +577,12 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
             });
         }
         if self.request.index.is_none()
-            && self
-                .request
-                .clauses()
-                .zip(plan.clauses())
-                .all(|(clause, terms)| {
-                    clause.iter().zip(terms).any(|(p, term)| {
-                        p.constant_comparison(E::SCHEMA) == Some(true)
-                            || (term.tests_presence && E::SCHEMA.field_is_required(p.field))
-                    })
+            && plan.admitted_clauses(&self.request).all(|(clause, terms)| {
+                clause.iter().zip(terms).any(|(p, term)| {
+                    p.constant_comparison(E::SCHEMA) == Some(true)
+                        || (term.tests_presence && E::SCHEMA.field_is_required(p.field))
                 })
+            })
         {
             return self.entity_count();
         }
@@ -831,7 +834,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     fn group_count_plan<K: Value>(
         &self,
         input: CountInput<'_>,
-    ) -> Result<(Plan<'a>, Reducer), Error> {
+    ) -> Result<ReductionPlan<'a>, Error> {
         let mut plan = self.aggregate_plan(Some(K::definition()), true)?;
         let reducer = if let CountInput::Distinct(record) = input {
             let operand = admit_projection(E::SCHEMA, record)?;
@@ -841,14 +844,17 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         } else {
             self.count_reducer(input.field())?
         };
-        Ok((plan, reducer))
+        Ok(ReductionPlan { plan, reducer })
     }
 
     fn group_counts<K: Value>(
         self,
         input: CountInput<'_>,
     ) -> Result<Aggregate<Vec<GroupCount<K>>>, Error> {
-        let (mut plan, mut reducer) = self.group_count_plan::<K>(input)?;
+        let ReductionPlan {
+            mut plan,
+            mut reducer,
+        } = self.group_count_plan::<K>(input)?;
         self.select_aggregate_row_path(&mut plan, None)?;
         if let Reducer::Distinct { mask, .. } = &mut reducer {
             let grouped = plan.row_output.mask().ok_or(Error::InvalidQuery)?;

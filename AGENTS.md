@@ -122,13 +122,21 @@ Read the owning design contract before changing its behavior:
 
 ## IcyDB research
 
-Before substantive subsystem work, inspect the relevant frozen predecessor,
-regressions and explanatory history read-only. Identify the solved invariant and
-changed assumptions; existing APIs and plans do not establish current requirements.
-Reuse sound solutions when they fit, bring applicable regressions into the new
-owner and qualify them here. Cite exact source/revisions and explain exclusions,
-lost guarantees and moved responsibilities. Keep enduring rationale in the
-system design; historical passes do not establish parity, savings or Toko adoption.
+Start with the owning IC DB design section and its regression tests. If they
+explain the guarantee the change must preserve, proceed from that evidence.
+Reuse previously recorded IcyDB research when it answers the same question
+and its assumptions still hold. This also applies to substantial refactors.
+
+Consult the frozen IcyDB source, tests or history **read-only** when a decision
+depends on an unresolved question about predecessor behavior. Examples include
+an inherited storage invariant whose purpose is unclear, uncertainty about
+which writes must survive an interrupted migration, or a reported IcyDB
+regression whose triggering sequence is missing from IC DB’s evidence.
+
+Cite the exact IcyDB revision and relevant file or test. Record which guarantee
+applies to IC DB, who owns it now, and any changed assumptions or guarantees.
+Keep enduring rationale in the system design and qualify applicable regressions
+in IC DB. Claims about parity, savings or Toko adoption need their own evidence.
 
 Qualification must resolve and run independently of the frozen repository, its checkout and its artifacts.
 

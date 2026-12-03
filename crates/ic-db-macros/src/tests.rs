@@ -9,6 +9,15 @@ fn expand(
     super::expand(owned, item)
 }
 
+fn expand_row(args: proc_macro2::TokenStream) -> syn::Result<proc_macro2::TokenStream> {
+    expand(
+        args,
+        quote!(
+            struct Row {}
+        ),
+    )
+}
+
 #[test]
 fn timestamps_expands_identically_to_the_explicit_managed_pair() {
     let item = quote!(
@@ -71,15 +80,7 @@ fn timestamps_refuses_invalid_selectors_and_repeated_options() {
         quote!(timestamps, timestamps(updated_at)),
         quote!(timestamps(created_at), timestamps(updated_at)),
     ] {
-        assert!(
-            expand(
-                quote!(#fields, #options),
-                quote!(
-                    struct Row {}
-                )
-            )
-            .is_err()
-        );
+        assert!(expand_row(quote!(#fields, #options)).is_err());
     }
 }
 
@@ -93,15 +94,10 @@ fn entity_field_constants_reject_ambiguous_spellings() {
         )
     );
     assert!(
-        expand(
-            args,
-            quote!(
-                struct Row {}
-            )
-        )
-        .unwrap_err()
-        .to_string()
-        .contains("same associated constant `ID`")
+        expand_row(args)
+            .unwrap_err()
+            .to_string()
+            .contains("same associated constant `ID`")
     );
 }
 
@@ -428,37 +424,24 @@ fn references_require_a_bounded_reverse_access_path() {
         )
     );
     assert!(
-        expand(
-            quote!(pk(field="id"), index(fields=["target","id"]), fields(#optional)),
-            quote!(
-                struct Row {}
-            )
-        )
-        .is_ok()
+        expand_row(quote!(pk(field="id"), index(fields=["target","id"]), fields(#optional)))
+            .is_ok()
     );
     assert!(
-        expand(
-            quote!(pk(field="id"), index(field="target",unique,present_only), fields(#optional)),
-            quote!(
-                struct Row {}
-            )
+        expand_row(
+            quote!(pk(field="id"), index(field="target",unique,present_only), fields(#optional))
         )
         .is_err()
     );
     assert!(
-        expand(
-            quote!(
-                pk(field = "id"),
-                fields(field(
-                    name = "id",
-                    value(item(prim = "Nat64")),
-                    references(entity = "Target")
-                ))
-            ),
-            quote!(
-                struct Row {}
-            )
-        )
+        expand_row(quote!(
+            pk(field = "id"),
+            fields(field(
+                name = "id",
+                value(item(prim = "Nat64")),
+                references(entity = "Target")
+            ))
+        ))
         .is_ok()
     );
     for args in [
@@ -505,15 +488,7 @@ fn references_require_a_bounded_reverse_access_path() {
             ))
         ),
     ] {
-        assert!(
-            expand(
-                args,
-                quote!(
-                    struct Row {}
-                )
-            )
-            .is_err()
-        );
+        assert!(expand_row(args).is_err());
     }
 }
 
@@ -528,15 +503,7 @@ fn scalar_storage_does_not_admit_unimplemented_keys_or_bounds() {
             quote!(pk(field="id"),fields(#id,field(name="wide",value(item(prim=#prim,max_bytes=16))))),
             quote!(pk(field="id"),index(field="wide"),fields(#id,field(name="wide",value(item(prim=#prim)),references(entity = "Self")))),
         ] {
-            assert!(
-                expand(
-                    args,
-                    quote!(
-                        struct Row {}
-                    )
-                )
-                .is_err()
-            );
+            assert!(expand_row(args).is_err());
         }
     }
 }
@@ -557,56 +524,35 @@ fn optional_membership_is_explicit_and_cannot_hide_reverse_references() {
         quote!(index(field = "id", unique, present_only)),
         quote!(index(field = "alias", unique, present_only, present_only)),
     ] {
-        assert!(
-            expand(
-                quote!(pk(field="id"),#index,#fields),
-                quote!(
-                    struct Row {}
-                )
-            )
-            .is_err()
-        );
+        assert!(expand_row(quote!(pk(field="id"),#index,#fields)).is_err());
     }
     for index in [
         quote!(index(fields = ["alias", "code"], unique, present_only)),
         quote!(index(fields = ["alias", "code"])),
     ] {
-        assert!(
-            expand(
-                quote!(pk(field="id"),#index,#fields),
-                quote!(
-                    struct Row {}
-                )
-            )
-            .is_ok()
-        );
+        assert!(expand_row(quote!(pk(field="id"),#index,#fields)).is_ok());
     }
     assert!(
-        expand(
-            quote!(
-                pk(field = "id"),
-                index(
-                    name = "sparse",
-                    fields = ["id", "alias"],
-                    unique,
-                    present_only
-                ),
-                fields(
-                    field(
-                        name = "id",
-                        value(item(prim = "Nat64")),
-                        references(entity = "Self", index = "sparse")
-                    ),
-                    field(
-                        name = "alias",
-                        value(opt, item(prim = "Text", max_bytes = 32))
-                    )
-                )
+        expand_row(quote!(
+            pk(field = "id"),
+            index(
+                name = "sparse",
+                fields = ["id", "alias"],
+                unique,
+                present_only
             ),
-            quote!(
-                struct Row {}
+            fields(
+                field(
+                    name = "id",
+                    value(item(prim = "Nat64")),
+                    references(entity = "Self", index = "sparse")
+                ),
+                field(
+                    name = "alias",
+                    value(opt, item(prim = "Text", max_bytes = 32))
+                )
             )
-        )
+        ))
         .is_err()
     );
 }
@@ -641,13 +587,7 @@ fn names_and_reverse_selection_are_unambiguous() {
             r#"reference Row.target cannot use index "id"; select one with `index = ...` from ["target"]"#,
         ),
     ] {
-        let error = expand(
-            args,
-            quote!(
-                struct Row {}
-            ),
-        )
-        .unwrap_err();
+        let error = expand_row(args).unwrap_err();
         assert_eq!(error.to_string(), message);
     }
     for args in [
@@ -685,16 +625,7 @@ fn names_and_reverse_selection_are_unambiguous() {
             ))
         ),
     ] {
-        assert!(
-            expand(
-                args.clone(),
-                quote!(
-                    struct Row {}
-                )
-            )
-            .is_err(),
-            "{args}"
-        );
+        assert!(expand_row(args.clone()).is_err(), "{args}");
     }
     for args in [
         quote!(pk(field="id"), index(field="target"), #reference),
@@ -702,35 +633,12 @@ fn names_and_reverse_selection_are_unambiguous() {
         quote!(name="Stable",pk(field="id"), index(field="id"), index(name="unique_id",field="id",unique), fields(#field)),
         quote!(pk(field="id"), index(field="a_b"), index(fields=["a","b"]), fields(#field,field(name="a_b",value(item(prim="Nat64"))),field(name="a",value(item(prim="Nat64"))),field(name="b",value(item(prim="Nat64"))))),
     ] {
-        assert!(
-            expand(
-                args.clone(),
-                quote!(
-                    struct Row {}
-                )
-            )
-            .is_ok(),
-            "{args}"
-        );
+        assert!(expand_row(args.clone()).is_ok(), "{args}");
     }
     let long = "x".repeat(65);
+    assert!(expand_row(quote!(name=#long,pk(field="id"),fields(#field))).is_err());
     assert!(
-        expand(
-            quote!(name=#long,pk(field="id"),fields(#field)),
-            quote!(
-                struct Row {}
-            )
-        )
-        .is_err()
-    );
-    assert!(
-        expand(
-            quote!(pk(field="id"),index(name=#long,field="id"),fields(#field)),
-            quote!(
-                struct Row {}
-            )
-        )
-        .is_err()
+        expand_row(quote!(pk(field="id"),index(name=#long,field="id"),fields(#field))).is_err()
     );
 }
 
@@ -773,46 +681,17 @@ fn enum_authoring_is_bounded_and_named_index_types_resolve_in_rust() {
         field(name = "id", value(item(prim = "Nat64"))),
         field(name = "state", value(item(is = "State")))
     ));
+    assert!(expand_row(quote!(pk(field="id"),#fields)).is_ok());
+    assert!(expand_row(quote!(pk(field="id"),index(field="state"),#fields)).is_ok());
+    assert!(expand_row(quote!(pk(field="state"),#fields)).is_err());
     assert!(
-        expand(
-            quote!(pk(field="id"),#fields),
-            quote!(
-                struct Row {}
+        expand_row(quote!(
+            pk(field = "id"),
+            fields(
+                field(name = "id", value(item(prim = "Nat64"))),
+                field(name = "state", value(item(is = "State", prim = "Nat8")))
             )
-        )
-        .is_ok()
-    );
-    assert!(
-        expand(
-            quote!(pk(field="id"),index(field="state"),#fields),
-            quote!(
-                struct Row {}
-            )
-        )
-        .is_ok()
-    );
-    assert!(
-        expand(
-            quote!(pk(field="state"),#fields),
-            quote!(
-                struct Row {}
-            )
-        )
-        .is_err()
-    );
-    assert!(
-        expand(
-            quote!(
-                pk(field = "id"),
-                fields(
-                    field(name = "id", value(item(prim = "Nat64"))),
-                    field(name = "state", value(item(is = "State", prim = "Nat8")))
-                )
-            ),
-            quote!(
-                struct Row {}
-            )
-        )
+        ))
         .is_err()
     );
 }
@@ -880,48 +759,16 @@ fn list_authoring_requires_explicit_bounds_and_refuses_unsupported_key_shapes() 
         quote!(value(many, max_items = 257, item(prim = "Nat8"))),
         quote!(value(many, many, max_items = 1, item(prim = "Nat8"))),
     ] {
-        assert!(
-            expand(
-                quote!(pk(field="id"),fields(#id,field(name="items",#value))),
-                quote!(
-                    struct Row {}
-                )
-            )
-            .is_err()
-        );
+        assert!(expand_row(quote!(pk(field="id"),fields(#id,field(name="items",#value)))).is_err());
     }
     let items = quote!(field(
         name = "items",
         value(many, max_items = 4, item(prim = "Nat64"))
     ));
-    assert!(
-        expand(
-            quote!(pk(field="id"),fields(#id,#items)),
-            quote!(
-                struct Row {}
-            )
-        )
-        .is_ok()
-    );
-    assert!(
-        expand(
-            quote!(pk(field="items"),fields(#id,#items)),
-            quote!(
-                struct Row {}
-            )
-        )
-        .is_err()
-    );
-    assert!(
-        expand(
-            quote!(pk(field="id"),index(field="items"),fields(#id,#items)),
-            quote!(
-                struct Row {}
-            )
-        )
-        .is_err()
-    );
-    assert!(expand(quote!(pk(field="id"),index(field="items"),fields(#id,field(name="items",value(many,max_items=4,item(prim="Nat64")),references(entity="Target")))),quote!(struct Row{})).is_err());
+    assert!(expand_row(quote!(pk(field="id"),fields(#id,#items))).is_ok());
+    assert!(expand_row(quote!(pk(field="items"),fields(#id,#items))).is_err());
+    assert!(expand_row(quote!(pk(field="id"),index(field="items"),fields(#id,#items))).is_err());
+    assert!(expand_row(quote!(pk(field="id"),index(field="items"),fields(#id,field(name="items",value(many,max_items=4,item(prim="Nat64")),references(entity="Target"))))).is_err());
 }
 
 #[test]
@@ -1016,17 +863,17 @@ fn decimal_requires_only_its_bounded_declared_scale() {
         quote!(prim = "Int128", scale = 2),
         quote!(is = "Nested", scale = 2),
     ] {
-        assert!(expand(quote!(pk(field="id"),fields(field(name="id",value(item(prim="Nat64"))),field(name="value",value(item(#item))))),quote!(struct Row {})).is_err());
+        assert!(expand_row(quote!(pk(field="id"),fields(field(name="id",value(item(prim="Nat64"))),field(name="value",value(item(#item)))))).is_err());
     }
     for scale in [0_u32, 2, 28] {
-        assert!(expand(quote!(pk(field="id"),index(field="value"),fields(field(name="id",value(item(prim="Nat64"))),field(name="value",value(item(prim="Decimal",scale=#scale))))),quote!(struct Row {})).is_ok());
+        assert!(expand_row(quote!(pk(field="id"),index(field="value"),fields(field(name="id",value(item(prim="Nat64"))),field(name="value",value(item(prim="Decimal",scale=#scale)))))).is_ok());
     }
 }
 
 #[test]
 fn ulid_keys_are_supplied_nonoptional_scalars() {
     let id = quote!(field(name = "id", value(item(prim = "Ulid"))));
-    assert!(expand(quote!(pk(field="id"),index(field="next"),fields(#id,field(name="next",value(opt,item(prim="Ulid")),references(entity="Self")))),quote!(struct Row {})).is_ok());
+    assert!(expand_row(quote!(pk(field="id"),index(field="next"),fields(#id,field(name="next",value(opt,item(prim="Ulid")),references(entity="Self"))))).is_ok());
     for args in [
         quote!(
             pk(field = "id"),
@@ -1041,15 +888,7 @@ fn ulid_keys_are_supplied_nonoptional_scalars() {
         ),
         quote!(pk(field="id"),fields(#id,field(name="next",value(item(prim="Ulid",max_bytes=16))))),
     ] {
-        assert!(
-            expand(
-                args,
-                quote!(
-                    struct Row {}
-                )
-            )
-            .is_err()
-        );
+        assert!(expand_row(args).is_err());
     }
 }
 
@@ -1073,29 +912,13 @@ fn primary_keys_require_nonoptional_scalar_fields() {
         "Subaccount",
     ] {
         let id = quote!(field(name="id",value(item(prim=#prim))));
-        assert!(
-            expand(
-                quote!(pk(field="id"),fields(#id)),
-                quote!(
-                    struct Row {}
-                )
-            )
-            .is_ok()
-        );
+        assert!(expand_row(quote!(pk(field="id"),fields(#id))).is_ok());
         for args in [
             quote!(pk(field="id"),fields(field(name="id",value(opt,item(prim=#prim))))),
             quote!(pk(field="id"),fields(field(name="id",value(many,max_items=2,item(prim=#prim))))),
             quote!(pk(field="id"),fields(field(name="id",value(item(prim=#prim,max_bytes=32))))),
         ] {
-            assert!(
-                expand(
-                    args,
-                    quote!(
-                        struct Row {}
-                    )
-                )
-                .is_err()
-            );
+            assert!(expand_row(args).is_err());
         }
     }
 }
@@ -1240,16 +1063,7 @@ fn primary_and_secondary_keys_share_the_four_field_limit() {
             quote!(pk(fields=#names)),
             quote!(pk(field="e"),index(fields=#names)),
         ] {
-            assert_eq!(
-                expand(
-                    quote!(#keys,#fields),
-                    quote!(
-                        struct Row {}
-                    )
-                )
-                .is_ok(),
-                accepted
-            );
+            assert_eq!(expand_row(quote!(#keys,#fields)).is_ok(), accepted);
         }
     }
 }
@@ -1257,10 +1071,8 @@ fn primary_and_secondary_keys_share_the_four_field_limit() {
 #[test]
 fn namespaces_have_one_explicit_component_and_share_the_entity_name_budget() {
     let max_namespace = "x".repeat(60);
-    expand(
-        quote!(namespace = #max_namespace, pk(field="id"), fields(field(name="id",value(item(prim="Nat64"))))),
-        quote!(struct Row {}),
-    ).unwrap();
+    expand_row(
+        quote!(namespace = #max_namespace, pk(field="id"), fields(field(name="id",value(item(prim="Nat64")))))).unwrap();
     let long = "x".repeat(61);
     for options in [
         quote!(namespace = ""),
@@ -1269,11 +1081,8 @@ fn namespaces_have_one_explicit_component_and_share_the_entity_name_budget() {
         quote!(name = "One.Row"),
         quote!(namespace = #long),
     ] {
-        let result = expand(
+        let result = expand_row(
             quote!(#options, pk(field="id"), fields(field(name="id",value(item(prim="Nat64"))))),
-            quote!(
-                struct Row {}
-            ),
         );
         assert!(result.is_err());
     }

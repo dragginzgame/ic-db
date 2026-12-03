@@ -602,10 +602,7 @@ fn print_schema(entities: Vec<EntityView>, types: Vec<TypeView>) {
     } in entities
     {
         println!("{}", escape(&name));
-        println!(
-            "Primary key: {} (supplied by the application)\n",
-            escape(&primary.join(", "))
-        );
+        println!("Primary key: {}\n", escape(&primary.join(", ")));
         fields.sort_by_key(|field| {
             primary
                 .iter()
@@ -812,52 +809,55 @@ fn main() -> Result<(), String> {
         return Ok(());
     }
     if std::env::var_os("IC_TESTKIT_POCKET_IC_URL").is_none() {
-        // The prepared launcher owns the server. Re-enter this binary with its
-        // explicit endpoint; the async driver never discovers/spawns a server.
-        let runner =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/with-pocketic.sh");
-        if !runner.is_file() {
-            return Err("set IC_TESTKIT_POCKET_IC_URL to a prepared PocketIC server or install from the matching checkout with make db".into());
-        }
-        let mut launcher = std::process::Command::new("bash");
-        launcher
-            .arg(runner)
-            .arg(std::env::current_exe().map_err(|e| e.to_string())?)
-            .args(std::env::args_os().skip(1));
-        let interactive = io::stdin().is_terminal() && command.is_none();
-        let mut editor = interactive
-            .then(rustyline::DefaultEditor::new)
-            .transpose()
-            .map_err(|e| e.to_string())?;
-        if interactive {
-            // Testkit owns a separate child process group. Only this foreground
-            // process may read the terminal; the console receives a pipe instead.
-            launcher
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .env("IC_DB_TERMINAL_INPUT", "1");
-        }
-        let mut child = launcher
-            .spawn()
-            .map_err(|e| format!("cannot run prepared simulator launcher: {e}"))?;
-        let input_result = editor
-            .as_mut()
-            .map_or(Ok(()), |editor| terminal::relay(&mut child, editor));
-        let status = child
-            .wait()
-            .map_err(|e| format!("cannot wait for simulator launcher: {e}"))?;
-        input_result?;
-
-        return if status.success() {
-            Ok(())
-        } else {
-            Err(format!("db session failed: {status}"))
-        };
+        return launch_fixture(io::stdin().is_terminal() && command.is_none());
     }
 
     tokio::runtime::Runtime::new()
         .map_err(|e| e.to_string())?
         .block_on(run(command))
+}
+
+fn launch_fixture(interactive: bool) -> Result<(), String> {
+    // The prepared launcher owns the server. Re-enter this binary with its
+    // explicit endpoint; the async driver never discovers/spawns a server.
+    let runner =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/with-pocketic.sh");
+    if !runner.is_file() {
+        return Err("set IC_TESTKIT_POCKET_IC_URL to a prepared PocketIC server or install from the matching checkout with make db".into());
+    }
+    let mut launcher = std::process::Command::new("bash");
+    launcher
+        .arg(runner)
+        .arg(std::env::current_exe().map_err(|e| e.to_string())?)
+        .args(std::env::args_os().skip(1));
+    let mut editor = interactive
+        .then(rustyline::DefaultEditor::new)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    if interactive {
+        // Testkit owns a separate child process group. Only this foreground
+        // process may read the terminal; the console receives a pipe instead.
+        launcher
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .env("IC_DB_TERMINAL_INPUT", "1");
+    }
+    let mut child = launcher
+        .spawn()
+        .map_err(|e| format!("cannot run prepared simulator launcher: {e}"))?;
+    let input_result = editor
+        .as_mut()
+        .map_or(Ok(()), |editor| terminal::relay(&mut child, editor));
+    let status = child
+        .wait()
+        .map_err(|e| format!("cannot wait for simulator launcher: {e}"))?;
+    input_result?;
+
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("db session failed: {status}"))
+    }
 }
 
 async fn run(command: Option<Action>) -> Result<(), String> {
