@@ -972,8 +972,9 @@ Ok(page.exhausted)
 Choose a page limit from 1 to 512. With the example limit of 100, exactly 100
 matches finish in one call because IC DB checks the next index key. Reserve one
 batch slot for each final write. On `false`, repeat the operation with the same
-parent ID. Each call reads committed rows. Use an ordinary secondary index
-starting with the selected field, such as `["list_id", "principal"]`.
+parent ID. Each call reads committed rows. The selected field must lead the primary key or a complete secondary index.
+For example, a composite primary key of `["list_id", "principal"]` supports deleting
+by `list_id` directly.
 Standalone databases expose `db.stage_delete_page::<Member>(&mut batch, Member::LIST_ID, list_id, 100)?`.
 A staging error preserves earlier batch contents. A commit error applies none
 of that batch, including final parent writes.

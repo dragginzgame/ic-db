@@ -1,5 +1,15 @@
 # IC DB changelog
 
+## [0.52.8] - Unreleased
+
+### 🔄 Changed
+
+- `delete_page` accepts equality on the leading primary-key field, including composite keys, with the same bounded staging and exhaustion check as secondary-index deletes.
+
+### 🎯 Qualification
+
+- The private qualification workspace now uses Canic 0.302.0.
+
 ## [0.52.7] - 2026-12-03
 
 ### 🔄 Changed

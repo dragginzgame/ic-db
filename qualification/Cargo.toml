@@ -27,7 +27,7 @@ publish = false
 
 [workspace.dependencies]
 accounts = { package = "ic-db-schema-owner-producer", path = "ic-db-schema-owner-producer" }
-canic = { version = "0.300.0", default-features = false }
+canic = { version = "0.302.0", default-features = false }
 ic-db = { path = "../crates/ic-db" }
 ic-db-cli = { path = "../crates/ic-db-cli", default-features = false }
 ic-db-explorer = { path = "../crates/ic-db-explorer", default-features = false }

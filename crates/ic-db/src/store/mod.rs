@@ -859,7 +859,7 @@ impl<M: Memory> Database<M> {
     /// The read sees committed state. Commit each page before requesting the next.
     /// A full page uses one key lookahead to determine exhaustion.
     /// # Errors
-    /// Requires a complete secondary index beginning with `field`. Invalid operands,
+    /// Requires a primary key or complete secondary index beginning with `field`. Invalid operands,
     /// corrupt rows or indexes, and insufficient batch capacity leave the batch untouched.
     pub fn stage_delete_page<'a, E: Entity>(
         &self,
@@ -868,7 +868,7 @@ impl<M: Memory> Database<M> {
         value: impl Into<IndexValue<'a>>,
         limit: usize,
     ) -> Result<DeletePage, Error> {
-        self.stage_index_deletes(
+        self.stage_prefix_deletes(
             batch,
             self.schema.admits(E::SCHEMA)?,
             field,
@@ -878,7 +878,7 @@ impl<M: Memory> Database<M> {
     }
 
     #[inline(never)]
-    fn stage_index_deletes(
+    fn stage_prefix_deletes(
         &self,
         batch: &mut Batch,
         entity: &'static EntitySchema,
@@ -889,26 +889,52 @@ impl<M: Memory> Database<M> {
         if !(1..=Batch::MAX_MUTATIONS).contains(&limit) {
             return Err(Error::Limit);
         }
-        let index = entity
-            .indexes
-            .iter()
-            .filter(|index| index.fields.first() == Some(&field) && index.covers_all_rows())
-            .min_by_key(|index| index.fields.len())
-            .ok_or(Error::InvalidQuery)?;
-        let prefix = StoreKey::new(admit_index_prefix(entity, index, &[value])?)?;
+        let primary = entity.primary_key.first() == Some(&field);
+        let prefix = if primary {
+            value.admit(
+                entity
+                    .field_by_name(field)
+                    .ok_or(Error::InvalidSchema)?
+                    .value,
+                false,
+            )?;
+            let mut bytes = prefix(ROW_TAG, entity.id, &[]);
+            value.append_component(false, &mut bytes);
+            bytes
+        } else {
+            let index = entity
+                .indexes
+                .iter()
+                .filter(|index| index.fields.first() == Some(&field) && index.covers_all_rows())
+                .min_by_key(|index| index.fields.len())
+                .ok_or(Error::InvalidQuery)?;
+            admit_index_prefix(entity, index, &[value])?
+        };
+        let prefix = StoreKey::new(prefix)?;
         let mut entries = self.map.range(prefix.clone()..);
         let mut keys = Vec::new();
         while keys.len() < limit {
-            let Some(entry) = next_index(&self.map, &mut entries, &prefix, entity)? else {
-                break;
+            let owner = if primary {
+                let Some((owner, bytes)) = next_primary(&mut entries, &prefix, entity)? else {
+                    break;
+                };
+                if entity.inspect_row(&bytes)?.key != owner {
+                    return Err(Error::Corrupt);
+                }
+                owner
+            } else {
+                let Some(entry) = next_index(&self.map, &mut entries, &prefix, entity)? else {
+                    break;
+                };
+                validate_index_entry(
+                    entity,
+                    &entity.inspect_row(&entry.bytes)?,
+                    entry.owner,
+                    &entry.index_key,
+                )?;
+                entry.owner
             };
-            validate_index_entry(
-                entity,
-                &entity.inspect_row(&entry.bytes)?,
-                entry.owner,
-                &entry.index_key,
-            )?;
-            keys.push(entry.owner);
+            keys.push(owner);
         }
         let staged = keys.len();
         if staged > Batch::MAX_MUTATIONS - batch.mutations.len() {

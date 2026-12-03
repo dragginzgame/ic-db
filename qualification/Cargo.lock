@@ -258,9 +258,9 @@ dependencies = [
 
 [[package]]
 name = "canic"
-version = "0.300.0"
+version = "0.302.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0cfbb7c55603c4b7f9029ca645c8b0f2bfdf1c6313d3be0e5157fde47ed3606"
+checksum = "75586c473be69976ff8c865d9c32aae551358b54a32a986ac85208d72fc5efcb"
 dependencies = [
  "canic-macros",
  "ic-auth-wire",
@@ -282,9 +282,9 @@ dependencies = [
 
 [[package]]
 name = "canic-macros"
-version = "0.300.0"
+version = "0.302.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e76e7a735aff9f25af968b45fa45ad541a892d5771c7b9d566898e805ea0696f"
+checksum = "7cfb8e81b15b59e54fdeb6764603e1bb3f816400843f62221dc7edc303f1950a"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1315,9 +1315,9 @@ dependencies = [
 
 [[package]]
 name = "ic-wire"
-version = "0.34.6"
+version = "0.34.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "da4ad4e66313bdf6866f8378320a8b385e95a66d04ac799d653b84463a6656e2"
+checksum = "3c9c77e5343a257f3441fe206af87aaaef064ec5724ede22de71277312614e67"
 dependencies = [
  "bytemuck",
  "ic-platform-types",
@@ -1330,9 +1330,9 @@ dependencies = [
 
 [[package]]
 name = "ic-wire-derive"
-version = "0.34.6"
+version = "0.34.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69b9f734f33c4b741b3c9cc86e556bba62ae2c57ce5ea4d12db3d7ecd45c0ccf"
+checksum = "e59d88237350ebfe5153ddb9df6ca908d9c663b4698e6d900b9f666e9528422f"
 dependencies = [
  "proc-macro2",
  "quote",

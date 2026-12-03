@@ -836,14 +836,27 @@ fn primary_reverse_prefix_distinguishes_adjacent_parents_and_surviving_pages() {
         Err(Error::ReferenceViolation)
     ));
 
-    let mut remove = Batch::new();
-    remove.delete::<Wallet>(first).unwrap();
-    remove
-        .delete::<WalletPage>(WalletPageKey {
-            wallet_id: first,
-            page: 1,
-        })
+    let mut extra = Batch::new();
+    extra
+        .insert_input(WalletPage::insert().wallet_id(first).page(2))
         .unwrap();
+    db.commit(extra).unwrap();
+    let mut remove = Batch::new();
+    assert!(matches!(
+        db.stage_delete_page::<WalletPage>(&mut remove, WalletPage::WALLET_ID, 1_u32, 1),
+        Err(Error::InvalidOperand)
+    ));
+    let page = db
+        .stage_delete_page::<WalletPage>(&mut remove, WalletPage::WALLET_ID, first, 1)
+        .unwrap();
+    assert_eq!((page.staged, page.exhausted), (1, false));
+    db.commit(remove).unwrap();
+    let mut remove = Batch::new();
+    let page = db
+        .stage_delete_page::<WalletPage>(&mut remove, WalletPage::WALLET_ID, first, 1)
+        .unwrap();
+    assert_eq!((page.staged, page.exhausted), (1, true));
+    remove.delete::<Wallet>(first).unwrap();
     db.commit(remove).unwrap();
     assert!(
         db.get::<WalletPage>(WalletPageKey {
