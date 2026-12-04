@@ -198,7 +198,11 @@ fn measure((selector, mode): (u8, u8)) -> (Vec<u64>, u64) {
     if matches!(mode, 1 | 2) {
         query = query.order_desc(field);
     }
-    let page = query.fetch().unwrap();
+    let rows = if mode == 1 {
+        query.top(8).unwrap().rows
+    } else {
+        query.fetch().unwrap().rows
+    };
     let elapsed = instruction_counter() - start;
-    (page.rows.into_iter().map(|row| row.id).collect(), elapsed)
+    (rows.into_iter().map(|row| row.id).collect(), elapsed)
 }

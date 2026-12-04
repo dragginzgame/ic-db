@@ -49,7 +49,7 @@ The installed fixture inserted 128 links and then 128 strongly referencing recei
 | Row and index entry bytes for 128 links | 6,144 | 7,168 |
 | Row and index entry bytes including 128 receipts | 12,032 | 13,568 |
 
-On the same workload the previously qualified two-field baseline used 388,598 Wasm bytes and 675,489 instructions for its first page. The current two-field build grew by 6,061 bytes and the page cost grew by 0.67%. Its second 32-row insert was within 0.04% of baseline.
+On the same workload the previously qualified two-field baseline used 388,598 Wasm bytes and 675,489 instructions for its first page. The two-field build in this comparison grew by 6,061 bytes and the page cost grew by 0.67%. Its second 32-row insert was within 0.04% of baseline.
 
 A separate engine regression uses all 16 combinations of four binary-valued fields. Fixing one, two and three leading fields examines exactly eight, four and two entries respectively. A count fixing the first two examines four entries with zero row fetches. Skipping the second field leaves later equalities as row filters.
 
@@ -86,63 +86,22 @@ Each call opens the store. Byte counts sum the occupied keys and values, excludi
 
 ### Three-column primary-key experiment (2026-12-02)
 
-An isolated prototype at `9ab606fa` added an inline three-component row identity
-and a scan bound for partially fixed primary keys. The comparison used installed
-PocketIC canisters, 256 rows interleaved across 8 owners, 4 projects per owner
-and 8 items per project, eight update batches of 32, and one additional
-nonunique status index on both layouts. The baseline used a deterministic
-16-byte ULID and a unique ordered index over the three natural fields. The ULID
-was derived from the fixture ordinal, so the baseline incurs no entropy cost.
-The candidate used those fields directly as the primary key. Narrow fields were
-three Nat32s (12 encoded key bytes). Wide fields were a 29-byte Principal and
-two ULIDs (62 encoded key bytes). Both fixtures opened the store on every call.
-Each logical listing used pages of five, verified every row and its order, and
-resumed after a stopped canister upgrade between the first and second page.
-
-| Measurement (baseline → native triple) | Narrow key | Wide key |
-| --- | ---: | ---: |
-| Instructions, all 256 inserts | 145,612,466 → 83,656,246 | 164,774,409 → 113,740,351 |
-| Charged cycles, all 256 inserts | 201,575,088 → 139,618,836 | 220,737,431 → 169,703,229 |
-| First 32 inserts, instructions | 12,238,618 → 7,536,436 | 13,321,954 → 9,465,111 |
-| Next 32 inserts, instructions | 16,499,744 → 9,850,103 | 18,437,710 → 13,049,149 |
-| Exact hit, instructions | 840,920 → 552,368 | 964,551 → 776,214 |
-| Exact miss, instructions | 747,076 → 551,352 | 863,384 → 770,106 |
-| First page by owner, instructions | 1,232,586 → 717,638 | 1,310,515 → 1,005,620 |
-| First page by owner and project, instructions | 1,232,910 → 766,478 | 1,401,966 → 1,071,764 |
-| Occupied row and index key/value bytes | 34,048 → 17,408 | 60,416 → 69,376 |
-| First continuation, bytes | 55 → 51 | 105 → 101 |
-
-The wide triple wrote faster even though its encoded storage grew by 35 bytes
-per row. Each nonunique status entry carries the primary key twice, once as
-the suffix and once as the owner value. Substituting a 62-byte key for a
-16-byte ULID costs 92 bytes per status entry. Subtracting those entries from
-the measured totals gives a saving of 57 bytes per row for the wide layout
-without that index. These are occupied bytes, excluding allocator overhead.
-
-Raising the arity alone used only the first component to narrow a partial-key
-scan. In the wide workload, the first page restricted by owner and project
-examined 21 rows for five results and cost 1,530,715 instructions. Keeping
-the full contiguous equality prefix examined five and cost 1,071,764.
-Across both pages, this reduced candidates from 32 to eight. The one-component
-prefix scanned exactly its 32 results across the complete listing.
-
-To isolate the cost to existing applications, the same surrogate fixtures were
-also built and run on the candidate engine. Their uncompressed modules grew
-by 2,141 bytes (narrow) and 2,156 bytes (wide). The existing two-column
-qualification fixture grew from 388,598 to 390,769 bytes. Its second 32-row
-insert increased from 9,268,170 to 9,286,651 instructions and its first page
-from 675,489 to 677,022. The control also verified its incoming references.
-Three-column incoming references, four-column keys and production compatibility
-were outside this prototype. The baseline release in this comparison admitted up to two primary fields.
+In the three-column prototype, using the full leading equality prefix cut a
+five-result page from 21 examined rows to five. Wide natural keys also increased
+occupied storage because each nonunique secondary entry carried the primary key
+in both its suffix and its owner value. The [original measurements and fixture
+limits](https://github.com/dragginzgame/ic-db/blob/585db8bd8881543bd8fccc341ecdcac8761fee3e/qualification/measurements.md#three-column-primary-key-experiment-2026-12-02)
+record the narrow and wide layouts. The [four-field fixture](#four-field-primary-keys-and-leading-equality-scans)
+covers incoming references and cursor resumption across upgrade.
 
 ### Check against a consumer schema
 
-At Toko commit `7b9c1c71`, all 69 entity declarations in the shared canister schema specify a single primary field. Seventeen declare a two-field unique index. These declarations show how the consumer uses today's API. Two different modeling needs are visible in the schema and call sites:
+At Toko commit `7b9c1c71`, all 69 entity declarations in the shared canister schema specify a single primary field. Seventeen declare a two-field unique index. These declarations show how the consumer used the API at that revision. Two different modeling needs are visible in the schema and call sites:
 
 - Discovery records one association per `(wallet, project)`, both Principals. Its write operation explicitly chooses that pair for insert-if-absent. The ledger maintains a balance per `(collection_id, account)`, a ULID and an Account, and looks up that pair to update a quantity. Both are candidates for expressing the pair as the row identity while preserving the named fields and their types. [Association schema](https://github.com/dragginzgame/toko/blob/7b9c1c71d266901a8dcb604479840ec03369bedf/crates/toko-schema/src/canister/discovery_shard/entity.rs#L12) · [Association write](https://github.com/dragginzgame/toko/blob/7b9c1c71d266901a8dcb604479840ec03369bedf/apps/toko/discovery_shard/src/ops/mod.rs#L17) · [Balance schema](https://github.com/dragginzgame/toko/blob/7b9c1c71d266901a8dcb604479840ec03369bedf/crates/toko-schema/src/canister/project_ledger/entity.rs#L32) · [Balance update](https://github.com/dragginzgame/toko/blob/7b9c1c71d266901a8dcb604479840ec03369bedf/apps/toko/project_ledger/src/ops/mutations.rs#L52)
 - A generator layer has its own ULID. Its position is unique within a generator, and parts reference the layer by ID. That ID can survive reordering. Token holdings provide another boundary: the unique `(token_id, copy_number)` constraint applies only when a copy number exists. A primary key must identify every row. Both cases justify keeping scalar primary keys and alternate unique constraints. [Layer and part](https://github.com/dragginzgame/toko/blob/7b9c1c71d266901a8dcb604479840ec03369bedf/crates/toko-schema/src/canister/project/generator_studio.rs#L39) · [Token holding](https://github.com/dragginzgame/toko/blob/7b9c1c71d266901a8dcb604479840ec03369bedf/crates/toko-schema/src/canister/project_ledger/entity.rs#L296)
 
-A first design should specify typed lookup and reference construction, component order and immutability, schema inspection, and explicit migration from a surrogate ID. Include heterogeneous types and the existing encoded-key size limit. Existing deployments can keep their current declarations. Toko provides examples for evaluating this general contract. No consumer migration is implied.
+The [runtime guide](../docs/guides/runtime.md#keys-references-and-writes) documents typed lookup and references for compound keys of up to four fields. Existing surrogate IDs and alternate unique indexes remain supported.
 
 ### Installed comparison
 
@@ -169,8 +128,6 @@ Each call opens the store. Exact reads use the generated compound unique lookup 
 - **Key width and additional indexes.** Both primary keys in this fixture are eight bytes, so every status entry has the same width. For a 16-byte natural identity replacing an eight-byte ID, each *other* nonunique secondary entry costs 16 extra bytes under the current codec, eight each in the key suffix and the owner value. Each other unique entry costs eight extra bytes in its owner value. A direct reference field also carries a wider key. For two Nat64 components the eliminated unique-pair entry would save 33 bytes per row (nine namespace bytes, 16 component bytes, eight owner bytes). Three other nonunique indexes alone would more than offset that saving. This is byte accounting under fixed-width assumptions, not an installed measurement.
 - **Schema compatibility.** The original packed comparison admitted one nonoptional primary field. Typed IDs, generated accessors, reference checks and cursors all use that admitted scalar encoding. Schema copy preserves row identity and primary-key type. A deployed surrogate-to-natural rekey needs an explicit migration of rows and inbound references even when both representations use Nat64. Existing cursors cannot be carried across the change.
 - **Measurement scope.** The installed native comparison above covers equal-width keys with secondary indexes and incoming references. Installed costs for wider Principal and Account pairs remain unmeasured.
-
-Frozen IcyDB keeps primary-key component encoding separate from relation indexing. IC DB's existing scalar contract provides the direct-lookup control here. [Frozen primary-key component encoder](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/data/structural_field/primary_key_component/encode.rs)
 
 From the repository root:
 
@@ -203,6 +160,18 @@ cargo build --manifest-path qualification/Cargo.toml --locked -p ic-db-records-b
 IC_DB_REFERENCE_WASM="$PWD/qualification/target/wasm32-unknown-unknown/release/ic_db_records_benchmark_canister.wasm" \
   bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test embedded_reference -- --ignored --nocapture
 ```
+
+### Shared stored-field reader
+
+`make m2-nested-path-costs` checks the same query results across six installed Wasms. Both builds in this comparison use `top(8)` for the unfiltered descending query over 24 rows. The baseline is the working tree before the field-reader and order-planner refactors. Both runs use the same compiler, lockfile, release settings and seed data.
+
+| Fixture | Uncompressed Wasm bytes, before → after | Code-section bytes, before → after |
+| --- | ---: | ---: |
+| 32 reachable paths | 384,313 → 384,390 | 358,110 → 358,250 |
+| Required member index | 384,520 → 384,594 | 358,246 → 358,383 |
+| Optional member index | 385,131 → 385,205 | 358,861 → 358,998 |
+
+Across all six fixtures, Wasm grew by 74–77 bytes. The 94 reported instruction counts changed by −0.15% to +0.18%. For the optional index, finding the eight absent members after insertion went from 708,229 to 707,838 instructions. An empty range after deletion went from 58,686 to 58,791.
 
 ## Filtered queue index
 
@@ -254,8 +223,6 @@ IC_DB_IDENTITY_WASM="$PWD/qualification/target/wasm32-unknown-unknown/release/ic
 SQLite is the only external database used for result comparisons. Run `make m2-sqlite-reference` for native result checks, including 195 scalar cases at three populations on balanced and skewed data. After `make m0-setup`, run `make m2-listing-costs`, `make m2-sort-costs` and `make m2-ranked-listing` for installed listings, ordering and ranking against SQLite.
 
 `make m2-query-matrix` checks IC DB results against independently calculated tuples and records handler instructions in `queries.csv`. The `m2-fluent-workload`, `m2-keyset-workload`, `m2-aggregate-workload` and `m2-count-workload` targets exercise individual workloads. `make m4-indexed-growth` checks reachable operations, the 8-to-32-entity Wasm budget and eight fluent shapes at 128 and 256 entities. These commands use the IC DB fixture and PocketIC.
-
-Earlier cross-engine measurements and their commands are historical receipts. The [last comparison matrix](https://github.com/dragginzgame/ic-db/blob/v0.42.5/qualification/README.md#comparison-with-frozen-icydb) and its runners belong to v0.42.5.
 
 ## Maximum write envelope
 
@@ -332,154 +299,9 @@ shape ceased to be part of the supported key contract.
 make m1-entity-growth
 ```
 
-One private qualification host builds with 1, 8 or 32 distinct entities, each
-with three Nat64 fields and the same `(category, id)` index. A single update
-endpoint selects the entity and operation from runtime input. Every entity's
-typed insert/replace/delete, lookup, primary page, index-prefix read and tuple
-mapping stays reachable. The driver independently checks the same primary key
-with different values in all entities, old-index removal, atomic revisions,
-unchanged upgrade and complete deletion. Each shape has a fresh-host build and
-a `retained-host` build. The latter retains the supplier runtime and immutable
-Schema only; each call clones the schema and opens a new database/lease, checking
-its current manifest. Explicit revision reads and batch preparation validate the
-needed counters. The product exposes ordinary
-Schema cloning, not a cache registry or a second admission path.
-This isolates equivalent-entity growth;
-it does not vary endpoint counts, field shapes or query syntax.
+The fixture builds 1, 8 and 32 entities with identical fields, indexes and reachable operations. It compares a fresh host with one that retains the storage runtime and immutable schema. Each call opens its own database lease. The probe checks rows, indexes and revisions, including rollback after upgrade. It records uncompressed Wasm and code bytes, opening and operation instructions, and whole-update cycles under `qualification/target/evidence/entity-growth/`. Keep cold, post-upgrade and warm calls separate.
 
-Host Artifacts inspects uncompressed Wasm/code-section bytes and verifies the
-fixed export set. Four IC counter intervals record host bootstrap, acquiring the
-allocation lease, schema construction/clone and database open. A fifth records
-the selected operation plus its lookup/page/index/revision observations. All
-five belong in the complete call; the fifth is not a standalone mutation cost. Update-cycle deltas include
-transport and system charges. Read-only observations also use the one update
-endpoint, so those cycle values are not query-cycle estimates. Every sample is
-retained under `target/evidence/entity-growth/`, alongside artifacts, source/lock
-hashes, feature trees and compiler/build settings. The release profile matches
-the scalar comparison; there is no post-link optimization. Installation cycles
-include initial setup. After unchanged upgrade, the first call rebuilds cold
-state, commits a replacement and traps; complete stable bytes must roll back.
-The next call must return the old row/index/revision, then deletion proves the
-lease/runtime remain usable. Cold and warm instruction samples stay separate.
-
-This follows IcyDB's
-[controlled composition investigation](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/docs/design/0.260-runtime-footprint/w1-reconciliation.md):
-distinguish the first reachable engine path from the incremental cost of more
-entities, and do not infer heterogeneous-application growth from matching simple
-records. Its older toolchain/Canic workload is a methodological reference, not
-a subtraction baseline. No IcyDB or Canic source is modified or copied.
-
-Current 0.7 results (Rust 1.100.0, Storage 0.74.1, Runtime 0.22.5,
-Testkit 0.106.0/PocketIC 16.1.0; native driver Platform 0.33.6):
-
-| Host | Entities | Wasm bytes | Code-section bytes | Opening instructions | Complete measured instructions |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Fresh | 1 | 220,953 | 200,243 | 433,718 | 516,225 |
-| Retained, warm | 1 | 222,375 | 201,491 | 98,590 | 181,208 |
-| Fresh | 8 | 261,066 | 239,900 | 555,709 | 671,197–687,321 |
-| Retained, warm | 8 | 262,495 | 241,155 | 106,972 | 222,606–238,781 |
-| Fresh | 32 | 398,506 | 376,151 | 959,989 | 1,090,306–1,134,854 |
-| Retained, warm | 32 | 399,925 | 377,396 | 112,606–112,661 | 243,256–287,842 |
-
-Instruction ranges are the per-entity read observations after every row has been
-replaced. Each includes a lookup, primary page, index read, revision read and tuple
-mapping. There is one row per entity; the total dataset grows with entity count.
-At 32 entities, whole-update cycles fall from 8,104,083–8,148,631 to
-7,252,307–7,296,893: about 10%, versus roughly 75–78% fewer measured instructions.
-These are not standalone lookup or query costs. Query-message heap retention is
-not qualified by this update-only fixture; do not apply its warm costs to
-query-only traffic. The first successful call following the upgrade/trap sequence
-costs 1,125,788 measured instructions in the retained 32-entity build;
-later calls reuse the freshly prepared host state. Initialization is not free.
-The preceding trapped execution is checked for rollback but its cost is not
-included in that successful-call figure or the warm table.
-
-From 1 to 32 fresh entities, growth is 177,553 total bytes and 175,908 code bytes:
-approximately 5.7 KB per additional equivalent entity. This includes generated
-codecs/metadata, typed generic paths, mapping closures and fixture dispatch.
-It does not identify those contributions individually or prove all generic
-execution is shared. Identical layouts also permit compiler merging; richer
-schema/query/endpoint growth remains unmeasured.
-
-The fresh 32-entity opening breakdown is:
-
-| Stage | Instructions |
-| --- | ---: |
-| Storage runtime construction/bootstrap | 304,904 |
-| Acquire allocation lease | 5,340 |
-| Validate/hash executable schema | 543,034 |
-| Load collection and validate manifest | 106,711 |
-
-This carries forward IcyDB's
-[separation of cached runtime facts and current durable authority](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/session/accepted_schema/mod.rs).
-Its accepted-root publication/invalidation tests establish the stale-authority
-failure to preserve; IC DB does not copy the registry cache, historical schema
-reconciliation or runtime-DDL invalidation. Only immutable executable metadata
-and supplier host custody survive calls here; no database handle, lease,
-manifest, incarnation or revision is cached. The native `schema_reuse` test
-checks independent allocations and changed manifest identity under a reused nested
-schema. Missing/malformed revisions refuse explicit revision reads and affected
-writes, including no-op replacement; exhausted valid counters permit no-ops but
-refuse real changes. A mixed batch with a bad counter leaves every row/index and
-revision untouched. Other entities' valid writes and ordinary row reads proceed.
-
-The accepted contract now defers revision validation from opening to operations
-using that counter. One bounded preparation map holds each touched entity's current
-revision and real-change flag, replacing the previous changed-entity set; nothing
-survives the batch. This deliberately changes when corrupt metadata is discovered,
-not its encoding or repair policy. Row reads need no revision value. Compared with
-the preceding all-revision opening run, warm 32-entity opening drops from about
-755k to 113k instructions. Relative to the original fresh host's 1.61m, the two
-changes remove about 93% of opening work. Residual variation includes storage-tree
-size and allocation layout; no constant-cost claim or supplier tuning is made.
-
-Generated schema assembly now reuses immutable metadata per thread, and the local
-M1 host retains its supplier runtime. The normal record witness checks cold
-queries after upgrade followed by an update and fresh query. The separate growth
-fixture still measures update-call costs; query performance and Canic integration
-remain unmeasured. The scalar comparison deliberately retains its fresh-host recipe
-to isolate the product change: before unit-enum indexes it measured 222,187 total/201,524 code bytes,
-with hit/miss/listing 471,698/477,219/771,669 instructions and read/modify/replace
-828,387 instructions, 7,842,154 cycles. Its SHA-256 is
-`3852bfcdda0d40dea989ce2caa003b35f8c55d5ef34a7727bf1ff09cc32c6186`.
-The product change adds a net 2,578 total/2,553 code bytes to that scalar
-artifact; every sampled query/write uses fewer instructions. Keeping host setup
-adds roughly 1.4 KB at each entity count in the matched growth pair. No schema
-attribute, durable representation or product dependency changes.
-
-After unit-enum index support, the same scalar host measures 223,327 total/202,735
-code bytes; hit/miss/listing cost 471,717/477,238/772,008 instructions and
-read/modify/replace costs 828,471 instructions, 7,842,238 cycles. SHA-256:
-`9462837ca78620396b7dffe6c6a34505d4b7e13599b50e98a35b1ee60e9c281b`.
-This adds 1,140 total/1,211 code bytes and 19/19/339 query instructions, with 84
-additional instructions on the complete replacement journey. The design records
-the explicit tradeoff for enum capability. Frozen IcyDB is unchanged. The growth
-results below precede enum indexes; they have not been remeasured for this addition.
-
-Enum-keyed collections subsequently add 703 total/701 code bytes: the current
-scalar host is 224,030 total/203,436 code bytes, SHA-256
-`c8986fdd28897b4390885e596d3909f9efd1e802d87bc26e3bb62fa3d0886318`.
-Every sampled scalar read/write instruction count and execution-cycle measurement
-is unchanged; frozen IcyDB is also unchanged. This is shared-code overhead only,
-not collection-heavy performance evidence.
-
-Artifact SHA-256 values:
-
-- Fresh 1: `7bf7e9e157227e651f0d71675adf5beae2ba90bdfd5afedd6056403ac0c67f57`
-- Fresh 8: `1f417f6414152440c74b0adc71d2da147664855684701499ff4aaadcd16c8eb8`
-- Fresh 32: `5cc9af5983a68521a6d93517490cc2a4c4ae0774e0a64f9c758a752ef88eafb8`
-- Retained 1: `8356b4d6c7f4c5c2f61b1054f7c8124aad5011535982b47a2b56c33d56e588ab`
-- Retained 8: `57ab693128bfc06c1070f2249ff497349afc9670f3205879424fbf2fce26c664`
-- Retained 32: `2593a4cb9b841396579e15c505db576e2d0ca8c7a61185ca62126938385f70da`
-
-The original 218,020/257,937/394,627-byte fresh-host artifacts and source evidence
-remain in `target/evidence/entity-growth-before-opening-profile/`; the subsequent
-four-stage breakdown is in `target/evidence/entity-growth-before-host-reuse/`.
-The all-revision admission comparison is in
-`target/evidence/entity-growth-before-demand-revisions/`, with the preceding
-scalar comparison in `target/evidence/records-comparison-before-demand-revisions/`.
-The added counter/reply fields and trap branch affect current fixture Wasm;
-use the current matched fresh/retained pairs to attribute reuse cost.
+The [0.7 measurement tables, artifact hashes and opening-cost analysis](https://github.com/dragginzgame/ic-db/blob/585db8bd8881543bd8fccc341ecdcac8761fee3e/qualification/measurements.md#controlled-entity-growth) preserve the original results. For the current 8 KiB per-entity budget, run the [indexed growth check](README.md#sqlite-reference-and-ic-db-measurements).
 
 ## Controlled fluent composition
 

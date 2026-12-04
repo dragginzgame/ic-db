@@ -211,7 +211,7 @@ pub struct Status {
     pub incarnation: [u8; 16],
     /// Entry revision.
     pub revision: u64,
-    /// Wasm linear memory pages.
+    /// Size of the fixture's stable memory in 64 KiB pages.
     pub pages: u64,
 }
 

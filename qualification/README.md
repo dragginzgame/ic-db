@@ -10,6 +10,9 @@ Run these commands from the repository root. The private qualification workspace
 | Prepare PocketIC for installed tests | `make m0-setup` |
 | Record writes, reads and upgrades | `make m1-records` |
 | Atomic rollback on injected failures | `make m1-commit-failures` |
+| Fluent query pages and retained aggregate jobs | `make m2-queries m2-jobs` |
+| Fixture CLI selectors and aggregates | `make m2-cli` |
+| Schema copy, validation, cancellation and cutover | `make m3-maintenance` |
 | Mixed writes, upgrade and schema copy in a mounted host | `make m4-lifecycle` |
 
 ## SQLite reference and IC DB measurements

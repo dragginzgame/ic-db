@@ -76,7 +76,7 @@ help:
 	  'make install-tools / tools-check Prepare / admit development tools' \
 	  'make toko-tooling-check          Verify Cargo/snapshot agreement' \
 	  'make install-hooks              Install the stock formatting hook' \
-	  'toko-cloc                       Report source counts (PATH launcher)' \
+	  'tcloc                       Report source counts (PATH launcher)' \
 	  'make ci                         Aggregate native checks; no full database qualification'
 
 check:
@@ -94,7 +94,7 @@ doc:
 	RUSTDOCFLAGS="-D warnings" cargo doc --locked -p ic-db -p ic-db-macros --features ic-db/build,ic-db/test-support,ic-db/explain --no-deps
 
 docs-check:
-	perl vendor/toko-tooling/scripts/ci/check-documentation-links.pl --root . README.md AGENTS.md CHANGELOG.md releases/history.md docs/design/ic-db-system-design.md qualification/README.md qualification/measurements.md qualification/experiments/schema-owner/README.md crates/ic-db-explorer/README.md docs/guides docs/operations releases/db/CHANGELOG.md releases/explorer/CHANGELOG.md
+	perl vendor/toko-tooling/scripts/ci/check-documentation-links.pl --root . README.md AGENTS.md CHANGELOG.md docs/design/ic-db-system-design.md qualification/README.md qualification/measurements.md qualification/experiments/schema-owner/README.md crates/ic-db-explorer/README.md docs/guides docs/operations releases/db/CHANGELOG.md releases/explorer/CHANGELOG.md
 
 .PHONY: schema-build-check
 schema-build-check:
@@ -195,9 +195,7 @@ m2-query-growth:
 
 .PHONY: m0-core-artifact m0-core
 m0-core-artifact:
-	@mkdir -p qualification/target/evidence/m0
-	cargo build --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-canister --target wasm32-unknown-unknown --release --message-format=json-render-diagnostics > qualification/target/evidence/m0/core-build.jsonl
-	@artifact="$$(jq -ers --arg target ic_db_m0_rollback_canister -f scripts/wasm-artifact.jq qualification/target/evidence/m0/core-build.jsonl)" && \
+	@artifact="$$(bash scripts/build-qualification-wasm.sh qualification/target/evidence/m0/core-build.jsonl ic_db_m0_rollback_canister ic-db-m0-rollback-canister)" && \
 	  cp "$$artifact" qualification/target/evidence/m0/core.wasm
 
 # One artifact and server session, with the same four independent test binaries.
@@ -212,18 +210,14 @@ m0-endpoints: m0-core-artifact
 	IC_DB_M0_WASM="$(CURDIR)/qualification/target/evidence/m0/core.wasm" bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test entrypoints -- --nocapture
 
 m0-aggregation:
-	@mkdir -p qualification/target/evidence/m0
-	cargo build --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-aggregation-canister --target wasm32-unknown-unknown --release --message-format=json-render-diagnostics > qualification/target/evidence/m0/aggregation-build.jsonl
-	@IC_DB_M0_AGGREGATION_WASM="$$(jq -ers --arg target ic_db_m0_aggregation_canister -f scripts/wasm-artifact.jq qualification/target/evidence/m0/aggregation-build.jsonl)" && \
+	@IC_DB_M0_AGGREGATION_WASM="$$(bash scripts/build-qualification-wasm.sh qualification/target/evidence/m0/aggregation-build.jsonl ic_db_m0_aggregation_canister ic-db-m0-aggregation-canister)" && \
 	  export IC_DB_M0_AGGREGATION_WASM && \
 	  bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test aggregation revision_aggregation -- --nocapture
 
 .PHONY: m2-float64-sum
 m2-float64-sum:
 	cargo test --locked -p ic-db --lib float_sum
-	@mkdir -p qualification/target/evidence/m2
-	cargo build --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-aggregation-canister --example float64_sum --target wasm32-unknown-unknown --release --message-format=json-render-diagnostics > qualification/target/evidence/m2/float64-build.jsonl
-	@artifact="$$(jq -ers --arg target float64_sum -f scripts/wasm-artifact.jq qualification/target/evidence/m2/float64-build.jsonl)" && \
+	@artifact="$$(bash scripts/build-qualification-wasm.sh qualification/target/evidence/m2/float64-build.jsonl float64_sum ic-db-m0-aggregation-canister --example float64_sum)" && \
 	  IC_DB_FLOAT64_SUM_WASM="$$artifact" bash scripts/with-pocketic.sh cargo test --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-rollback-driver --test float64_sum -- --nocapture
 
 m0-batch: m0-core-artifact
@@ -233,8 +227,7 @@ m0-maintenance-artifacts:
 	@set -eu; out=qualification/target/evidence/m0; mkdir -p "$$out"; \
 	  for variant in a b bprime bad; do \
 	    case "$$variant" in a) features='' ;; b) features=target ;; bprime) features=changed-transform ;; bad) features=bad-upgrade ;; esac; \
-	    cargo build --manifest-path qualification/Cargo.toml --locked -p ic-db-m0-maintenance-canister --target wasm32-unknown-unknown --release --no-default-features --features "$$features" --message-format=json-render-diagnostics > "$$out/maintenance-$$variant.jsonl"; \
-	    artifact="$$(jq -ers --arg target ic_db_m0_maintenance_canister -f scripts/wasm-artifact.jq "$$out/maintenance-$$variant.jsonl")"; \
+	    artifact="$$(bash scripts/build-qualification-wasm.sh "$$out/maintenance-$$variant.jsonl" ic_db_m0_maintenance_canister ic-db-m0-maintenance-canister --no-default-features --features "$$features")"; \
 	    cp "$$artifact" "$$out/maintenance-$$variant.wasm"; \
 	  done
 
@@ -247,10 +240,8 @@ m0-maintenance: m0-maintenance-artifacts
 # Arguments: evidence path stem, Cargo features, optional alternate build log name.
 define build_records_wasm
 @set -eu; out="qualification/target/evidence/$(1)"; \
-  mkdir -p "$$(dirname "$$out")"; \
   log="$(if $(3),qualification/target/evidence/$(dir $(1))$(3),$$out-build.jsonl)"; \
-  cargo build --manifest-path qualification/Cargo.toml --locked -p ic-db-m1-records-canister $(if $(2),--features "$(2)") --target wasm32-unknown-unknown --release --message-format=json-render-diagnostics > "$$log"; \
-  artifact="$$(jq -ers --arg target ic_db_m1_records_canister -f scripts/wasm-artifact.jq "$$log")"; \
+  artifact="$$(bash scripts/build-qualification-wasm.sh "$$log" ic_db_m1_records_canister ic-db-m1-records-canister $(if $(2),--features "$(2)"))"; \
   cp "$$artifact" "$$out.wasm"
 endef
 
@@ -475,8 +466,7 @@ m2-nested-path-costs:
 	@set -eu; out="$(CURDIR)/qualification/target/evidence/m2"; mkdir -p "$$out"; \
 	for tier in 1 8 32 indexed member optional; do \
 	  count=$$tier; features=""; case "$$tier" in indexed) count=32; features=flat-index-control;; member) count=32; features=member-index-control;; optional) count=32; features=optional-member-index-control;; esac; \
-	  IC_DB_PATH_COUNT=$$count cargo build --features "$$features" --locked --manifest-path qualification/Cargo.toml -p ic-db-m0-aggregation-canister --example nested_paths --target wasm32-unknown-unknown --release --message-format=json-render-diagnostics > "$$out/nested-paths-build.jsonl"; \
-	  artifact=$$(jq -ers --arg target nested_paths -f scripts/wasm-artifact.jq "$$out/nested-paths-build.jsonl"); \
+	  artifact="$$(IC_DB_PATH_COUNT=$$count bash scripts/build-qualification-wasm.sh "$$out/nested-paths-build.jsonl" nested_paths ic-db-m0-aggregation-canister --example nested_paths --features "$$features")"; \
 	  cp "$$artifact" "$$out/nested-paths-$$tier.wasm"; \
 	done; \
 	IC_DB_NESTED_PATH_DIR="$$out" bash scripts/with-pocketic.sh cargo test --locked --manifest-path qualification/Cargo.toml -p ic-db-m0-rollback-driver --test nested_paths -- --ignored --nocapture
@@ -485,8 +475,7 @@ m2-nested-path-costs:
 m2-column-listing:
 	@set -eu; out="$(CURDIR)/qualification/target/evidence/m2"; mkdir -p "$$out"; \
 	for shape in entity named scalar tuple records with-scalar all; do \
-	  IC_DB_LISTING_SHAPE=$$shape cargo build --locked --manifest-path qualification/Cargo.toml -p ic-db-m0-aggregation-canister --example column_listing --target wasm32-unknown-unknown --release --message-format=json-render-diagnostics > "$$out/column-listing-build.jsonl"; \
-	  artifact=$$(jq -ers --arg target column_listing -f scripts/wasm-artifact.jq "$$out/column-listing-build.jsonl"); \
+	  artifact="$$(IC_DB_LISTING_SHAPE=$$shape bash scripts/build-qualification-wasm.sh "$$out/column-listing-build.jsonl" column_listing ic-db-m0-aggregation-canister --example column_listing)"; \
 	  cp "$$artifact" "$$out/column-listing-$$shape.wasm"; \
 	done; \
 	IC_DB_LISTING_DIR="$$out" bash scripts/with-pocketic.sh cargo test --locked --manifest-path qualification/Cargo.toml -p ic-db-m0-rollback-driver --test column_listing -- --ignored --nocapture

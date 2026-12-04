@@ -34,7 +34,7 @@ use field::Field;
 /// bounds for variable-size values. Secondary indexes admit supported ordered
 /// scalar fields and unit enums, including optional forms. Optional unique indexes require
 /// `present_only`, omitting a row when any optional key component is absent. Unsupported shapes
-/// refuse explicitly; this is not a retirement of the broader planned type surface.
+/// are rejected during schema compilation.
 /// Entity names default to the type name; `name = "StableName"` overrides it.
 /// With `namespace = "Generator"`, a `Bookmark` entity is named `Generator.Bookmark`.
 /// Omit the namespace for a root entity. Declare each component without dots.
@@ -55,7 +55,7 @@ use field::Field;
 /// Strong list references maintain their own reverse entries and accept a combined bound of 32 items
 /// per entity. Use `max_row_bytes` to set this entity’s encoded row budget (default 16 KiB, maximum 128 KiB).
 /// Both `max_row_bytes` and `max_bytes` accept integer bytes or strings such as `"64 KiB"` and `"30 KB"`.
-/// `None` has no target; every `Some(id)` requires that target in the final batch state.
+/// An optional strong reference checks its target in the final batch state only for `Some(id)`.
 /// `entity = "path::Target"` lets Rust resolve an entity type (including imports
 /// and `Self`) to its logical identity. Numeric authoring IDs are unsupported.
 /// With the host-only `ic-db/build` feature, declarations also register their
@@ -561,43 +561,25 @@ impl EntityDeclaration {
     }
 }
 
-fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
-    let item = declaration(item, "entity")?;
-    let EntityDeclaration {
-        logical_name,
-        store,
-        primary,
-        auto_increment,
-        max_row_bytes,
-        mut authored,
-        mut indexes,
-    } = EntityDeclaration::parse(args, &item.ident)?;
+struct PrimaryKeyTokens {
+    key_type: Tokens,
+    key_expr: Tokens,
+    key_declaration: Tokens,
+    scalar_key: Tokens,
+}
+
+fn primary_key_tokens(
+    item: &ItemStruct,
+    primary: &[String],
+    authored: &[Field],
+    field_ids: &[syn::Ident],
+    auto_increment: bool,
+) -> syn::Result<PrimaryKeyTokens> {
     let fail = |message| syn::Error::new_spanned(&item.ident, message);
-    let names: BTreeSet<_> = authored.iter().map(|field| &field.name).collect();
-    if names.len() != authored.len()
-        || authored.is_empty()
-        || authored.len() > 32
-        || !(1..=4).contains(&primary.len())
-        || primary.iter().any(|key| !names.contains(key))
-        || primary
-            .iter()
-            .enumerate()
-            .any(|(i, name)| primary[..i].contains(name))
-        || authored.iter().any(|field| field.name.len() > 64)
-    {
-        return Err(fail(
-            "invalid, duplicate or excessive fields/primary key (1..32 fields)",
-        ));
-    }
-    let field_ids: Vec<syn::Ident> = authored
-        .iter()
-        .map(|field| syn::parse_str(&field.name))
-        .collect::<syn::Result<_>>()?;
-    let field_constants = field_constants(&authored, &item.ident)?;
     let mut scalar_key = quote!(None);
     let mut components = Vec::new();
-    for component in &primary {
-        let (field, id) = authored.iter().zip(&field_ids)
+    for component in primary {
+        let (field, id) = authored.iter().zip(field_ids)
             .find(|(field, _)| &field.name == component && field.required_key(primary.len() > 1))
             .ok_or_else(|| fail("primary keys require supported, required scalar fields; compound keys also accept unit enums and Timestamp"))?;
         if field.default.is_some() || field.managed.is_some() {
@@ -668,6 +650,53 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
         let (id, ty, _) = &components[0];
         (quote!(#ty), quote!(self.#id), quote!())
     };
+    Ok(PrimaryKeyTokens {
+        key_type,
+        key_expr,
+        key_declaration,
+        scalar_key,
+    })
+}
+
+fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
+    let item = declaration(item, "entity")?;
+    let EntityDeclaration {
+        logical_name,
+        store,
+        primary,
+        auto_increment,
+        max_row_bytes,
+        mut authored,
+        mut indexes,
+    } = EntityDeclaration::parse(args, &item.ident)?;
+    let fail = |message| syn::Error::new_spanned(&item.ident, message);
+    let names: BTreeSet<_> = authored.iter().map(|field| &field.name).collect();
+    if names.len() != authored.len()
+        || authored.is_empty()
+        || authored.len() > 32
+        || !(1..=4).contains(&primary.len())
+        || primary.iter().any(|key| !names.contains(key))
+        || primary
+            .iter()
+            .enumerate()
+            .any(|(i, name)| primary[..i].contains(name))
+        || authored.iter().any(|field| field.name.len() > 64)
+    {
+        return Err(fail(
+            "invalid, duplicate or excessive fields/primary key (1..32 fields)",
+        ));
+    }
+    let field_ids: Vec<syn::Ident> = authored
+        .iter()
+        .map(|field| syn::parse_str(&field.name))
+        .collect::<syn::Result<_>>()?;
+    let field_constants = field_constants(&authored, &item.ident)?;
+    let PrimaryKeyTokens {
+        key_type,
+        key_expr,
+        key_declaration,
+        scalar_key,
+    } = primary_key_tokens(&item, &primary, &authored, &field_ids, auto_increment)?;
     indexes.sort_by(|left, right| left.name.cmp(&right.name));
     if indexes.len() > 8
         || indexes.windows(2).any(|pair| pair[0].name == pair[1].name)

@@ -1,4 +1,4 @@
-//! Canonical decimal values adapted from frozen IcyDB 6d421e3.
+//! Canonical decimal values.
 //! Exact comparison and text parsing; aggregate arithmetic is a separate contract.
 
 use std::{cmp::Ordering, fmt, str::FromStr};
@@ -77,7 +77,7 @@ impl<'de> serde::Deserialize<'de> for Decimal {
 
 impl Ord for Decimal {
     fn cmp(&self, other: &Self) -> Ordering {
-        // Adapt IcyDB's bounded exact alignment. If multiplication overflows,
+        // If aligning a coefficient to the other scale overflows,
         // its sign determines the order beyond the other i128 coefficient.
         match self.scale.cmp(&other.scale) {
             Ordering::Equal => self.mantissa.cmp(&other.mantissa),
@@ -186,8 +186,7 @@ impl Decimal {
         self.mantissa.checked_mul(10_i128.pow(scale - self.scale))
     }
 
-    // IcyDB's bounded sign/exponent/digits representation. Equivalent values
-    // share bytes without attaching a schema or a conversion layer to operands.
+    // Equivalent values have the same sign, exponent and digit encoding.
     pub(crate) fn append_ordered(self, out: &mut Vec<u8>) {
         if self.mantissa == 0 {
             out.push(1);

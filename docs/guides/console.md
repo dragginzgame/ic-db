@@ -2,27 +2,24 @@
 
 ```sh
 make m0-setup   # once: explicitly prepare the local PocketIC server
-make db        # install/update the binary; does not start the console
-db             # open the console
+make db         # install the binary and matching fixture Wasm
+db              # open the console
 ```
+
+The default executable is `~/.local/bin/db`. Put the install prefix’s `bin` directory
+on `PATH`. To choose another prefix, use `make db DB_INSTALL_PREFIX=/your/prefix`.
+A Cargo install supplies the CLI binary alone. Fixture commands load
+`<install-prefix>/share/ic-db/m1/records.wasm` and use the matching checkout’s
+launcher. Set `IC_TESTKIT_POCKET_IC_URL` to use an existing PocketIC server.
 
 At the `db>` prompt, use `entities`, `schema`, `status`, `query Entry --limit 3`,
 `query Entry --min 40 --select id,amount`, `help` or `quit`.
-For one command, try:
+From the shell, run a single command or inspect its options:
 
 ```sh
-db entities
 db entities --json
 db schema Document --json
-db schema --json > schema.json
-db query Entry --category 1 --order-by id --desc --select id,amount
-db query Entry --min 100 --work 2
-db query Document --entry-id 1 --order-by score
-db query Document --select id
 db query Entry --order-by amount --desc --top 2 --select id,amount
-db query Entry --order-by category:asc,amount:desc --top 3 --select id,amount
-db query Entry --order-by category:desc --select category --distinct --top 1
-db migration-demo
 db query --help
 ```
 
@@ -45,9 +42,18 @@ Aggregates and migrations show each constituent database call separately.
 
 For an aggregate that spans messages, run `db aggregate Entry --select category,count --limit 8 --page-size 2`. The console advances the job and follows its output cursors. Here `--limit 8` caps the selected groups and `--page-size 2` requests two per response. For retained DISTINCT keys, use `--select distinct:amount --page-size 2` and leave `--limit` at its default. [Rust retained-job API](runtime.md#retained-aggregate-jobs)
 
-For repeated commands, launch `db` without arguments. Wait for `db>`, then enter
-`count Document`, `query Entry` or `aggregate Entry --select count --work 2`.
-The same temporary canister stays open until `quit` or end of input, with a
+Use `db aggregate --help` for each entity’s supported selectors. `--group-min`
+and `--group-max` are inclusive bounds on completed groups, applied before
+ordering and paging. Use the result type for each bound. For example,
+`db query Document --select entry_id,min:note --group-min ''` tests a text
+bound against the empty string. Inside the console, quote empty strings and
+values containing spaces. The prompt splits shell-style words without expanding
+variables or wildcards.
+
+## Interactive sessions and paging
+
+At the `db>` prompt, successive commands use the same temporary canister
+until `quit` or end of input, with a
 one-hour total command limit for a server started by the console.
 Use ↑/↓ to recall commands and ←/→ to edit them. Ctrl-C clears the current
 input; Ctrl-D on an empty line exits. History retains the last 100 commands in
@@ -55,42 +61,32 @@ this session only. Interactive input accepts one command at a time; piped stdin
 continues to accept multiple command lines.
 
 `Entry` is the default entity. Copy the returned hexadecimal cursor into `--after`
-with the same entity, filters, order and projection. You can change page limits between calls. `--limit` bounds returned rows (1–32) and `--work`
+in the same session with the same entity, filters, order, projection and DISTINCT setting.
+You can change page limits between calls. `--limit` bounds returned rows (1–32) and `--work`
 bounds examined candidates (1–512). IC DB applies its output bound automatically. An empty page can still have a next cursor. A sorted page that cannot continue returns an error when there are more matches than fit. Use `--top N` for an intentional ranked subset or an index-backed order to follow pages. `--order-by` uses a complete
 ordered path or the bounded complete sort above; `--desc` reverses the whole order.
-Each field accepts `:asc` or `:desc`; omitted directions and the implicit primary
-tie-breaker are ascending. The fluent equivalent is
-`.order_asc(Entry::CATEGORY).order_desc(Entry::AMOUNT)`.
-Installation defaults to `~/.local/bin/db`; keep `~/.local/bin` on `PATH`.
-The [CLI crate](../../crates/ic-db-cli/Cargo.toml) ships the `db` binary and owns the shared fixture types.
-Cargo installs the binary alone. Database commands also require the matching fixture Wasm at
-`<install-prefix>/share/ic-db/m1/records.wasm` and a prepared PocketIC server.
-Set `IC_TESTKIT_POCKET_IC_URL` to use an existing server. For the complete local setup use `make m0-setup` and `make db` from the matching checkout.
-Override the prefix with `make db DB_INSTALL_PREFIX=/your/prefix`.
+Each field accepts `:asc` or `:desc`. For example, `--order-by category:asc,amount:desc` maps to
+`.order_asc(Entry::CATEGORY).order_desc(Entry::AMOUNT)`. Omitted directions default to ascending.
 
-The current console reads an explicitly labelled, temporary M1 database with six
-`Entry` rows, three `DecimalRow` samples, one record each for `Document`, `WideNumbers`, `BinaryObject`, `NarrowNumbers` and `IdentityRow`,
-and an empty `OptionalLink` entity showing an optional self-reference,
-running in local PocketIC. Each session starts fresh and is discarded on exit.
-`db entities` lists declared entity names alphabetically with a **Columns** count.
+## Fixture data and inspection
+
+Each console session starts with a fresh PocketIC fixture. Use `db query Entry --limit 3`
+to read seeded rows. `db entities` lists declared entity names alphabetically with a **Columns** count.
 The count includes the primary key and optional fields; nested fields are not
 expanded. `--json` emits an array of `{ "name": "Entry", "columns": 3 }` objects
 to stdout, with call statistics on stderr.
-It uses the current local fixture's schema, including entities beyond the demo
-query roster. `db count ENTITY` supports every listed entity and reads its
+
+`db count ENTITY` supports every listed entity and reads its
 maintained metadata; an empty entity returns zero. For example, `db count SetRow`.
-Main help alphabetizes commands, uses terminal colours (respecting `NO_COLOR`) and keeps
-redirected output plain; detailed options remain under each command's `--help`.
 `db schema` presents generated fields and indexes in bordered tables, with the
 primary key first and separate Type, Optional and Info columns. Info contains
-byte/item/entry limits, including list-element bounds; type names stay uncluttered. The CLI
-uses `ic-host-text`, as IcyDB's describe renderer did. `db status` contains the
-full manifest fingerprint, incarnation, Entry revision and physical pages.
+byte/item/entry limits, including list-element bounds. `db status` shows the
+schema fingerprint, database incarnation, Entry revision and stable-memory size
+in 64 KiB pages.
 Use `db schema EnumRow` or `db schema Document` to select one exact declared
 entity name. Only its reachable named types are included; recursive definitions
 appear once and references retain their target names. Inside the console, use
 `schema EnumRow`. Unknown names report an error; omit the name to see all entities.
 `query` reads Entry, Document, DecimalRow or BinaryObject through the fluent engine and displays the chosen
-record shape, work counts and continuation cursor. Terminal layout belongs to
-the CLI, not the runtime.
+record shape, work counts and continuation cursor.
 For an installed application that exposes Canic inspection, use `canic db inspect --help`.

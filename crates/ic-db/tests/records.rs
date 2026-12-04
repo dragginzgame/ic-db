@@ -500,7 +500,7 @@ fn generated_codec_and_identity_ignore_declaration_order_but_not_names() {
     ];
     assert_eq!(row.encode().unwrap(), golden);
     assert_eq!(Entry::decode(&golden).unwrap(), row);
-    // Carry IcyDB's exact-width refusal cases to complete schema-selected rows.
+    // Every truncated row must refuse decoding.
     for end in 0..golden.len() {
         assert!(matches!(Entry::decode(&golden[..end]), Err(Error::Corrupt)));
     }
@@ -542,7 +542,6 @@ fn signed_values_preserve_exact_boundaries_and_absence_across_reopen() {
         delta: -1,
         previous: Some(0),
     };
-    // IcyDB's fixed little-endian scalar payloads, without its per-slot envelope.
     // Optional presence is a separate 0/1 byte; signed values use two's complement.
     let mut present_zero = vec![255; 8];
     present_zero.extend([7, 0, 0, 0, 0, 0, 0, 0, 1]);
@@ -657,7 +656,6 @@ fn wide_integers_preserve_all_bits_and_require_exact_widths() {
         optional_signed: None,
         optional_unsigned: None,
     };
-    // Same exact-width rule as IcyDB's owned scalar codec, extended to 128 bits.
     // Canonical order: id, absent options, signed little-endian, unsigned.
     let mut bytes = vec![7, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     bytes.extend([0; 15]);
@@ -1535,7 +1533,6 @@ fn narrow_integers_preserve_width_signedness_and_absence_across_reopen() {
         optional_unsigned16: None,
         optional_unsigned32: None,
     };
-    // IcyDB's narrow-integer width/extrema cases, with our schema-selected framing.
     // id, six absent options, signed16/32/8, unsigned16/32/8.
     let mut golden = vec![1, 0, 0, 0, 0, 0, 0, 0];
     golden.extend([0; 6]);
@@ -1736,7 +1733,6 @@ fn binary_values_keep_framing_bounds_and_absence_without_text_conversion() {
         payload: Blob::new(),
     };
     assert!(Schema::new(&[EmptyBlob::SCHEMA]).is_ok());
-    // IcyDB's accepted-length regression also covers an empty-only Text contract.
     let empty_text = EmptyText {
         id: 1,
         payload: String::new(),
@@ -1860,7 +1856,7 @@ fn principals_preserve_raw_identity_absence_and_reject_corrupt_storage() {
     let mut batch = Batch::new();
     batch.insert(&row).unwrap();
     db.commit(batch).unwrap();
-    // IcyDB's canonical-identity cases: management, anonymous, short opaque and
+    // Check management, anonymous, short opaque and
     // maximum-length bytes. Zero bytes are significant, never trailing padding.
     for bytes in [
         vec![],
@@ -2301,8 +2297,7 @@ fn principal_component_order_matches_the_identity_owner_at_every_length() {
             .remove(0)
         })
         .collect();
-    // IcyDB's length-before-contents regression: byte-prefix principals and
-    // significant zero bytes must agree with the canonical identity owner.
+    // Compare length before contents, including shared prefixes and significant zero bytes.
     for (i, left) in principals.iter().enumerate() {
         for (j, right) in principals.iter().enumerate() {
             assert_eq!(encoded[i].cmp(&encoded[j]), left.cmp(right));

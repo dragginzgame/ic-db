@@ -1,8 +1,8 @@
 //! Query continuation frames, binding to an admitted traversal, and position validation.
 
 use super::{
-    ENTITY_PREFIX_BYTES, INDEX_PREFIX_BYTES, MemberNeedle, Plan, Projection, Request, TermOperand,
-    consume_index_component, distinct,
+    ENTITY_PREFIX_BYTES, MemberNeedle, Plan, Projection, Request, TermOperand, distinct,
+    index_owner_suffix,
 };
 use crate::{EntitySchema, Error};
 use sha2::{Digest, Sha256};
@@ -265,12 +265,7 @@ impl Plan<'_> {
             return Err(Error::InvalidCursor);
         }
         if let Some(index) = self.index {
-            let mut remaining = bytes
-                .get(INDEX_PREFIX_BYTES..)
-                .ok_or(Error::InvalidCursor)?;
-            for name in index.fields {
-                consume_index_component(entity, index, name, &mut remaining)?;
-            }
+            let mut remaining = index_owner_suffix(entity, index, bytes)?;
             if !index.unique {
                 entity.decode_key(remaining)?;
                 remaining = &[];

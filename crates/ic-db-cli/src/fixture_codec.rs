@@ -1,6 +1,40 @@
 //! Private local fixture messages. Each frame contains one positional Postcard value.
 use serde::{Serialize, de::DeserializeOwned};
 
+/// Method IDs shared by the fixture clients and records canister.
+pub mod method {
+    /// The `inspect` endpoint.
+    pub const INSPECT: u64 = 1;
+    /// The `schema` endpoint.
+    pub const SCHEMA: u64 = 2;
+    /// The `query` endpoint.
+    pub const QUERY: u64 = 3;
+    /// The `decimal_batch` endpoint.
+    pub const DECIMAL_BATCH: u64 = 67;
+    /// The `aggregate_start` endpoint.
+    pub const AGGREGATE_START: u64 = 120;
+    /// The `aggregate_resume` endpoint.
+    pub const AGGREGATE_RESUME: u64 = 121;
+    /// The `aggregate_cancel` endpoint.
+    pub const AGGREGATE_CANCEL: u64 = 122;
+    /// The `migration_demo` endpoint.
+    pub const MIGRATION_DEMO: u64 = 142;
+    /// The `cardinality` endpoint.
+    pub const CARDINALITY: u64 = 148;
+    /// The `browse` endpoint.
+    pub const BROWSE: u64 = 151;
+    /// The `rpg_schema` endpoint.
+    pub const RPG_SCHEMA: u64 = 152;
+    /// The `rpg_browse` endpoint.
+    pub const RPG_BROWSE: u64 = 153;
+    /// The `explorer_documents` endpoint.
+    pub const EXPLORER_DOCUMENTS: u64 = 154;
+    /// The `explorer_entry` endpoint.
+    pub const EXPLORER_ENTRY: u64 = 155;
+    /// The `explorer_data` endpoint.
+    pub const EXPLORER_DATA: u64 = 156;
+}
+
 /// Maximum complete request or reply.
 pub const MAX_BYTES: usize = 65_536;
 /// One version/direction byte and the little-endian method ID.

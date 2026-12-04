@@ -5,19 +5,16 @@ This overlay owns local authority, product boundaries and qualification choices.
 
 ## Authority and scope
 
-- IC DB is an independent experiment, not an IcyDB replacement deployment.
-  IcyDB's checkout and private `dragginzgame/icydb-legacy` repository are frozen:
-  preserve committed and uncommitted work, releases and data. Research is read-only;
-  edits, commits, pushes, merges, releases or deployments require an explicit exception or lift.
-  Canic is also a read-only research input unless separately authorized.
+- IC DB is independent. The frozen IcyDB checkout, repository, releases and data
+  are outside this project's scope. Canic is read-only unless separately authorized.
 - **Deploy, ship, or release** authorizes the verified source and tag on
   `dragginzgame/ic-db` main and crates.io publication. Use the Makefile’s
   `CARGO_PUBLISH_PACKAGES` selection. The default `db` group includes the CLI.
   `RELEASE_GROUP=explorer` selects the independently versioned browser crate.
   Each group owns its changelog under `releases/`. Publish the selected group from
   its verified tag and confirm each selected version in the registry. Qualification
-  packages stay private. Honor explicit source-only requests. Live-canister deployment,
-  IcyDB retirement and runtime migration each require separate authorization.
+  packages stay private. Honor explicit source-only requests. Live-canister deployment
+  and runtime migration each require separate authorization.
 - Read the opening status and affected sections of the
   [system design](docs/design/ic-db-system-design.md), not its entire historical
   evidence inventory on every task. Its delivery section owns implemented scope,
@@ -25,7 +22,6 @@ This overlay owns local authority, product boundaries and qualification choices.
 - Build a multipurpose IC database. Toko is a tier-2 compatibility target, not
   the architecture, feature ceiling or milestone dependency. Authorized read-only
   research uses recorded GitHub revisions; do not restore its obsolete checkout.
-  Existing IcyDB modules, APIs and plans have no automatic right to reappear.
 
 ## Product boundaries and contract owners
 
@@ -36,8 +32,7 @@ This overlay owns local authority, product boundaries and qualification choices.
   placement, including `timestamps` immediately after `fields(...)`.
 - Use attribute-owned declarations with empty struct bodies and logical schema
   names/typed paths. Numeric storage handles stay internal. Renames require
-  explicit transitions; do not infer identity from declaration order. Alternative
-  authoring styles and blanket IcyDB source compatibility are not prerequisites.
+  explicit transitions; do not infer identity from declaration order.
   Explain each removed attribute and its replacement or changed behavior.
 - Retain broad bounded fluent queries, schema types, reference integrity and
   constrained resumable aggregation. SQL, joins and window functions are excluded.
@@ -106,7 +101,7 @@ Read the owning design contract before changing its behavior:
   simulator; `make m0-contracts` needs no server. Use current Canic protocol releases for active integration. Use SQLite as the sole external database reference. Run `make m2-sqlite-reference` for native comparisons.
 - Measures are total uncompressed Wasm/code bytes, IC cycles and instructions;
   native time is not IC performance proof. Keep complete, matched write journeys
-  and cold/post-upgrade/warm costs separate. The [qualification guide](qualification/README.md#sqlite-reference-and-ic-db-measurements) owns current workloads and historical receipts.
+  and cold/post-upgrade/warm costs separate. Use the [qualification index](qualification/README.md#sqlite-reference-and-ic-db-measurements) for commands and [measurements](qualification/measurements.md) for recorded results.
 - Budget 8 KiB (8,192 uncompressed Wasm bytes) per added reachable entity.
   Use the matched 8-to-32-entity slope at fixed operations and build settings.
   Below budget, prioritize measured query and write costs. Preserve reachable
@@ -118,38 +113,16 @@ Read the owning design contract before changing its behavior:
   sediment in the same scope without broadening tests. Report responsibility,
   durable-state and representation changes, with LOC only when requested.
 
-## IcyDB research
-
-Start with the owning IC DB design section and its regression tests. If they
-explain the guarantee the change must preserve, proceed from that evidence.
-Reuse previously recorded IcyDB research when it answers the same question
-and its assumptions still hold. This also applies to substantial refactors.
-
-Consult the frozen IcyDB source, tests or history **read-only** when a decision
-depends on an unresolved question about predecessor behavior. Examples include
-an inherited storage invariant whose purpose is unclear, uncertainty about
-which writes must survive an interrupted migration, or a reported IcyDB
-regression whose triggering sequence is missing from IC DB’s evidence.
-
-Cite the exact IcyDB revision and relevant file or test. Record which guarantee
-applies to IC DB, who owns it now, and any changed assumptions or guarantees.
-Keep enduring rationale in the system design and qualify applicable regressions
-in IC DB. Claims about parity, savings or Toko adoption need their own evidence.
-
-Qualification must resolve and run independently of the frozen repository, its checkout and its artifacts.
-
 ## Local commands and presentation
 
-The [release scope and recovery contract](docs/operations/development.md#validation-scope-and-recovery)
-owns gate selection. Run `make release-adapter-test` after orchestration changes;
-use the shared runner's retained evidence and saved phases. Partial failed-gate
-logs are not reusable proof; do not add local skip flags or another receipt framework.
+Follow the [release scope and recovery contract](docs/operations/development.md#validation-scope-and-recovery)
+for gate selection, orchestration checks and interrupted batches. Keep release
+verification and recovery in the shared runner.
 
-`make clippy`, `check`, `test` and `doc` select the whole native library. Use
-`make docs-check` for links and `make toko-tooling-check` for both workspaces.
-Prepare tools with `make install-tools`, verify with `make tools-check`, and install hooks
-with `make install-hooks`. Use `make fmt` and `make fmt-check` after code or manifest edits.
-Use `toko-cloc` for source counts.
+`make check`, `make clippy`, `make test` and `make doc` select the runtime and schema
+macro crates. See the [development guide](docs/operations/development.md#development)
+for tooling setup and other checks. Use `make fmt` and `make fmt-check` after
+code or manifest edits.
 
 Present local HTML through a verified, reachable local HTTP URL, not a filesystem
 or editor link. Keep examples executable and claims bounded to actual evidence.

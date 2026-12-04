@@ -21,9 +21,12 @@ export interface Entity {
 export interface Schema {
   schema_only?: boolean;
   schema_fingerprint?: string;
-  status?: {schema:number[]};
+  status?: { schema: number[] };
   entities: Entity[];
   types: { name: string; kind: string; members: Field[] }[];
+}
+export interface ResolvedSchema extends Schema {
+  schema_fingerprint: string;
 }
 export interface Page {
   columns: string[];

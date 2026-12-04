@@ -1,4 +1,4 @@
-import type { Page } from "./types";
+import type { Page, ResolvedSchema, Schema } from "./types";
 
 // 64-bit integers cross JSON as decimal strings. Optional database fields retain null.
 export interface EntryRow {
@@ -22,6 +22,14 @@ export async function read<T>(path: string, signal?: AbortSignal): Promise<T> {
   if (!response.ok)
     throw new Error((await response.text()) || response.statusText);
   return response.json();
+}
+
+export async function readStoreSchema(store: string, signal: AbortSignal): Promise<ResolvedSchema> {
+  const schema = await read<Schema>(`/api/schema?store=${encodeURIComponent(store)}`, signal);
+  return {
+    ...schema,
+    schema_fingerprint: schema.schema_fingerprint ?? cursorHex(schema.status?.schema ?? []),
+  };
 }
 
 type Selection<K extends PropertyKey> = { [P in K]: true };

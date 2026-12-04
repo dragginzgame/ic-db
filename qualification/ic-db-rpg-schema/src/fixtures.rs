@@ -1,4 +1,4 @@
-//! Deterministic roster and map adapted from icydb-legacy at 6d421e3.
+//! Deterministic roster and map for the RPG fixture.
 use ic_db::{Decimal, Float64, Principal, Timestamp, Ulid};
 
 use crate::model::{Character, CharacterMentor, Grid};

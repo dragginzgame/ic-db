@@ -150,16 +150,16 @@ async fn committed_writes_invalidate_running_averages_and_preserve_completed_res
     assert_eq!(advance(false, &completed, 0, 32).await.unwrap(), original);
 
     let fresh = start(false).await;
-    for sequence in 0..5 {
+    for sequence in 0..4 {
         assert_eq!(
             advance(false, &fresh, sequence, 32).await.unwrap(),
             (sequence + 1, (sequence + 1) * 32, None)
         );
     }
-    assert_eq!(
-        advance(false, &fresh, 5, 32).await.unwrap(),
-        (6, 160, Some(vec![(String::new(), 3)]))
-    );
+    // The fifth chunk consumes the final row. Replaying it returns the same result.
+    let result = (5, 160, Some(vec![(String::new(), 3)]));
+    assert_eq!(advance(false, &fresh, 4, 32).await.unwrap(), result);
+    assert_eq!(advance(false, &fresh, 4, 32).await.unwrap(), result);
     owned.drop().await;
 }
 

@@ -3,16 +3,16 @@
 //! Schema modules can import the declaration attributes and value types from
 //! [`design::prelude`].
 //!
-//! This M1 slice supports 8/16/32/64/128-bit integers, U256, Ulid, Date, Timestamp, Duration, Decimal,
+//! Stored values support 8/16/32/64/128-bit integers, U256, Ulid, Date, Timestamp, Duration, Decimal,
 //! finite Float32/Float64, Bool, Principal, Account/Subaccount and bounded Text/Blob, with optional
 //! values. Named records and unit/payload enums support bounded recursion via explicit
 //! indirection and ordered lists; traversals share byte, depth, structured-value
 //! and total collection-item limits. Sets/maps use strict scalar/unit-enum key order.
 //! Secondary indexes admit integers, Ulid, Date, Timestamp, Duration, Decimal, finite floats,
-//! Account/Subaccount, Principal, Bool, Text, Blob and unit enums, including optional values; primary keys
-//! require non-optional integer, U256, Ulid, Principal, Account or Subaccount fields. References use
-//! the target’s exact key type;
-//! absence has no target, while every present target must survive the batch.
+//! Account/Subaccount, Principal, Bool, Text, Blob and unit enums, including optional values.
+//! Primary keys admit required integers, U256, Ulid, Principal, Account and Subaccount.
+//! Compound keys also admit unit enums and Timestamp.
+//! Strong references require surviving targets. Weak references can retain IDs of absent targets.
 //! Atomicity relies on the enclosing IC message: after persistent mutation starts,
 //! supplier failures trap. A later application trap also rolls back the batch.
 //! Native callers must discard their runtime after a mutation panic. No SQL,

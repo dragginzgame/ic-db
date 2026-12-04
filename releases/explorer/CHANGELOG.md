@@ -1,5 +1,15 @@
 # IC DB Explorer changelog
 
+## [0.7.7] - Unreleased
+
+### 🔄 Changed
+
+- Explorer uses the same pagination history for entity rows, related records and hosted data. Local fixture and compiled-schema responses supply a common fingerprint to the data view.
+
+### 🐛 Fixed
+
+- Exact subaccount lookups in the fixture require 64 hexadecimal digits and accept either case.
+
 ## [0.7.6] - 2026-12-04
 
 ### 🐛 Fixed

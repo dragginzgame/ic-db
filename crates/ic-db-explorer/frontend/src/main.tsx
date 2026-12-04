@@ -1,6 +1,7 @@
+import { useCursorHistory } from "./useCursorHistory";
 import { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { Entity, Field, Page, Schema } from "./api/types";
+import type { Entity, Field, Page, ResolvedSchema } from "./api/types";
 import { BrowseData } from "./components/BrowseData";
 import { fixtureRead, type ExplorerHost, type TargetStore } from "./api/browse";
 import { Pane } from "./components/Pane";
@@ -8,7 +9,7 @@ import { TableList } from "./components/TableList";
 import "./index.css";
 import { EntityLink, navigate, selectionUrl, useSelection } from "./navigation";
 
-import { readDocumentPage, read, cursorHex } from "./api/records";
+import { readDocumentPage, readStoreSchema, read, cursorHex } from "./api/records";
 import { RelatedRecords, type Relation } from "./components/RelatedRecords";
 
 // Fixture pages carry exact millisecond counts as decimal strings.
@@ -94,7 +95,6 @@ function EntityTables({ entity, store, lookup, targetStore }: {
   const [filter, setFilter] = useState<{ field: string; value: string } | null>(
     null,
   );
-  const [history, setHistory] = useState<(string | null)[]>([null]);
   const [page, setPage] = useState<Page | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -102,7 +102,12 @@ function EntityTables({ entity, store, lookup, targetStore }: {
   const entries = store === "RecordsStore" && entity.name === "Entry";
   const [includeEntry, setIncludeEntry] = useState(false);
   const [relation, setRelation] = useState<Relation | null>(null);
-  const cursor = history[history.length - 1];
+  const history = useCursorHistory<string>(() => {
+    setError("");
+    setLoading(true);
+    setRelation(null);
+  });
+  const cursor = history.cursor;
   useEffect(() => {
     const controller = new AbortController();
     const params = new URLSearchParams({
@@ -126,12 +131,6 @@ function EntityTables({ entity, store, lookup, targetStore }: {
       });
     return () => controller.abort();
   }, [store, entity, lookup, cursor, filter, documents, includeEntry]);
-  function changePage(next: (string | null)[]) {
-    setError("");
-    setLoading(true);
-    setRelation(null);
-    setHistory(next);
-  }
   const columnOrder = new Map(
     page?.columns.map((name, index) => [name, index]),
   );
@@ -160,16 +159,16 @@ function EntityTables({ entity, store, lookup, targetStore }: {
           <h2>Records</h2>
           <div className="pager">
             <button
-              disabled={history.length === 1}
-              onClick={() => changePage(history.slice(0, -1))}
+              disabled={history.pageNumber === 1}
+              onClick={history.previous}
             >
               Previous
             </button>
-            <span>Page {history.length}</span>
+            <span>Page {history.pageNumber}</span>
             <button
               disabled={loading || Boolean(error) || !page?.next}
               onClick={() => {
-                if (page?.next) changePage([...history, cursorHex(page.next)]);
+                if (page?.next) history.next(cursorHex(page.next));
               }}
             >
               Next
@@ -198,10 +197,10 @@ function EntityTables({ entity, store, lookup, targetStore }: {
               if (
                 ((!value && !filter) ||
                   (filter?.field === field && filter.value === value)) &&
-                history.length === 1
+                history.pageNumber === 1
               )
                 return;
-              changePage([null]);
+              history.reset();
               setFilter(value ? { field, value } : null);
             }}
           >
@@ -239,7 +238,7 @@ function EntityTables({ entity, store, lookup, targetStore }: {
                 onClick={() => {
                   setValue("");
                   setFilter(null);
-                  changePage([null]);
+                  history.reset();
                 }}
               >
                 Clear filter
@@ -350,11 +349,11 @@ function schemaRelations(entities: Entity[]) {
 }
 
 function FixtureStoreView({ store, selected }: { store: string; selected: string | null }) {
-  const [schema, setSchema] = useState<Schema | null>(null);
+  const [schema, setSchema] = useState<ResolvedSchema | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
-    read<Schema>(`/api/schema?store=${encodeURIComponent(store)}`, controller.signal)
+    readStoreSchema(store, controller.signal)
       .then(setSchema)
       .catch((e) => {
         if (!controller.signal.aborted) setError(e.message);
@@ -372,7 +371,7 @@ function StoreView({
 }: {
   store: string;
   selected: string | null;
-  schema: Schema;
+  schema: ResolvedSchema;
   canister?: string;
   readPage?: ExplorerHost["readPage"];
   exposedStores?: ExplorerHost["canisters"][number]["stores"];
@@ -429,7 +428,7 @@ function StoreView({
             <h1>{entity.name}</h1>
             {browse && <nav aria-label="Entity view"><button aria-pressed={!data} onClick={()=>view(false)}>{(exposedStores || schema.schema_only)?"Schema":"Overview"}</button> <button aria-pressed={data} onClick={()=>view(true)}>Data</button></nav>}
             {data && browse ? <BrowseData key={JSON.stringify([canister,store,entity.name,lookup])} canister={canister??"fixture"} store={store} entity={entity} lookup={lookup} readPage={browse}
-                fingerprint={schema.schema_fingerprint??cursorHex(schema.status?.schema??[])}
+                fingerprint={schema.schema_fingerprint}
                 targetStore={targetStore}/>
              : (exposedStores || schema.schema_only) ? (
               <section aria-label="Schema">

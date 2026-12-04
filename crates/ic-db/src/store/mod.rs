@@ -288,6 +288,109 @@ impl Mutation {
         Ok(true)
     }
 }
+// One synchronous commit owns these proposed changes until final-state validation succeeds.
+#[derive(Default)]
+struct BatchPreparation {
+    targets: BTreeSet<StoreKey>,
+    removes: BTreeSet<StoreKey>,
+    writes: BTreeMap<StoreKey, Vec<u8>>,
+    unique: BTreeSet<StoreKey>,
+    // Apply each entity's net delta after staging every row in the batch.
+    entities: BTreeMap<u32, PendingEntityState>,
+    required: BTreeSet<(u32, RowKey)>,
+    deleted: Vec<(u32, RowKey)>,
+}
+
+impl BatchPreparation {
+    fn stage<'a, M: Memory>(
+        &mut self,
+        db: &'a Database<M>,
+        mut mutation: Mutation,
+        operation_time: Option<crate::Timestamp>,
+        mode: &mut CommitMode<'_>,
+        index_runs: &mut DeleteIndexRuns<'a, M>,
+    ) -> Result<(), Error> {
+        index_runs.begin(&mutation, self.deleted.last());
+        db.schema.admits(mutation.entity)?;
+        let key = row_key(mutation.entity.id, mutation.key());
+        if !self.targets.insert(key.clone()) {
+            return Err(Error::DuplicateTarget);
+        }
+        let old = db.map.get(&key);
+        if !mutation.prepare_row(old.as_deref(), operation_time)? {
+            return Ok(());
+        }
+        if let Kind::Put(_, bytes, _) = &mutation.kind
+            && let CommitMode::Returning(selected) = &mut *mode
+            && selected.entity == mutation.entity.id
+            && *selected.key == mutation.key()
+        {
+            (selected.decode)(bytes)?;
+            *mode = CommitMode::Ordinary;
+        }
+        // Admit complete after-image keys even when the row is a no-op.
+        // Retain these buffers for publication instead of encoding twice.
+        let mut after_indexes = match &mutation.kind {
+            Kind::Put(_, _, info) => index_entries(mutation.entity, info)?,
+            Kind::Delete(_) => Vec::new(),
+        };
+        let pending = match self.entities.entry(mutation.entity.id) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(PendingEntityState {
+                state: read_entity_state(&db.map, mutation.entity)?,
+                changed: false,
+                delta: 0,
+            }),
+        };
+        pending.admit_identity(&mutation)?;
+        if let (Kind::Put(_, bytes, _), Some(old)) = (&mutation.kind, &old)
+            && bytes == old
+        {
+            return Ok(());
+        }
+        if let Some(old) = &old {
+            reconcile_indexes(
+                &db.map,
+                &mutation,
+                old,
+                &mut after_indexes,
+                &mut self.removes,
+                index_runs,
+            )?;
+        }
+        pending.changed = true;
+        pending.delta += match &mutation.kind {
+            Kind::Put(..) => i64::from(old.is_none()),
+            Kind::Delete(_) => -1,
+        };
+        match mutation.kind {
+            Kind::Delete(id) => {
+                self.deleted.push((mutation.entity.id, id));
+                self.removes.insert(key);
+            }
+            Kind::Put(mode, bytes, info) => {
+                self.writes.insert(key, bytes);
+                for IndexEntry {
+                    key,
+                    unique: is_unique,
+                } in after_indexes
+                {
+                    if is_unique && !self.unique.insert(key.clone()) {
+                        return Err(Error::UniqueViolation);
+                    }
+                    self.writes.insert(key, info.key.encode());
+                }
+                // Private migration inserts may precede their targets. The frozen
+                // complete target validates references before it can be published.
+                if !matches!(mode, WriteMode::CopyInsert(_)) {
+                    collect_references(&db.schema, mutation.entity, &info, &mut self.required)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 struct PreparedBatch {
     removes: BTreeSet<StoreKey>,
     writes: BTreeMap<StoreKey, Vec<u8>>,
@@ -1086,101 +1189,30 @@ impl<M: Memory> Database<M> {
         batch: Batch,
         mut mode: CommitMode<'_>,
     ) -> Result<Option<PreparedBatch>, Error> {
-        let mut targets = BTreeSet::new();
-        let mut removes = BTreeSet::new();
-        let mut writes = BTreeMap::new();
-        let mut unique = BTreeSet::new();
-        // Observe each entity once, then apply its final net row delta. A balanced
-        // delete/insert batch must not depend on mutation order. No state survives calls.
-        let mut entities = BTreeMap::new();
-        let mut required = BTreeSet::new();
-        let mut deleted = Vec::new();
+        let mut pending = BatchPreparation::default();
         let mut index_runs = DeleteIndexRuns {
             direction: None,
             slots: Vec::new(),
         };
-        for mut mutation in batch.mutations {
-            index_runs.begin(&mutation, deleted.last());
-            self.schema.admits(mutation.entity)?;
-            let key = row_key(mutation.entity.id, mutation.key());
-            if !targets.insert(key.clone()) {
-                return Err(Error::DuplicateTarget);
-            }
-            let old = self.map.get(&key);
-            if !mutation.prepare_row(old.as_deref(), batch.operation_time)? {
-                continue;
-            }
-            if let Kind::Put(_, bytes, _) = &mutation.kind
-                && let CommitMode::Returning(selected) = &mut mode
-                && selected.entity == mutation.entity.id
-                && *selected.key == mutation.key()
-            {
-                (selected.decode)(bytes)?;
-                mode = CommitMode::Ordinary;
-            }
-            // Admit complete after-image keys even when the row is a no-op.
-            // Retain these buffers for publication instead of encoding twice.
-            let mut after_indexes = match &mutation.kind {
-                Kind::Put(_, _, info) => index_entries(mutation.entity, info)?,
-                Kind::Delete(_) => Vec::new(),
-            };
-            let pending = match entities.entry(mutation.entity.id) {
-                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(PendingEntityState {
-                        state: read_entity_state(&self.map, mutation.entity)?,
-                        changed: false,
-                        delta: 0,
-                    })
-                }
-            };
-            pending.admit_identity(&mutation)?;
-            if let (Kind::Put(_, bytes, _), Some(old)) = (&mutation.kind, &old)
-                && bytes == old
-            {
-                continue;
-            }
-            if let Some(old) = &old {
-                reconcile_indexes(
-                    &self.map,
-                    &mutation,
-                    old,
-                    &mut after_indexes,
-                    &mut removes,
-                    &mut index_runs,
-                )?;
-            }
-            pending.changed = true;
-            pending.delta += match &mutation.kind {
-                Kind::Put(..) => i64::from(old.is_none()),
-                Kind::Delete(_) => -1,
-            };
-            match mutation.kind {
-                Kind::Delete(id) => {
-                    deleted.push((mutation.entity.id, id));
-                    removes.insert(key);
-                }
-                Kind::Put(mode, bytes, info) => {
-                    writes.insert(key, bytes);
-                    for IndexEntry {
-                        key,
-                        unique: is_unique,
-                    } in after_indexes
-                    {
-                        if is_unique && !unique.insert(key.clone()) {
-                            return Err(Error::UniqueViolation);
-                        }
-                        writes.insert(key, info.key.encode());
-                    }
-                    // Private migration inserts may precede their targets. The frozen
-                    // complete target validates references before it can be published.
-                    if !matches!(mode, WriteMode::CopyInsert(_)) {
-                        collect_references(&self.schema, mutation.entity, &info, &mut required)?;
-                    }
-                }
-            }
+        for mutation in batch.mutations {
+            pending.stage(
+                self,
+                mutation,
+                batch.operation_time,
+                &mut mode,
+                &mut index_runs,
+            )?;
         }
         drop(index_runs);
+        let BatchPreparation {
+            removes,
+            mut writes,
+            unique,
+            entities,
+            required,
+            deleted,
+            ..
+        } = pending;
         if matches!(mode, CommitMode::Returning(_)) {
             return Err(Error::Missing);
         }

@@ -456,7 +456,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     ) -> Result<Aggregate<Option<T>>, Error> {
         let mask = plan.row_output.mask().ok_or(Error::InvalidQuery)?;
         let field = &E::SCHEMA.fields[mask.trailing_zeros() as usize];
-        if super::order::select_extremum_endpoint(E::SCHEMA, &mut self.request, &mut plan, field)? {
+        if super::order::select_extremum_endpoint(E::SCHEMA, &self.request, &mut plan, field)? {
             plan.descending = matches!(kind, Extremum::Max);
             self.request.goal = super::RowGoal::First;
         } else {

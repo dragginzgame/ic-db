@@ -1,4 +1,4 @@
-//! Canonical ULID value, adapted from IcyDB's schema-owned atom.
+//! Canonical ULID values.
 //! Issuers use host-supplied time; the value owns its byte and text formats.
 
 #[cfg(target_arch = "wasm32")]

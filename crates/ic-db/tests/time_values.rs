@@ -1,4 +1,4 @@
-//! Retained IcyDB millisecond, parsing and wide-arithmetic regressions.
+//! Millisecond, parsing and wide-arithmetic regressions.
 
 use ic_db::{Date, Duration, TimeParseError, Timestamp};
 

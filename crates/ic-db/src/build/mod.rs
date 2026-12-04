@@ -1,8 +1,7 @@
 //! Host-only second stage: collect compiler-resolved entities, validate the complete
 //! selected schema and emit its typed assembly for the target build.
 //!
-//! Adapted from IcyDB 6d421e3's constructor registration and graph sealing. No
-//! registration state or constructor dependency is included in Wasm builds.
+//! Constructor registration runs only on the host.
 
 mod ownership;
 #[cfg(test)]

@@ -1,4 +1,5 @@
 //! Read-only HTTP view of one command-scoped IC DB qualification fixture.
+use ic_db_cli::fixture_codec::method;
 use ic_db_cli::relations;
 mod server;
 use axum::{
@@ -64,8 +65,12 @@ async fn schema(
     Query(request): Query<StoreRequest>,
 ) -> Result<Json<SchemaResponse>, Failure> {
     match request.store {
-        Store::RecordsStore => fixture.read("schema", 2, &None::<String>).await,
-        Store::RpgStore => fixture.read("rpg_schema", 152, &()).await,
+        Store::RecordsStore => {
+            fixture
+                .read("schema", method::SCHEMA, &None::<String>)
+                .await
+        }
+        Store::RpgStore => fixture.read("rpg_schema", method::RPG_SCHEMA, &()).await,
     }
     .map(Json)
 }
@@ -111,7 +116,7 @@ async fn documents(
         after: decode_cursor(request.after.as_deref())?,
     };
     fixture
-        .read::<Result<_, String>>("explorer_documents", 154, &query)
+        .read::<Result<_, String>>("explorer_documents", method::EXPLORER_DOCUMENTS, &query)
         .await?
         .map(Json)
         .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))
@@ -122,7 +127,7 @@ async fn entry(
     axum::extract::Path(id): axum::extract::Path<u64>,
 ) -> Result<Json<relations::EntryRow>, Failure> {
     fixture
-        .read::<Result<Option<_>, String>>("explorer_entry", 155, &id)
+        .read::<Result<Option<_>, String>>("explorer_entry", method::EXPLORER_ENTRY, &id)
         .await?
         .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))?
         .map(Json)
@@ -147,7 +152,11 @@ async fn records(
     match page.store {
         Store::RecordsStore if filter.is_none() => {
             fixture
-                .read::<Result<ConsolePage, String>>("browse", 151, &(page.entity, cursor))
+                .read::<Result<ConsolePage, String>>(
+                    "browse",
+                    method::BROWSE,
+                    &(page.entity, cursor),
+                )
                 .await?
         }
         Store::RecordsStore => {
@@ -158,7 +167,11 @@ async fn records(
         }
         Store::RpgStore => {
             fixture
-                .read("rpg_browse", 153, &(page.entity, cursor, filter))
+                .read(
+                    "rpg_browse",
+                    method::RPG_BROWSE,
+                    &(page.entity, cursor, filter),
+                )
                 .await?
         }
     }
@@ -171,7 +184,7 @@ async fn browse_data(
     Json(request): Json<ic_db_cli::browse::Request>,
 ) -> Result<Json<ic_db_cli::browse::Page>, Failure> {
     fixture
-        .read::<Result<_, String>>("explorer_data", 156, &request)
+        .read::<Result<_, String>>("explorer_data", method::EXPLORER_DATA, &request)
         .await?
         .map(Json)
         .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))

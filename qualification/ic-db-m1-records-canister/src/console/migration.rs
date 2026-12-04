@@ -7,18 +7,19 @@ use crate::{
 };
 use ic_db::design::prelude::*;
 use ic_db::{Batch, Error, SchemaTransition};
+use ic_db_cli::fixture_codec::method;
 use ic_storage::StableKey;
 
 // migration_demo
 // Run the selected step of the console migration demonstration.
-// guard  : validates the request frame for method 142.
+// guard  : validates the private fixture request frame.
 // limits : 64 KiB request, 64 KiB reply.
 #[ic_platform_runtime::update(
     runtime = ic_platform_runtime,
     name = "migration_demo",
-    guard = crate::transport::admit::<142>,
-    decode = crate::transport::decode::<_, 142>,
-    encode = crate::transport::encode::<_, 142>,
+    guard = crate::transport::admit::<{ method::MIGRATION_DEMO }>,
+    decode = crate::transport::decode::<_, { method::MIGRATION_DEMO }>,
+    encode = crate::transport::encode::<_, { method::MIGRATION_DEMO }>,
     max_bytes = 65_536,
     on_error = crate::transport::endpoint_error
 )]

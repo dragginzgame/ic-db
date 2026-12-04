@@ -46,6 +46,13 @@ case "${1:-}" in
         ;;
     release-preflight)
         bash "$shared/check-release-source.sh"
+        awk -v version="${RELEASE_VERSION:?}" '/^## / {
+            found = ($0 == "## [" version "]" || $0 == "## [" version "] - Unreleased")
+            exit
+        } END { exit !found }' "$ledger" || {
+            echo "Expected a prepared changelog entry for $RELEASE_VERSION in the selected ledger." >&2
+            exit 1
+        }
         [[ "${RELEASE_REMOTE:?}" == origin && "${RELEASE_BRANCH:?}" == main ]] || exit 1
         [[ "$(git remote get-url --push origin)" == https://github.com/dragginzgame/ic-db.git ]] || exit 1
         [[ "$(gh repo view dragginzgame/ic-db --json visibility --jq .visibility)" == PUBLIC ]] || exit 1

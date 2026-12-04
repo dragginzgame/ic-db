@@ -1,5 +1,6 @@
 //! Bounded one-hop reads for the local RecordsStore explorer.
 use crate::{Document, Entry, console::message, open, queries::decode_cursor, runtime};
+use ic_db_cli::fixture_codec::method;
 
 use ic_db_cli::relations::{DocumentPage, DocumentRow, Documents, EntryRow};
 
@@ -16,8 +17,8 @@ fn entry_row(row: Entry) -> EntryRow {
 // guard  : private fixture frame.
 // limits : one row.
 #[ic_platform_runtime::query(runtime = ic_platform_runtime, name = "explorer_entry",
-    guard = crate::transport::admit::<155>, decode = crate::transport::decode::<_, 155>,
-    encode = crate::transport::encode::<_, 155>, max_bytes = 65_536, on_error = crate::transport::endpoint_error)]
+    guard = crate::transport::admit::<{ method::EXPLORER_ENTRY }>, decode = crate::transport::decode::<_, { method::EXPLORER_ENTRY }>,
+    encode = crate::transport::encode::<_, { method::EXPLORER_ENTRY }>, max_bytes = 65_536, on_error = crate::transport::endpoint_error)]
 fn explorer_entry(id: u64) -> Result<Option<EntryRow>, String> {
     open(&runtime())
         .get::<Entry>(id)
@@ -30,8 +31,8 @@ fn explorer_entry(id: u64) -> Result<Option<EntryRow>, String> {
 // guard  : private fixture frame.
 // limits : at most 32 parent positions and one bulk lookup.
 #[ic_platform_runtime::query(runtime = ic_platform_runtime, name = "explorer_documents",
-    guard = crate::transport::admit::<154>, decode = crate::transport::decode::<_, 154>,
-    encode = crate::transport::encode::<_, 154>, max_bytes = 65_536, on_error = crate::transport::endpoint_error)]
+    guard = crate::transport::admit::<{ method::EXPLORER_DOCUMENTS }>, decode = crate::transport::decode::<_, { method::EXPLORER_DOCUMENTS }>,
+    encode = crate::transport::encode::<_, { method::EXPLORER_DOCUMENTS }>, max_bytes = 65_536, on_error = crate::transport::endpoint_error)]
 fn explorer_documents(
     Documents {
         entry_id,

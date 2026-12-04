@@ -725,8 +725,7 @@ pub(crate) fn bytes_prefix(component: &[u8]) -> Option<&[u8]> {
     component.strip_suffix(empty_bytes_component(false))
 }
 
-// IcyDB's terminated-byte rule, also used for raw bytes: preserve lexical order
-// and component boundaries, including empty values and embedded zeroes.
+// Termination preserves lexical order and component boundaries for empty values and embedded zeroes.
 fn append_bytes(value: &[u8], out: &mut Vec<u8>) {
     for &byte in value {
         out.push(byte);

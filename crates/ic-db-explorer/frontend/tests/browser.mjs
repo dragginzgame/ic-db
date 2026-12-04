@@ -243,6 +243,19 @@ try {
   await page.getByRole("heading",{name:"Entry",exact:true}).waitFor();
   await data.locator("tbody tr").first().waitFor();
   assert.equal(await data.locator("tbody tr").count(),1);
+  const subaccount = key => page.request.post(base + "/api/browse", {
+    data: {store: "RecordsStore", entity: "SubaccountKey", key: [key], rows: 1, bytes: 4096},
+  });
+  for (const [digits, expectedRows] of [["01".repeat(32), 1], ["aB".repeat(32), 0]]) {
+    const response = await subaccount(digits);
+    assert.equal(response.status(), 200);
+    assert.equal((await response.json()).rows.length, expectedRows);
+  }
+  for (const digits of ["+1".repeat(32), "01".repeat(31), "01".repeat(33)]) {
+    const response = await subaccount(digits);
+    assert.equal(response.status(), 422);
+    assert.equal(await response.text(), "Invalid subaccount");
+  }
   const catalog=await (await page.request.get(base+"/api/schema?store=RecordsStore")).json();
   catalog.schema_fingerprint=Buffer.from(catalog.status.schema).toString("hex");
   await page.addInitScript(schema=>{

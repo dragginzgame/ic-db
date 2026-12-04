@@ -16,11 +16,11 @@ From the application's Cargo workspace, run `db explorer -p my-schema`. From the
 
 Select an entity to give it a URL you can reopen while the local server is running. In its schema, select a reference such as `Entry.id` to open the target entity. The **Relations** table lists references declared by the selected entity. **Referenced by** lists references from other entities below it. Each row shows the referencing field, target key and lookup index. Select a linked entity to follow the relation in either direction. In the seeded records fixture, selecting an Entry in a Document row opens that record by primary key. Browser Back and Forward retrace entity and store selections.
 
-The one-time integration belongs to the schema owner. Add `ic-db-explorer` as a **dev-dependency** with `default-features = false` and put the following host example in `examples/db-explorer.rs`. For a schema using IC DB 0.53, install the matching CLI with `cargo install ic-db-cli --version 0.53.0 --locked`. Explorer 0.7.5 accepts the same IC DB 0.53 schema types.
+The one-time integration belongs to the schema owner. Add `ic-db-explorer` as a **dev-dependency** with `default-features = false` and put the following host example in `examples/db-explorer.rs`. For an IC DB 0.53 schema, install a CLI from the same minor series with `cargo install ic-db-cli --version '~0.53' --locked`. The compiled-schema command runs the example through Cargo and needs no PocketIC setup.
 
 ```toml
 [dev-dependencies]
-ic-db-explorer = { version = "0.7.5", default-features = false }
+ic-db-explorer = { version = "0.7.6", default-features = false }
 ```
 
 ```rust
@@ -38,9 +38,11 @@ The CLI runs the local Cargo example. With Cargo alone the equivalent command is
 
 ## Data view and host transport
 
-Open **Data** on an entity. The local fixture calls the read-only `/api/browse`
+The seeded fixture and hosts that supply a read transport offer a **Data** tab.
+The compiled-schema launcher displays metadata only. In **Data**, the local fixture calls the read-only `/api/browse`
 adapter on the Explorer server, which reads a native page from the selected
-PocketIC store. Use Next and Previous to page through live data. A reference
+PocketIC store. The view requests up to 16 rows and 4,096 encoded bytes per page.
+Use Next and Previous to page through live data. A reference
 opens an exact primary-key lookup. Composite references use all components in
 index order. Truncated values are marked and cannot be used as link keys.
 
@@ -76,8 +78,6 @@ On an installed Canic application, the opt-in `mount_db_browse!` macro exposes
 policy. The host supplies the signed client behind `readPage`.
 [Canic browse mount](https://github.com/dragginzgame/canic/blob/339291c9566a4d7d859a27b486578018710b7945/crates/canic/src/db/browse/mount.rs)
 
-The compiled-schema launcher continues to work without a transport.
-
 ## Standalone crate
 
 The published Explorer crate includes the compiled browser UI and seeded fixture Wasm. To run the installed binary, supply a running PocketIC server through `IC_TESTKIT_POCKET_IC_URL`. Use `ic-db-explorer` to open your browser or `ic-db-explorer serve` for a headless session. The local desktop launcher requires the checkout.
@@ -90,7 +90,7 @@ The `ic-db-explorer` workspace crate serves the browser app. Its Rust entry poin
 
 ## Browse the fixture
 
-Select an entity to see its fields, primary key, references and indexes. Open **Named types** for record, enum and collection definitions. The Explorer seeds **RecordsStore** with 191 synthetic rows across 31 entities. Each entity has six or seven rows. Try **Numbered** and **KeyRow** for linked records, **EnumCollectionsRow** for enum sets and maps, or **DecimalRow** for fixed-scale amounts. **Next** and **Previous** navigate two rows at a time using the fixture’s continuation. A full page may lead to a final empty page.
+Select an entity to see its fields, primary key, references and indexes. Open **Named types** for record, enum and collection definitions. The Explorer seeds **RecordsStore** with 191 synthetic rows across 31 entities. Each entity has six or seven rows. Try **Numbered** and **KeyRow** for linked records, **EnumCollectionsRow** for enum sets and maps, or **DecimalRow** for fixed-scale amounts. In the **Overview** tab, the Records panel requests two rows at a time using the fixture’s continuation. A full page may lead to a final empty page.
 
 Every entity in the fixture catalogue supports row browsing. Entities without stored rows show an empty Records panel. The browser sends only reads. The server owns setup and teardown of the temporary database. Connecting to other application canisters requires their own authorized browsing interface.
 
@@ -116,11 +116,11 @@ A page accepts 1–32 documents. Including entries performs one bulk lookup insi
 
 Select **RpgStore** in the **Store** menu or [open the RPG store directly](http://127.0.0.1:4175/?store=RpgStore). **Character** contains 58 heroes from Dungeon Master (24), Bloodwych (16), and Baldur’s Gate II (18). Filter by exact name (try `Gothmog`) or class (`Wizard`), then click **Run query**. **Grid** contains the 400 cells of the original 20 × 20 map. Filter by terrain (try `ruins`). RPG query pages contain up to 12 results.
 
-The fixture recreates the original deterministic profiles, portraits, mentors, inventories and map in a separate IC DB allocation, `m1.rpg.v1`. Character IDs and creation/update times come from the seed definitions. A historical canister installation would have assigned its own IDs and timestamps. Grid keeps both coordinates and uses `(x << 16) | y` as its scalar primary key. The Explorer executes filters in IC DB and reads its continuation for each page. [Frozen RPG source](https://github.com/dragginzgame/icydb-legacy/tree/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/qualification/schema/demo/rpg/src)
+The RPG fixture uses the `m1.rpg.v1` allocation. Its seed definitions supply character IDs and timestamps. Grid retains both coordinates and uses `(x << 16) | y` as its scalar primary key. Explorer executes filters in IC DB and uses the returned continuation for each page.
 
 ## Desktop
 
-Run `make explorer-desktop` instead of `make explorer` to open the same frontend in a Tauri window. Close the desktop window to end that session. Both modes default to port 4175. Set `IC_DB_EXPLORER_PORT=0` to use an available loopback port. Desktop builds need the native Tauri development prerequisites, including GTK 3 and WebKitGTK 4.1 development files on Linux. [Tauri system setup](https://v2.tauri.app/start/prerequisites/)
+Run `make explorer-desktop` instead of `make explorer` to open the same frontend in a Tauri window. Close the desktop window to end that session. Desktop builds need the native Tauri development prerequisites, including GTK 3 and WebKitGTK 4.1 development files on Linux. [Tauri system setup](https://v2.tauri.app/start/prerequisites/)
 
 ## Check the browser flow
 
@@ -132,7 +132,7 @@ npx playwright-core install chromium
 npm test
 ```
 
-Set `CHROMIUM_BIN` to use an existing compatible Chromium executable. The test reads the seeded rows in both directions, checks the returned columns against every entity in the catalogue and verifies that a write request is refused.
+If the server chose a different port, set `IC_DB_EXPLORER_URL` to its printed URL. Set `CHROMIUM_BIN` to use an existing compatible Chromium executable. The test reads the seeded rows in both directions, checks the returned columns against every entity in the catalogue and verifies that a write request is refused.
 
 ## Source
 

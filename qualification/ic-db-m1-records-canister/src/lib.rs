@@ -10,6 +10,7 @@
 //! Local host for the actual M1 record library. Fixture exports are private test
 //! controls; production endpoints and authorization belong to the Canic adapter.
 
+use ic_db_cli::fixture_codec::method;
 use ic_db_qualification_transport::ByteBuf;
 
 #[cfg(test)]
@@ -167,14 +168,14 @@ fn initialize((): ()) {
 
 // inspect
 // Read the fixture’s persisted state for comparison across calls.
-// guard  : validates the request frame for method 1.
+// guard  : validates the private fixture request frame.
 // limits : 64 KiB request, 64 KiB reply.
 #[ic_platform_runtime::query(
     runtime = ic_platform_runtime,
     name = "inspect",
-    guard = crate::transport::admit::<1>,
-    decode = crate::transport::decode::<_, 1>,
-    encode = crate::transport::encode::<_, 1>,
+    guard = crate::transport::admit::<{ method::INSPECT }>,
+    decode = crate::transport::decode::<_, { method::INSPECT }>,
+    encode = crate::transport::encode::<_, { method::INSPECT }>,
     max_bytes = 65_536,
     on_error = crate::transport::endpoint_error
 )]
@@ -187,14 +188,14 @@ fn inspect((): ()) -> Status {
 
 // schema
 // Inspect the schema admitted by the installed fixture.
-// guard  : validates the request frame for method 2.
+// guard  : validates the private fixture request frame.
 // limits : 64 KiB request, 64 KiB reply.
 #[ic_platform_runtime::query(
     runtime = ic_platform_runtime,
     name = "schema",
-    guard = crate::transport::admit::<2>,
-    decode = crate::transport::decode::<_, 2>,
-    encode = crate::transport::encode::<_, 2>,
+    guard = crate::transport::admit::<{ method::SCHEMA }>,
+    decode = crate::transport::decode::<_, { method::SCHEMA }>,
+    encode = crate::transport::encode::<_, { method::SCHEMA }>,
     max_bytes = 65_536,
     on_error = crate::transport::endpoint_error
 )]
@@ -2208,14 +2209,14 @@ fn time_math((micros, nanos, duration): (i64, i64, u64)) -> (i64, i64, i64, i64)
 
 // decimal_batch
 // Apply the supplied decimal rows in one batch with optional rollback injection.
-// guard  : validates the request frame for method 67.
+// guard  : validates the private fixture request frame.
 // limits : 64 KiB request, 64 KiB reply.
 #[ic_platform_runtime::update(
     runtime = ic_platform_runtime,
     name = "decimal_batch",
-    guard = crate::transport::admit::<67>,
-    decode = crate::transport::decode::<_, 67>,
-    encode = crate::transport::encode::<_, 67>,
+    guard = crate::transport::admit::<{ method::DECIMAL_BATCH }>,
+    decode = crate::transport::decode::<_, { method::DECIMAL_BATCH }>,
+    encode = crate::transport::encode::<_, { method::DECIMAL_BATCH }>,
     max_bytes = 65_536,
     on_error = crate::transport::endpoint_error
 )]

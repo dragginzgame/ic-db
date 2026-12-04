@@ -1,10 +1,6 @@
 //! Database-owned row codec v1: exact little-endian integers, strict 0/1 tags,
 //! and u32-length-prefixed UTF-8/binary fields. Schema admission owns field types
 //! and order; this module owns bounded payload encoding, not index ordering.
-//!
-//! Fixed-width payloads and exact array decoding are adapted from IcyDB's owned
-//! db/data/persisted_row/codec/scalar at 6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac.
-//! Extend that scalar approach to 128 bits; omit its slot envelope/value layer.
 
 use crate::{
     Account, Date, Decimal, Duration, Error, FieldType, Float32, Float64, Principal, Subaccount,
@@ -231,8 +227,7 @@ impl Encoder {
         self.tagged_subaccount(value.subaccount.as_ref())
     }
 
-    // IcyDB's owned U256 payload is exactly 32 big-endian bytes. Preserve that
-    // choice independently of its slot envelope or transport serialization.
+    // U256 occupies exactly 32 big-endian bytes.
     pub fn u256(&mut self, value: U256) -> Result<(), Error> {
         self.append(&value.to_be_bytes())
     }
@@ -557,8 +552,7 @@ impl<'a> Decoder<'a> {
         }
     }
 
-    // IcyDB's decode_fixed uses this exact slice-to-array check. Here the admitted
-    // schema supplies the width in a sequential row; finish rejects surplus data.
+    // The schema supplies the width. Finishing the row rejects surplus data.
     fn fixed<const N: usize>(&mut self) -> Result<[u8; N], Error> {
         self.take(N)?.try_into().map_err(|_| Error::Corrupt)
     }
@@ -642,7 +636,6 @@ impl<'a> Decoder<'a> {
     }
 
     pub fn principal(&mut self) -> Result<Principal, Error> {
-        // IcyDB's owned scalar decoder admits raw identity bytes, not text or Wire.
         Principal::try_from_slice(self.blob_ref(MAX_PRINCIPAL_BYTES)?).map_err(|_| Error::Corrupt)
     }
 
@@ -658,7 +651,7 @@ impl<'a> Decoder<'a> {
     pub fn text(&mut self, max: usize) -> Result<String, Error> {
         Ok(self.text_ref(max)?.to_owned())
     }
-    // Borrow from the supplier's row buffer, as IcyDB's direct scalar views do.
+    // Borrow directly from the row buffer.
     // Owning decode and inspection share these exact length/UTF-8 checks.
     pub(crate) fn text_ref(&mut self, max: usize) -> Result<&'a str, Error> {
         std::str::from_utf8(self.blob_ref(max)?).map_err(|_| Error::Corrupt)

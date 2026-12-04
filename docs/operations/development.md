@@ -20,54 +20,56 @@ The Make target checks native code, formatting, documentation, schema ownership
 and the release adapter. Installed PocketIC qualification runs separately.
 The [workflow](../../.github/workflows/ci.yml) defines the job and step timeouts.
 
-Compiler, tool and scanner setup failures retain sanitized diagnostics for seven
-days, linked from the job summary. The wrapper uses Toko Tooling’s core-Perl setup diagnostic helper before tool setup;
-it preserves the original exit status and reports collection/upload failures
-separately. It keeps a bounded output tail and at most ten selected attempt logs,
-including hidden attempt directories, from the job-local tool/asset roots.
-Symlinks, configs, binaries and environment dumps are excluded. Each excerpt is
-limited to 32 KiB/100 lines, with oversized lines/logs explicitly omitted; total
-retained text stays below 768 KiB. Known credential fields, token patterns, private
-key blocks and sensitive environment values are removed before printing/upload.
-Raw logs are never uploaded. No general guarantee can be made for arbitrary
-unlabelled secrets in third-party output.
-
-Run `perl scripts/tests/ci-setup.t` for the offline failure-path regression and
-`actionlint .github/workflows/ci.yml` for workflow validation. These checks prove
-local collection/status behavior, not hosted artifact upload or retrieval.
+For CI setup failures, open the job summary for the sanitized diagnostic artifact.
+Artifacts expire after seven days. The [setup wrapper](../../scripts/ci-setup.pl)
+preserves the failing command’s status. After changing it, run
+`perl scripts/tests/ci-setup.t`. Validate workflow edits with
+`actionlint .github/workflows/ci.yml`.
 
 For tooling updates, change the exact Toko Tooling pin in both the product and
 qualification workspace manifests, run
 `make deps-update DEPENDENCY_PACKAGE=toko-tooling`, then
 `make toko-tooling-preview` and `make toko-tooling-update`. Run
 `make toko-tooling-check` to verify both locks and the installed snapshot.
+The update prepares and checks the selected tools. Exercise any changed callers.
 `make install-hooks` enables the stock format hook.
 
-Use `toko-cloc` for source counts, or `toko-cloc --manifest qualification/Cargo.toml`
+Use `tcloc` for source counts, or `tcloc --manifest qualification/Cargo.toml`
 for the experiments alone. Install its
 checkout-selecting launcher once on your user PATH:
 
 ```sh
 mkdir -p "$HOME/.local/bin"
-install -m 755 vendor/toko-tooling/scripts/dev/toko-cloc "$HOME/.local/bin/toko-cloc"
+install -m 755 vendor/toko-tooling/scripts/dev/tcloc "$HOME/.local/bin/tcloc"
 ```
 
 Keep `~/.local/bin` on `PATH`; the launcher uses the current checkout's installed reporter.
 
-IcyDB and Canic remain separate; there is no path dependency on either repository.
-
 ## Public releases
+
+The selected group’s numbered pending changelog entry identifies the version to
+deliver. Its release command must produce that version. If the tag is already
+on GitHub, resume publication at the tagged version.
 
 The **db** group versions `ic-db-macros`, `ic-db` and `ic-db-cli` together. The **explorer** group versions and publishes only `ic-db-explorer`. Each has a ledger under [releases/db](../../releases/db/CHANGELOG.md) or [releases/explorer](../../releases/explorer/CHANGELOG.md). The original unprefixed tags remain historical DB releases. New releases use annotated `db-vX.Y.Z` and `explorer-vX.Y.Z` tags.
 
 Start a release from clean committed source after authorization for the selected group.
 For a DB patch use `make RELEASE_GROUP=db release-patch` (`db` is the default).
 For an Explorer patch use `make RELEASE_GROUP=explorer release-patch`.
-Each command captures one batch, delivers its source and annotated tag, then
-publishes the selected packages. For a publication rehearsal, use `make publish-check` for DB or
+When both groups are selected for a patch, use `make RELEASE_GROUPS=db,explorer release-patch`.
+The batch publishes DB first so Explorer’s archive can build against the released
+CLI library. The runner delivers each group’s source and annotated tag, then
+publishes its selected packages from the batch checkout. For an explicitly source-only
+release, add `RELEASE_PUBLISH_TARGET=` to the release command. For a publication
+rehearsal, use `make publish-check` for DB or
 `make RELEASE_GROUP=explorer publish-check` for Explorer.
 See the [Explorer package guide](../../crates/ic-db-explorer/README.md#standalone-crate)
 for the bundled assets and archive check.
+
+Confirm each published version in the registry against its tag. Once the batch
+completes, run `make release-batch-reconcile BATCH=batch-XXXXXXXX` in the
+original checkout with the printed batch ID. This imports the tags and fast-forwards a clean local
+`main` to the delivered commit. Preserve any edits made there during the batch.
 
 ### Validation scope and recovery
 
@@ -78,9 +80,7 @@ installed storage or upgrade probes. After orchestration changes, run
 `make release-adapter-test` to exercise the local hooks, failure handling and
 saved phases in a disposable repository.
 
-For Toko Tooling adoption, run `make toko-tooling-check` for both lockfiles,
-verify the prepared tools and exercise any changed callers. For Testkit adoption,
-also run the driver's focused Clippy and server/terminal checks after
+For Testkit adoption, run the driver's focused Clippy and server/terminal checks after
 `make m0-setup`. Setup verifies the installed simulator or downloads it on a
 fresh installation. Changes to launcher lifetime also require the idle regression.
 

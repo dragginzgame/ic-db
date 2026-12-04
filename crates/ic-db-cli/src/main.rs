@@ -8,6 +8,7 @@ mod terminal;
 mod tests;
 
 use clap::{CommandFactory, Parser, Subcommand};
+use ic_db_cli::fixture_codec::method;
 use ic_db_cli::fixture_codec::{self, Direction, MAX_BYTES};
 use ic_db_cli::host::instance;
 use ic_db_cli::{
@@ -204,7 +205,7 @@ enum Command {
     },
     /// Inspect generated fields, types, indexes and admitted schema identity.
     #[command(
-        after_help = "Optional fields can be absent. Text limits count UTF-8 bytes; Blob limits count raw bytes.\nPresent references require an existing target and restrict its deletion; absent references have no target.\nUse db status for stored schema admission and storage details."
+        after_help = "Optional fields can be absent. Text limits count UTF-8 bytes. Blob limits count raw bytes.\nA present strong reference requires an existing target and restricts its deletion. A weak reference can retain an ID after deletion.\nUse db status for stored schema admission and storage details."
     )]
     Schema {
         /// Exact declared entity name; omit to inspect the whole schema.
@@ -764,7 +765,7 @@ fn print_status(
         ],
         vec!["Entry revision".into(), revision.to_string()],
         vec![
-            "Wasm linear memory".into(),
+            "Stable memory".into(),
             format!("{pages} pages (64 KiB each)"),
         ],
     ];
@@ -894,7 +895,7 @@ async fn session(
     .framed::<Result<(), u8>>(
         CallKind::Update,
         "decimal_batch",
-        67,
+        method::DECIMAL_BATCH,
         &(decimal_rows, false),
     )
     .await?

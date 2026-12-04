@@ -12,16 +12,14 @@ The mutation probe verifies that entities in different modules can belong to the
 reference between children is valid, and that an incompatible reference key or
 duplicate logical identity is refused. Adding an entity changes the fingerprint;
 moving it inside the tree or re-exporting a type preserves the contract. Missing
-target types and target-only additions in the tree fail compilation. Changing
-the target’s key type traps on the fingerprint check in PocketIC. Native admission
-also checks reopening a stored row and refuses a schema that omits one entity.
+target types and target-only additions in the tree fail compilation. Native
+admission also checks reopening a stored row and refuses a schema that omits
+one entity.
 
-A cross-version check wrote user 73 with the tagged v0.23.22 producer and
-reopened its complete IC Storage backing with the typed hub roster. Both used
-`probe.account.v1` and fingerprint
-`bb5e1da6add2f0d06c497080206c449ac2f2ca45395bbddf319dad6c3be8277d`.
-Splitting a populated store into several allocations requires an explicit data
-transition.
+The [mount example](../../ic-db-schema-owner-consumer/examples/application_mount/main.rs)
+checks that a missing lease or incompatible store schema leaves the backing intact
+and that the original row and unique index still reopen. Splitting a populated store
+across allocations requires an explicit data transition.
 
 Cargo’s build-script environment applies across the producer package. Auxiliary
 targets declaring entities under the same top-level module name are subject to
@@ -30,8 +28,13 @@ the same membership check.
 ```sh
 make schema-build-check
 python3 qualification/experiments/schema-owner/probe.py
-IC_DB_SCHEMA_OWNER_ARTIFACTS="$PWD/qualification/target/schema-owner" bash scripts/with-pocketic.sh cargo test --locked --manifest-path qualification/Cargo.toml -p ic-db-m0-rollback-driver --test schema_owner
+IC_DB_SCHEMA_OWNER_ARTIFACTS="$PWD/qualification/target/schema-owner" bash scripts/with-pocketic.sh cargo test --locked --manifest-path qualification/Cargo.toml -p ic-db-m0-rollback-driver --test schema_owner selected_schema_on_replica -- --exact
 ```
+
+The mutation probe builds baseline and drift Wasms for the
+[PocketIC driver](../../ic-db-m0-rollback-driver/tests/schema_owner.rs).
+The driver checks each canister’s entity count and verifies that changing the hub
+key type on the Wasm target causes a host/target fingerprint mismatch.
 
 Run `python3 qualification/experiments/schema-owner/editor.py /path/to/rust-analyzer`
 with the VS Code extension’s server to check editor diagnostics. The isolated

@@ -1,4 +1,4 @@
-//! Millisecond value semantics adapted from frozen IcyDB 6d421e3.
+//! Millisecond timestamps and durations.
 //! Serde carries the underlying millisecond counts.
 
 use std::{

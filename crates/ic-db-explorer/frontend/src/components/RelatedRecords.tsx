@@ -1,3 +1,4 @@
+import { useCursorHistory } from "../useCursorHistory";
 import { useEffect, useState } from "react";
 import { records, cursorHex } from "../api/records";
 export type Relation = { kind: "Entry" | "Documents"; id: string };
@@ -13,10 +14,13 @@ export function RelatedRecords({
     lines: string[];
     next: number[] | null;
   }>();
-  const [history, setHistory] = useState<(string | null)[]>([null]);
   const [error, setError] = useState("");
   const { kind, id } = relation;
-  const after = history[history.length - 1];
+  const history = useCursorHistory<string>(() => {
+    setResult(undefined);
+    setError("");
+  });
+  const after = history.cursor;
   useEffect(() => {
     const controller = new AbortController();
     const signal = controller.signal;
@@ -47,11 +51,6 @@ export function RelatedRecords({
       });
     return () => controller.abort();
   }, [kind, id, after]);
-  function move(next: (string | null)[]) {
-    setResult(undefined);
-    setError("");
-    setHistory(next);
-  }
   const title = kind === "Entry" ? `Entry ${id}` : `Documents for Entry ${id}`;
   return (
     <section aria-label={title}>
@@ -75,16 +74,16 @@ export function RelatedRecords({
       {kind === "Documents" && (
         <div className="pager">
           <button
-            disabled={history.length === 1}
-            onClick={() => move(history.slice(0, -1))}
+            disabled={history.pageNumber === 1}
+            onClick={history.previous}
           >
             Previous documents
           </button>
-          <span>Page {history.length}</span>
+          <span>Page {history.pageNumber}</span>
           <button
             disabled={!result?.next}
             onClick={() =>
-              result?.next && move([...history, cursorHex(result.next)])
+              result?.next && history.next(cursorHex(result.next))
             }
           >
             Next documents

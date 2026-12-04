@@ -1,11 +1,11 @@
 //! One compiled contract, canonical fingerprint and inspection projection.
 
-use crate::codec::FieldSpan;
 use crate::{
     __private::RowInfo,
     Error, IndexValue,
-    codec::Decoder,
+    codec::{Decoder, FieldSpan},
     key,
+    member::ResolvedField,
     named_schema::{TypeGraph, TypeLink},
     primary::RowKey,
 };
@@ -90,7 +90,7 @@ pub enum FieldType {
         max_items: u32,
     },
     /// A compiler-resolved named value. Scalar newtypes and unit enums support
-    /// secondary keys. Primary and reference keys require supported primitives.
+    /// secondary keys. Unit enums can also be components of a compound primary key.
     Named(TypeLink),
     /// Exact unsigned 8-bit integer.
     Nat8,
@@ -348,7 +348,7 @@ impl EntitySchema {
     }
 
     pub(crate) fn index_field(&self, name: &str) -> Option<crate::ValueSchema> {
-        let resolved = crate::member::ResolvedField::resolve(self, name).ok()?;
+        let resolved = ResolvedField::resolve(self, name).ok()?;
 
         Some(crate::ValueSchema {
             value: resolved.leaf(self).value,
@@ -523,19 +523,13 @@ impl EntitySchema {
                 optional: false,
             }; 4];
             for (slot, name) in components.iter_mut().zip(index.fields) {
-                *slot = if let Some(position) = self.field_position(name) {
-                    key::IndexComponent {
-                        value: keys[position],
-                        optional: self.fields[position].optional,
-                    }
-                } else {
-                    let (parent, member) = self.record_member(name).ok_or(Error::Corrupt)?;
-                    let optional = self.fields[parent].optional;
-                    key::IndexComponent {
-                        value: member.read(spans[parent].slice(bytes), optional)?,
-                        optional: optional || member.field().optional,
-                    }
+                let field = match self.field_position(name) {
+                    Some(position) => ResolvedField::direct(position),
+                    None => ResolvedField::resolve_member(self, name).ok_or(Error::Corrupt)?,
                 };
+                field.with_value(self, bytes, keys, spans, |value, optional| {
+                    *slot = key::IndexComponent { value, optional };
+                })?;
                 if slot.value == IndexValue::Absent && !slot.optional {
                     return Err(Error::Corrupt);
                 }

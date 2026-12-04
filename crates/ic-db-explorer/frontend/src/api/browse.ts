@@ -1,4 +1,4 @@
-import type { Schema } from "./types";
+import type { ResolvedSchema } from "./types";
 
 export type BrowseCell =
   | "Absent"
@@ -28,7 +28,7 @@ export interface ExplorerHost {
   canisters: {
     id: string;
     label: string;
-    stores: { key: string; schema: Schema & { schema_fingerprint: string } }[];
+    stores: { key: string; schema: ResolvedSchema }[];
   }[];
   readPage(
     canister: string,

@@ -149,7 +149,7 @@ pub enum TypeBody {
         /// Maximum entries, also subject to the enclosing row's shared budget.
         max_items: u32,
     },
-    /// Stored fields; nested entity references are not supported.
+    /// Stored record fields. Declare a reference to a member on the enclosing entity field.
     Record(&'static [FieldSchema]),
     /// Named alternatives, each with at most one typed payload.
     Enum(&'static [VariantSchema]),

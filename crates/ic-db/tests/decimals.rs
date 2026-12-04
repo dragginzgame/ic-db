@@ -141,7 +141,7 @@ fn exact_value_text_hash_and_order() {
     assert_eq!(Decimal::MAX.coefficient_at_scale(2), None);
     assert_eq!(one.coefficient_at_scale(29), None);
     // Independent I256 alignment, including the i128 overflow fallback and
-    // IcyDB's high-mantissa regression family. No production comparator reuse.
+    // Compare high mantissas against the independent oracle.
     let values: Vec<_> = [
         i128::MIN,
         i128::MIN + 1,

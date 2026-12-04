@@ -2,7 +2,11 @@
 
 ## Schema maintenance
 
-Compiled schema v1 changed every store fingerprint from 0.27.8. To retain those rows, export them with the previous executable and import them into a fresh allocation. Opening incompatible backing refuses before reading rows. Cursors and migration checkpoints are bound to their original fingerprints.
+Open an existing allocation with its matching schema. IC DB rejects an incompatible
+header or fingerprint before reading rows. If the running engine cannot admit the
+source format, export the rows with an executable that can read it and import them
+into a fresh allocation. Cursors and migration checkpoints retain their original
+fingerprints.
 
 For a transition between supported schemas, construct a
 `SchemaTransition::new(&source, &target, "widen-amount", 1, fixed_inputs)`, then
@@ -14,16 +18,16 @@ restores the original manifest so source-compatible code can reopen.
 entities through their explicit source decoder, in primary-key order. Continue
 until `next` is absent. Its bounded cursors survive compatible resume but refuse
 changed transitions or source revisions; they are read positions, not copy checkpoints.
-`begin_copy` now binds a fresh host-provided target allocation and returns
+`begin_copy` binds a fresh host-provided target allocation and returns
 `SchemaCopy`. Its `copy_next::<Source, Target>` transforms bounded pages, rebuilds
 indexes through batch commits and saves progress atomically with each chunk.
 Copy every source entity, preserving its name and primary keys. Use
 `next_entity()` to select its typed transform in schema-name order, including
 empty source entities. Use `copy_unchanged::<E>` for an unchanged entity.
 An entity introduced by the target schema starts empty and needs no copy step.
-If an existing row gains an optional reference to it, set the field to `None`
+If an existing row gains an optional strong reference to it, set the field to `None`
 during copy. After publication, one batch can insert the referenced row and
-set the field to its key. A present reference, including key zero, must resolve.
+set the field to its key. Every present strong reference, including key zero, must resolve.
 `CopyStep.complete` means every source entity is copied. References,
 including cycles, validate against the complete target before publication; ordinary
 writes retain their existing checks. Managed timestamps retain their values by
@@ -76,8 +80,8 @@ It accepts the raw key or an `Id<Entry>`. Use `db.get::<Entry>(id)?` for the who
 
 For an optional request filter, use `.eq_if_some(Entry::CATEGORY, category)`.
 A supplied category uses the same equality predicate and cursor as `.eq()`.
-Omitting it leaves the query unrestricted by category. Use `.filter_absent()`
-when the stored field itself must be absent.
+Omitting it leaves the query unrestricted by category. To match an absent stored value, name its optional field, for example
+`.filter_absent(Document::NOTE)`.
 
 For a scalar inside a named record, join the two generated field constants.
 The query checks the member against the entity's compiled schema before scanning.
@@ -137,7 +141,7 @@ Use `query.select_as::<Summary>()` to choose a named result record once, then ca
 
 Use `query.collect_bounded(max_rows)?` when the caller needs the entire result.
 For example, `query.work_limit(512).select(|r| r.id).collect_bounded(100)?`
-returns all matching IDs in query order or an error. The row cap can be zero.
+returns all matching IDs in query order or an error. The row cap is 0–512.
 The default work budget is 128 candidates and the encoded output budget is
 128 KiB for the whole call. Named projections use `select_as::<R>().collect_bounded(max_rows)`.
 `Error::TooManyRows` means the query found an extra result beyond the caller’s cap.
@@ -154,9 +158,7 @@ Encode it with `QueryCursor::to_bytes`; admit incoming bytes with
 the cursor’s query binding and key shape during execution.
 `page.next` resumes the same query through `.after(&cursor)`;
 an empty page can still carry a continuation. IC DB automatically caps each
-query response at 128 KiB of encoded rows. Transport framing remains host-owned. This first slice supports AND
-clauses over top-level ordered scalar/unit-enum comparisons. `make m2-queries` checks its native/Wasm
-boundaries. The local CLI constructs its documented subset of fluent operations.
+query response at 128 KiB of encoded rows. Transport framing belongs to the host. Chain filters for AND and use `filter_any` for OR. `make m2-queries` exercises bounded query pages.
 
 Use `filter_any` for a bounded OR clause, combined with other filters using AND:
 
@@ -322,16 +324,16 @@ For a scalar or an unnamed tuple, select the fields directly. These queries retu
 a page of IDs and a page of three-tuples respectively. Each page carries its cursor.
 
 ```rust
-let ids = db.query::<Entry>().eq(Entry::CATEGORY, 1_u8)
+let ids = db.query::<Entry>().eq(Entry::CATEGORY, 1_u64)
     .order_asc(Entry::ID).select(|e| e.id).fetch()?;
-let rows = db.query::<Entry>().eq(Entry::CATEGORY, 1_u8)
+let rows = db.query::<Entry>().eq(Entry::CATEGORY, 1_u64)
     .select(|e| (e.id, e.amount, e.category)).fetch()?;
 ```
 
 Enable IC DB’s `explain` Cargo feature to inspect a page before fetching it. For example:
 
 ```rust
-let query = db.query::<Entry>().eq(Entry::CATEGORY, 1_u8)
+let query = db.query::<Entry>().eq(Entry::CATEGORY, 1_u64)
     .order_asc(Entry::ID).select(|e| e.id);
 let plan = query.explain()?;
 println!("{plan:?}");
@@ -339,7 +341,10 @@ let page = query.fetch()?;
 println!("examined {}, fetched {}", page.examined, page.fetched);
 ```
 
-The plan shows the selected index (`None` means primary), equality prefix, range predicates, residual filters, scan direction and whether a bounded sort is required. Only the fetch visits stored entries and reports actual work. Use `.select_as::<Summary>().explain()` for a named record projection.
+For a single secondary index, read `plan.index`. A merge lists its indexes in
+`plan.union_indexes` and leaves `plan.index` empty. When both are empty the plan
+uses the primary path. The plan also reports key bounds, residual filters, scan
+direction and whether a bounded sort is required. Only the fetch visits stored entries and reports actual work. Use `.select_as::<Summary>().explain()` for a named record projection.
 
 For one result, use `.select(|e| e.id).first()` for the first match or
 `.select(|e| e.id).try_one()` to check that at most one row matches.
@@ -530,43 +535,15 @@ the same 32-group and 16 KiB whole-job limits.
 
 The limits are 16 jobs per store, 16 KiB per encoded job, a one-hour
 maximum lifetime and one million examined candidates per job. Each advance uses
-the query's 1–512 candidate limit and a 64 KiB source row/key budget. A step always admits its first candidate. It pauses before another fetch if the remaining budget cannot fit the entity’s largest candidate.
+the query's 1–512 candidate limit and a 64 KiB source row/key budget. The input-byte budget allows one candidate to make progress even if that candidate exceeds the byte budget. It pauses before another fetch if the remaining budget cannot fit the entity’s largest candidate.
 Output bytes bound the completed result. Expired jobs still occupy a slot until
 `cleanup_expired(now, limit)` (1–16 removals) or `cancel(&handle)` releases it;
 neither promises that underlying stable memory shrinks. These operations run
 synchronously in an update message. A later trap rolls back job changes too.
-`make m2-jobs` checks the native and Wasm contract. `db query` uses synchronous
-aggregates. `db aggregate Entry --select category,min:amount --work 2 --page-size 1`
-uses retained jobs, displays each call's progress and completed result pages, then
-cancels the temporary job. Count, field/DISTINCT count and min/max/sum/avg of amount
-are supported, optionally grouped by category. Document supports row/note/priority
-counts, DISTINCT notes, note/priority min/max and priority/score sums, optionally
-grouped by `entry_id`. DecimalRow supports row/field/DISTINCT counts and
-min/max/sum/average of `value` or
-optional `maybe`, optionally grouped by `zone`, using the existing scale-2 result
-records. An all-absent field has present count zero and DISTINCT count one;
-count thresholds are integers. All-absent scalar extrema/sums/averages return no value; grouped results retain
-the group with `—`. `--min` and `--category` filter Entry rows; `--entry-id`
-filters Document rows. `--group-min`, `--group-max` and `--group-order` select
-completed groups. Either bound is optional; together they form an inclusive
-range applied before ordering, total output limits and pagination.
-Thresholds use the exact result type: signed sums accept negative values and
-Decimal results accept fractions at the declared scale. Grouped note min/max
-bounds are literal text, including empty strings, ordered by UTF-8 bytes without
-normalization. They exclude absent results; `None` is ordinary text, not an absence
-marker. Quote empty or whitespace-containing bounds in shell commands and at
-`db>` (for example, `query Document --select entry_id,min:note --group-min ''`).
-The console accepts single/double quotes and backslash escapes; it performs no
-variable, wildcard or command expansion. Incomplete quoting refuses before any
-database call and returns to the interactive prompt.
-Integer fractions,
-overflow and threshold text above 64 bytes per bound refuse. A valid inverted
-range selects no groups. `--limit`
-caps the total selected groups across pages, independently of `--page-size`;
-it never truncates aggregate input. The CLI follows server cursors
-without accumulating values itself. Each invocation uses the local disposable
-fixture; this command does not connect to a deployed database. See `db aggregate
---help` for per-call work and group-page options.
+A retained scan can finish on its last budgeted candidate when the iterator
+proves exhaustion. Retrying the same sequence returns the saved result.
+Run `make m2-jobs` for native and installed checks. For the fixture command
+and its selectors, see the [console guide](console.md).
 
 `retained().distinct::<Record>()` enumerates up to 255
 distinct projected tuples within one 16 KiB job frame. To keep the first matching
@@ -638,9 +615,9 @@ Choose a page size from 1 to 32. The byte budget can reduce the number returned.
 Pages enumerate the immutable completed result, so later source writes cannot
 move groups across pages. Page size may change. Byte exhaustion
 leaves the unreturned group for the next page; an oversized first group returns
-`RowTooLarge`. The 30-byte `GroupCursor` is bound to the job handle and a validated
-result position. Version 3 covers every position. When upgrading from 0.33.1, discard saved group cursors and resume the same completed job with `page(size, None)` to obtain a fresh first page. Retrying a current cursor reads the same position until expiry or cancellation.
-It is a logical position, not an authorization token or proof of prior enumeration.
+`RowTooLarge`. A `GroupCursor` binds a position to its completed job. Pass it back unchanged.
+For an admitted completed job, `.page(size, None).resume(…)` reads the first page
+again. Retrying a valid cursor reads the same position until expiry or cancellation.
 
 Retain at most 32 groups inside the 16 KiB **whole job frame**, including
 progress, key-record bytes and reducer state. This is a tighter retained-state envelope than the
@@ -765,7 +742,7 @@ let groups = db.query::<Entry>()
 Every group must finalize successfully before selection. Overflow in an excluded
 group still refuses the query. Final result encoding counts toward the existing
 state cap, even when an output filter would remove every group. Min, max and sum
-share `GroupValue` (renamed from `GroupExtremum`); no schema attributes change.
+share the `GroupValue` result type.
 
 `.avg::<Record>()` and `.group_avg::<KeyRecord, Record>()` accept all integer
 widths (including U256) and Decimal inputs. The result record preserves the field
@@ -790,6 +767,21 @@ per-row rounding or persisted job state is introduced.
 
 
 ## Keys, references and writes
+
+Use `Id<E>` for a key branded with its entity. Import `ic_db::Entity` to call
+`row.id()`. The mounted session infers the entity for `db.get(row.id())` and
+`db.delete(row.id())`. Deleting an absent key succeeds without advancing the revision.
+
+Use `insert_input` to apply declared defaults and `replace` to require an existing
+row. For a full row with a known primary key, `db.upsert(&row)?` inserts or
+replaces and returns the stored row. Upsert preserves creation time on update
+and preserves update time on a no-op. A secondary unique key owned by another
+row returns `Error::UniqueViolation`.
+
+To return one stored row from an atomic batch, call
+`batch.commit_returning::<Project>(key)?` or `batch.commit_returning(project.id())?`.
+The result includes stored managed timestamps. Selecting a deleted row or a row
+outside the batch returns `Error::Missing` before any changes are applied.
 
 Secondary indexes support Nat/Int8/16/32/64/128, U256, Ulid, Date, Timestamp, Duration, Decimal,
 finite Float32/Float64, Account/Subaccount,
@@ -841,17 +833,13 @@ The primary key supplies this lookup even when secondary indexes exist for queri
 previous schema used a secondary index for this reference, export with the previous version
 and import into fresh storage before cutover. Keeping the index still changes the admitted fingerprint.
 
-Schemas no longer require numeric entity or index IDs. Entity names default to
+Entity names default to
 the Rust type name; index names default to ordered fields such as `"category,id"`.
 Optional `name` overrides provide stable explicit identities. References use
 `references(entity = "Entry")`, with `index = "entry_id,score"` only when reverse
 selection is ambiguous. Rust resolves imports and module paths; full logical names
-define durable identity. The fixture now uses
-IcyDB's two-stage approach: host-only `ctor` registration, followed by validated
-schema assembly generated for the target. This is implemented for scalar entities;
-named records and payload enums participate through typed fields. See the
-[shared schema](../../qualification/ic-db-m1-records-schema/src/model.rs) and its
-[build script](../../qualification/ic-db-m1-records-schema/build.rs).
+define durable identity. The [schema guide](schema.md#build-a-shared-schema-in-its-owning-crate) shows how the declaring crate generates these types.
+
 Records use `#[record(fields(...))]` and enums use
 `#[enum_(variant(name = "Ready"), variant(name = "Data", value(item(is = "Details"))))]`.
 Both retain the empty-struct authoring style. Fields use `value(item(is = "Type"))`;
@@ -859,12 +847,12 @@ optional values add `opt`. Recursive values can use `item(indirect, is = "Self")
 and need a finite base case. Encoding, decoding and stored-row inspection share
 32-level, 256-structured-value and a default 16 KiB encoded-row bound. For larger rows, set the entity’s `max_row_bytes` (up to 131072) and the blob or text field’s `max_bytes`. Use integer bytes or a quoted whole number with units. For example, `max_row_bytes = "64 KiB"` allows 65,536 encoded bytes, and `max_bytes = "30 KB"` allows 30,000 payload bytes. Equivalent sizes have the same schema fingerprint. Allow room for all fields and framing. A maximum-size row consumes the full 128 KiB write payload budget.
 
-The row bound participates in schema identity. To reopen a store created with the former implicit 4 KiB limit, declare `max_row_bytes = 4096` on each entity that used that default. Widen existing stores through a schema transition.
+The row bound participates in schema identity. Preserve the original limit when reopening a supported schema, including an explicit `max_row_bytes = 4096` for an entity that used the former 4 KiB default. Widen a populated store through a schema transition.
 
 Complete encoded secondary-index
 keys are limited to 512 bytes, including namespace and any primary-key suffix.
 Oversized keys refuse before mutation; non-indexed values retain their row/field
-bounds. Semantics version 2 refuses older wider-key contracts intact. Lists use
+bounds. Lists use
 `value(many, max_items = 3, item(prim = "Nat16"))`, or a named item type;
 adding `opt` gives `Option<Vec<T>>`. Order and duplicates are preserved, with
 at most 256 collection items across the entire row and an explicit per-list maximum.
@@ -890,7 +878,8 @@ Scalar sums preserve U256 and explicitly refuse accumulator overflow.
 `ic_db::Float64` wrappers. Construct with `try_new(value)`; NaN/infinities refuse,
 while either signed zero becomes positive zero. Row bytes, ordering, uniqueness
 and collection keys agree on that canonical value. Inspect `FloatRow` with
-`db schema`. Aggregate arithmetic and cross-type coercion remain separate work.
+`db schema FloatRow`. Float sums and averages round once to the declared float width.
+[Scalar measures and grouped results](#scalar-measures-and-grouped-results)
 `prim = "Account"` / `prim = "Subaccount"` use the re-exported Platform Types
 `ic_db::Account` and `ic_db::Subaccount` (32 bytes). An account's absent and
 explicit-zero subaccounts share one identity and encoding; decoding returns
@@ -960,9 +949,10 @@ A ULID primary key supplies
 the time ordering directly. To select by the time the database actually
 inserted a row, filter its managed creation timestamp instead.
 
-Entity fields can now declare literal defaults, for example
+Entity fields can declare literal defaults, for example
 `field(name = "count", value(item(prim = "Nat16")), default = 7)`.
-The first supported defaults are integers, Bool and bounded Text. Construct a
+Use in-range unsuffixed integers, Bool literals, strings for bounded Text, or
+Rust byte strings for bounded Blob (for example `default = b"abc"`). Construct a
 typed insert with `batch.insert_input(MyEntity::insert().id(1))?`, then commit the
 batch normally. The returned row is prepared, not yet persistent. Setters supply
 explicit values; `.label(None)` keeps optional absence even if `label` has a
@@ -983,8 +973,7 @@ references and conflicts on other keys still return errors.
 
 Defaults never run on replacement, decode or reopen. Changing a declared default
 changes the schema contract; it does not silently backfill stored rows. Inspect
-`DefaultRow` with `db schema`. Nested-record and primary-key literal defaults are not yet
-supported; no existing authoring attributes were removed.
+`DefaultRow` with `db schema`. Only non-primary entity fields accept literal defaults.
 
 Place the timestamp option immediately after `fields(...)`. Use `timestamps` for both
 `created_at` and `updated_at`, `timestamps(created_at)` for creation time alone, or
@@ -1042,10 +1031,9 @@ Construct the named type with `try_from(String)`. Either rule can appear on its 
 `max_chars` counts Unicode scalar values and `max_bytes` bounds UTF-8 storage.
 `non_blank` requires a character outside Unicode White_Space and preserves the input.
 
-Valid principal values use the existing Principal encoding independently in storage and
-on Wire. Retained row reads reject an anonymous subject with `Error::Corrupt`,
-including when a projection skips the subject. Serde rejects it at the endpoint
-boundary. Changing an existing field to the checked type changes the schema
+The checked type uses the ordinary Principal storage encoding. Serde deserialization
+validates the principal when constructing the checked type. Retained row reads
+reject an anonymous subject with `Error::Corrupt`, including when a projection skips it. Changing an existing field to the checked type changes the schema
 fingerprint. For a populated store, use an explicit transition and resolve any
 anonymous owners before publishing the target.
 
@@ -1119,8 +1107,8 @@ Unit enums also support `#[set(item(is = "Status"), max_items = 3)]` and
 `#[map(key(is = "Status"), value(item(prim = "Nat64")), max_items = 3)]`.
 Their canonical variant-name order agrees with secondary indexes. Stored duplicate,
 reversed or invalid variants refuse before collection construction. Inspect
-`db schema EnumCollectionsRow` for an example. Payload-enum and collection
-indexes, references inside collections and other named collection keys/elements remain work.
+`db schema EnumCollectionsRow` for an example. Strong references can cover a bounded list of target IDs. A weak reference can
+also name an ID member in a bounded list of records. [Reference declarations](schema.md#schema-authoring-rules)
 Schema values implement Serde by default. Endpoint arguments can use a bare
 `ic_db::Ulid` (fixed 16-byte array in binary formats, canonical text in JSON).
 Dates use signed epoch days, timestamps and durations use integer milliseconds,

@@ -1,4 +1,4 @@
-//! Frozen IcyDB time-policy regressions on the single typed commit path.
+//! Managed timestamps on the typed commit path.
 
 pub mod support;
 

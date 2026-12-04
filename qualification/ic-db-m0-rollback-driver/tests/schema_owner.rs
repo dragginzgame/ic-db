@@ -6,7 +6,8 @@ use ic_db_m0_rollback_driver::instance;
 #[tokio::test]
 async fn selected_schema_on_replica() {
     let pic = instance().await.unwrap();
-    for (artifact, expected) in [("baseline", Some(3)), ("drift", None)] {
+    // The baseline hub has two account entities and four audit entities.
+    for (artifact, expected) in [("baseline", Some(6)), ("drift", None)] {
         let path =
             std::path::PathBuf::from(std::env::var_os("IC_DB_SCHEMA_OWNER_ARTIFACTS").unwrap())
                 .join(format!("{artifact}.wasm"));

@@ -1,4 +1,4 @@
-//! Bounded Gregorian date, adapted from frozen IcyDB 6d421e3.
+//! Bounded Gregorian dates.
 //! Serde carries the bounded day count since the Unix epoch.
 
 use crate::Timestamp;

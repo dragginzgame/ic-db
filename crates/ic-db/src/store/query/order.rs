@@ -45,14 +45,24 @@ pub(super) enum Path<'a> {
     Filtered { sort: Option<Vec<SortField>> },
 }
 
-fn resolve_order(entity: &EntitySchema, request: &Request<'_>) -> Result<[SortField; 4], Error> {
+pub(super) fn primary_descending(order: Option<&[OrderTerm<'_>]>, entity: &EntitySchema) -> bool {
+    order.and_then(|terms| terms.last()).is_some_and(|term| {
+        Some(&term.field) == entity.primary_key.last()
+            && term.direction == SortDirection::Descending
+    })
+}
+
+fn resolve_order(
+    entity: &EntitySchema,
+    order: Option<&[OrderTerm<'_>]>,
+) -> Result<[SortField; 4], Error> {
     // Plan admission bounds the order to four fields. Indexed paths allocate no
     // additional sort metadata; materialize it only for the complete fallback.
     let mut positions = [SortField {
         field: super::ResolvedField::direct(0),
         descending: false,
     }; 4];
-    if let Some(order) = &request.order {
+    if let Some(order) = order {
         if order.is_empty() {
             return Err(Error::InvalidQuery);
         }
@@ -80,29 +90,40 @@ fn resolve_order(entity: &EntitySchema, request: &Request<'_>) -> Result<[SortFi
     Ok(positions)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum OrderUse {
+    Rows,
+    Aggregate,
+}
+
 pub(super) fn select<'a>(
     entity: &'a EntitySchema,
     request: &Request<'_>,
-    output: super::PlanOutput,
+    order: Option<&[OrderTerm<'_>]>,
+    usage: OrderUse,
 ) -> Result<Path<'a>, Error> {
     // Unordered aggregates choose their filtered access path after predicate
     // admission. Only an explicit index needs order admission at this stage.
-    if request.order.is_none()
-        && request.index.is_none()
-        && !matches!(output, super::PlanOutput::Rows)
-    {
+    if order.is_none() && request.index.is_none() && usage == OrderUse::Aggregate {
         return Ok(Path::Primary);
     }
-    let positions = resolve_order(entity, request)?;
+    let positions = resolve_order(entity, order)?;
     let primary_fixed =
         &entity.primary_key[..fixed::prefix(entity.primary_key, entity, request).count()];
     let single_row = primary_fixed.len() == entity.primary_key.len();
-    let primary_direction = request.primary_descending(entity);
+    let primary_direction = primary_descending(order, entity);
     let direction = |index, fixed| {
         if single_row {
             Some(primary_direction)
         } else {
-            scan_direction(entity, request, index, fixed, primary_direction)
+            scan_direction(
+                entity,
+                request,
+                order.unwrap_or_default(),
+                index,
+                fixed,
+                primary_direction,
+            )
         }
     };
     if let Some((name, values)) = &request.index {
@@ -111,12 +132,11 @@ pub(super) fn select<'a>(
             return Err(Error::InvalidQuery);
         }
         let prefix = admit_index_prefix(entity, index, values)?;
-        let exact_owner =
-            matches!(output, super::PlanOutput::Rows) && index.is_unique_lookup(values.len());
+        let exact_owner = usage == OrderUse::Rows && index.is_unique_lookup(values.len());
         if !complete_membership(entity, index, index.fields, values, request) {
             return Err(Error::InvalidQuery);
         }
-        let descending = if request.order.is_none() || exact_owner {
+        let descending = if order.is_none() || exact_owner {
             primary_direction
         } else {
             direction(Some(index), values.len()).ok_or(Error::InvalidQuery)?
@@ -137,15 +157,15 @@ pub(super) fn select<'a>(
     }
     // Any valid order holds for zero or one owner. A resumed query keeps the
     // physical path bound to its cursor. Aggregates select their own paths.
-    if matches!(output, super::PlanOutput::Rows)
+    if usage == OrderUse::Rows
         && request.cursor.is_none()
         && !request.predicates.is_empty()
         && let Some(path) = unique_lookup(entity, request)?
     {
         return Ok(Path::Index(path, primary_direction));
     }
-    let default_primary = request.order.is_none()
-        && (request.distinct || request.fixed_equalities(entity).next().is_none());
+    let default_primary =
+        order.is_none() && (request.distinct || request.fixed_equalities(entity).next().is_none());
     if default_primary {
         return Ok(Path::Primary);
     }
@@ -188,7 +208,7 @@ pub(super) fn select<'a>(
 
     // A live cursor or a retained input scan must advance along one physical order.
     // Only a fresh row query can fall back to a complete sort.
-    if request.cursor.is_some() || !matches!(output, super::PlanOutput::Rows) {
+    if request.cursor.is_some() || usage == OrderUse::Aggregate {
         return Err(Error::InvalidQuery);
     }
     // For try_one, any second owner proves multiplicity and the sole owner
@@ -198,7 +218,7 @@ pub(super) fn select<'a>(
     }
     // Every requested field has been admitted. Equal components contribute
     // neither ordering nor tie-breaking bytes to the complete sort.
-    let order = request.order.as_ref().ok_or(Error::InvalidQuery)?;
+    let order = order.ok_or(Error::InvalidQuery)?;
     let mut varying = Vec::with_capacity(order.len() + 1);
     for (i, &OrderTerm { field: name, .. }) in order.iter().enumerate() {
         if fixed::value(entity, request, name).is_none() {
@@ -264,16 +284,18 @@ pub(super) fn select_unique_aggregate_path<'a>(
 // required values have a single winning representation and fit the comparison budget.
 pub(super) fn select_extremum_endpoint<'a>(
     entity: &'a EntitySchema,
-    request: &mut Request<'a>,
+    request: &Request<'a>,
     plan: &mut super::Plan<'a>,
     field: &crate::FieldSchema,
 ) -> Result<bool, Error> {
     if field.optional || key::fixed_width(field.value).is_none() || request.index.is_some() {
         return Ok(false);
     }
-    request.append_order(field.name, SortDirection::Ascending);
-    let path = select(entity, request, super::PlanOutput::ImmediateCount);
-    request.order = None;
+    let order = [OrderTerm {
+        field: field.name,
+        direction: SortDirection::Ascending,
+    }];
+    let path = select(entity, request, Some(&order), OrderUse::Aggregate);
     match path {
         Ok(Path::Primary) => Ok(page_covers_predicates(entity, request, plan)),
         Ok(Path::Index(path, _)) => {
@@ -653,12 +675,12 @@ pub(super) fn complete_membership(
 fn scan_direction(
     entity: &EntitySchema,
     request: &Request<'_>,
+    order: &[OrderTerm<'_>],
     index: Option<&IndexSchema>,
     prefix_len: usize,
     primary_direction: bool,
 ) -> Option<bool> {
     // An empty requested field list leaves just the primary-key tie-breaker.
-    let order = request.order.as_deref().unwrap_or_default();
     let fields = index.map_or(&[][..], |i| i.fields);
     let fixed = |name: &&str| {
         fields[..prefix_len].contains(name) || fixed::value(entity, request, name).is_some()

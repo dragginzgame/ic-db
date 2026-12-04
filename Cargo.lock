@@ -1818,9 +1818,9 @@ dependencies = [
 
 [[package]]
 name = "ic-logging"
-version = "0.26.5"
+version = "0.26.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a801c65f75f2829775268760293a87df3dc211206dd60d352906f671bc0f3ea0"
+checksum = "8790119dee69cbbbf41937f9e83aa4f37608c50cae192d30b9c90102561b9501"
 
 [[package]]
 name = "ic-management-canister-types"
@@ -1835,9 +1835,9 @@ dependencies = [
 
 [[package]]
 name = "ic-metrics"
-version = "0.30.28"
+version = "0.30.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed5fcc5b6cf4f93d2c432fbdd27d9ce4303343c3ea086114878948b9db2f0306"
+checksum = "1e6630f4706f0ccdd5f190ee69cb0015209407b207ee501972c58ba65b5cdf22"
 
 [[package]]
 name = "ic-platform-protocol"
@@ -1876,9 +1876,9 @@ dependencies = [
 
 [[package]]
 name = "ic-storage"
-version = "0.80.10"
+version = "0.80.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d0e4377fe89b5be3e37eb600248a7113bcdd35f2c12194acacd5ebf842981b1"
+checksum = "296335c8e84ba2f4f6438072101babf893b2e10f89c1873dac1e4ed173113d80"
 dependencies = [
  "ic-platform-runtime",
  "serde",
@@ -4590,9 +4590,9 @@ dependencies = [
 
 [[package]]
 name = "toko-tooling"
-version = "0.47.6"
+version = "0.48.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "25655b7f0c4df7ed13f27ad1df581f249c904e3de6346101051e48c27d7dfa49"
+checksum = "a73d38ce9a33eff950531361883711950517e472c5fa2047dc5105bcb97b0eb6"
 
 [[package]]
 name = "toml"

@@ -23,8 +23,7 @@ Use a singular domain name for both the Rust module (`generator`) and the
 schema namespace (`Generator`). Name the Rust type for the entity within that
 domain. For `Generator.Bookmark`, declare `Bookmark` and expose it as
 `generator::Bookmark`. When a caller uses two types named `Bookmark`, qualify
-them with their module paths. For a hard cut from `GeneratorBookmark`, update
-callers to the new path and remove the old spelling.
+them with their module paths.
 
 Group declarations by the domain that owns them. Usually the first domain
 module under the model root supplies the namespace by convention. Both
@@ -80,8 +79,7 @@ ic-db = { workspace = true, features = ["build"] }
 In its `src/lib.rs`:
 
 ```rust
-mod model;
-pub use model::*;
+pub mod model;
 
 ic_db::include_schema!();
 ```
@@ -164,30 +162,8 @@ fn register_pair(db: &CanisterSession<Hub>, first: &User, second: &User) -> Resu
 }
 ```
 
-Use `Id<E>` in application signatures when two entities share a primitive key type.
-`row.id()` produces the branded ID. Both `db.get(row.id())` and
-`db.delete(row.id())` infer its entity. Deleting an absent key succeeds without
-advancing the entity revision. A surviving reference still prevents deletion.
-
-Use `let stored = db.upsert(&row)?;` when a full entity with a known primary key may be new or already stored. The database assigns managed timestamps on insertion, preserves creation time on update, and preserves update time when the application fields are identical. The supplied row must encode successfully. Upsert does not generate a missing key or apply insert defaults. A secondary unique key owned by another row returns `Error::UniqueViolation`. For an atomic group, queue `batch.upsert(&row)?;` alongside the other writes.
-
-For an insert with defaults, use `db.insert_input(input)?`. Use `db.replace(&row)?` when a missing row should return `Error::Missing`.
-The session captures the operation time. A replacement that changes no fields
-preserves the stored update time. Use `db.batch()` to group managed writes under one timestamp.
-Prepared changes become visible together when the store accepts the commit.
-
-When a caller needs one written row, select it at commit by entity and primary key:
-
-```rust
-batch.replace(&project)?;
-batch.replace(&receipt)?;
-let stored = batch.commit_returning(project.id())?;
-```
-
-Import `ic_db::Entity` for `project.id()`, or use
-`batch.commit_returning::<Project>(project.id)` with the raw key.
-The result includes the stored managed timestamps. Selecting a deletion or a row
-outside the batch returns `Error::Missing` before any changes are applied.
+For generated IDs, defaults, managed timestamps and commit results, see
+[keys, references and writes](runtime.md#keys-references-and-writes).
 
 When moving declarations into a shared
 library, remove the former consumer-side generation and its build dependencies.
@@ -291,7 +267,6 @@ signed transport and the matching compiled store catalog. The host chooses its a
 and canister. The [Explorer integration guide](../../crates/ic-db-explorer/README.md#data-view-and-host-transport)
 describes the callback and local fixture adapter. Canic provides the opt-in `mount_db_browse!` endpoint. [Canic mount implementation](https://github.com/dragginzgame/canic/blob/339291c9566a4d7d859a27b486578018710b7945/crates/canic/src/db/browse/mount.rs)
 
-
 ### Inspect application types with IC Wire
 
 Endpoint inspection belongs to the Canic adapter. Declare request and reply
@@ -302,8 +277,8 @@ ULID-backed ID uses a 16-byte array, and a continuation uses
 The [pagination fixture](../../qualification/ic-db-wire-schema-probe/src/main.rs)
 checks the binary contract and exercises the generated TypeScript client.
 
-When upgrading, remove the `ic-db/wire` Cargo feature and the `wire` option on
-`entity`, `record`, `enum_`, `newtype`, `list`, `set` and `map` declarations.
-These options previously supplied endpoint metadata. Database declarations
-continue to generate Serde implementations. Preserve public field order, enum
-tags, scalar representations and bounds in the adapter’s request and reply types.
+For schemas that still use the former `ic-db/wire` feature or the `wire` option
+on `entity`, `record`, `enum_`, `newtype`, `list`, `set` or `map`, remove those
+options. The adapter’s request and reply declarations now own endpoint metadata.
+Preserve their public field order, enum tags, scalar representations and bounds.
+Database declarations generate Serde implementations.

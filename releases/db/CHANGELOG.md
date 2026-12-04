@@ -1,5 +1,22 @@
 # IC DB changelog
 
+## [0.53.2] - Unreleased
+
+### 🔄 Changed
+
+- The CLI and fixture share method identifiers and one definition of each aggregate supported in both immediate and retained queries.
+- `db status` labels stable-memory pages correctly, and `db schema --help` distinguishes strong and weak references.
+
+### 🧪 Testing
+
+- Qualification builds share Wasm artifact selection and preserve the existing Cargo build logs.
+- The nested-path benchmark uses `top(8)` for its ranked query. [Matched field-reader and planner measurements](../../qualification/measurements.md#shared-stored-field-reader)
+
+### 🛠️ Tooling
+
+- Both workspaces use Toko Tooling 0.48.0. The source-count launcher is now `tcloc`.
+- Private integration qualification uses Canic 0.303.0 for the mixed-lifecycle host and driver. The release metadata editor and standalone PocketIC launcher retain their tested versions for this release. Their updates are deferred to the next host-tool maintenance pass.
+
 ## [0.53.1] - 2026-12-04
 
 ### 🔄 Changed
@@ -251,4 +268,4 @@
 
 ## [0.42.5] - 2026-11-29
 
-See the [historical changelog](../history.md).
+See the [historical changelog](https://github.com/dragginzgame/ic-db/blob/585db8bd8881543bd8fccc341ecdcac8761fee3e/releases/history.md).

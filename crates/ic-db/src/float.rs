@@ -1,4 +1,4 @@
-//! Finite scalar boundary adapted from IcyDB's schema/atom at 6d421e3.
+//! Finite floating-point scalars.
 //! One canonical zero makes equality, hashing, collections and keys agree.
 
 use std::{

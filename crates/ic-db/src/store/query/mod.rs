@@ -725,16 +725,6 @@ impl<'a> Request<'a> {
         }
         fields.push(OrderTerm { field, direction });
     }
-
-    fn primary_descending(&self, entity: &EntitySchema) -> bool {
-        self.order
-            .as_deref()
-            .and_then(|order| order.last())
-            .is_some_and(|term| {
-                Some(&term.field) == entity.primary_key.last()
-                    && term.direction == SortDirection::Descending
-            })
-    }
 }
 
 fn or_clause_mask(links: impl Iterator<Item = bool>) -> u8 {
@@ -1908,7 +1898,8 @@ impl<'a> Plan<'a> {
             },
             distinct: distinct::Strategy::Identity,
             sort: None,
-            descending: request.descending ^ request.primary_descending(entity),
+            descending: request.descending
+                ^ order::primary_descending(request.order.as_deref(), entity),
         };
         for predicate in &request.predicates {
             let admitted = Term::admit(entity, predicate)?;
@@ -1918,7 +1909,11 @@ impl<'a> Plan<'a> {
         }
         // Admit every operand before selecting a path, even for empty or
         // contradictory queries. The scanner consumes this one proven choice.
-        match order::select(entity, request, output)? {
+        let order_use = match output {
+            PlanOutput::Rows => order::OrderUse::Rows,
+            PlanOutput::ImmediateCount | PlanOutput::Aggregate { .. } => order::OrderUse::Aggregate,
+        };
+        match order::select(entity, request, request.order.as_deref(), order_use)? {
             order::Path::Primary => {}
             order::Path::Index(path, descending) => {
                 plan.use_index(entity, path);
@@ -2001,6 +1996,20 @@ fn consume_index_component(
     let field = entity.index_field(name).ok_or(Error::InvalidQuery)?;
 
     key::consume_component(remaining, field, index.present_only, Error::InvalidCursor)
+}
+
+fn index_owner_suffix<'a>(
+    entity: &EntitySchema,
+    index: &IndexSchema,
+    stored_key: &'a [u8],
+) -> Result<&'a [u8], Error> {
+    let mut remaining = stored_key
+        .get(INDEX_PREFIX_BYTES..)
+        .ok_or(Error::InvalidCursor)?;
+    for name in index.fields {
+        consume_index_component(entity, index, name, &mut remaining)?;
+    }
+    Ok(remaining)
 }
 
 // Entity decoding keeps the read guard through the terminal expression. Projections
@@ -2114,6 +2123,30 @@ enum ScanOutput<'a, 'state, 'request> {
     Sorted(&'a mut sort::Collection<'request>),
 }
 
+// A complete terminal must observe exhaustion. Pageable scans can pause at the
+// work boundary; count pages and retained jobs first check for an empty tail.
+#[derive(Clone, Copy)]
+enum FullChunk {
+    RequireExhaustion,
+    Pause,
+    ProbeEnd,
+}
+
+impl ScanOutput<'_, '_, '_> {
+    fn full_chunk(&self, goal: RowGoal, count_page: bool, retained: bool) -> FullChunk {
+        if goal != RowGoal::Page {
+            return FullChunk::RequireExhaustion;
+        }
+        match self {
+            Self::Rows | Self::Aggregate(_) if count_page || retained => FullChunk::ProbeEnd,
+            Self::Rows => FullChunk::Pause,
+            Self::Aggregate(_) | Self::Distinct(_) | Self::Sorted(_) => {
+                FullChunk::RequireExhaustion
+            }
+        }
+    }
+}
+
 fn execute_inner<M: Memory>(
     map: &Map<M>,
     entity: &EntitySchema,
@@ -2171,6 +2204,11 @@ fn execute_inner<M: Memory>(
     } else {
         ScanOutput::Rows
     };
+    let full_chunk = output.full_chunk(
+        request.goal,
+        matches!(plan.row_output, RowOutput::CountPage { .. }),
+        input_bytes.is_some(),
+    );
     let mut component = Vec::new();
     let mut right_component = Vec::new();
     // Only suppress a class already emitted by this traversal.
@@ -2212,11 +2250,8 @@ fn execute_inner<M: Memory>(
         let (owner, bytes) = if covered && index_keys.is_some() {
             let owner = entity.decode_key(&stored_value)?;
             if let Some(index) = plan.index {
-                let mut remaining = &stored_key[INDEX_PREFIX_BYTES..];
-                for name in index.fields {
-                    consume_index_component(entity, index, name, &mut remaining)
-                        .map_err(|_| Error::Corrupt)?;
-                }
+                let remaining =
+                    index_owner_suffix(entity, index, &stored_key).map_err(|_| Error::Corrupt)?;
                 let suffix = if index.unique {
                     &[][..]
                 } else {
@@ -2349,27 +2384,10 @@ fn execute_inner<M: Memory>(
             if terminal == Some(&stored_key) {
                 break;
             }
-            if request.goal != RowGoal::Page
-                || match &output {
-                    ScanOutput::Rows => false,
-                    ScanOutput::Aggregate(_) => {
-                        input_bytes.is_none()
-                            && !matches!(plan.row_output, RowOutput::CountPage { .. })
-                    }
-                    ScanOutput::Distinct(_) | ScanOutput::Sorted(_) => true,
-                }
-            {
-                // A complete result can use the final work unit. The next iteration
-                // either observes exhaustion or refuses the extra candidate.
-                continue;
-            }
-            // A retained job can finish on a full chunk. Probe the iterator
-            // without fetching another row or index owner. A later advance
-            // resumes after the last processed key and visits the probed entry.
-            if (input_bytes.is_some() || matches!(plan.row_output, RowOutput::CountPage { .. }))
-                && scan.next(entity.id, &mut union_keys)?.is_none()
-            {
-                break;
+            match full_chunk {
+                FullChunk::RequireExhaustion => continue,
+                FullChunk::ProbeEnd if scan.next(entity.id, &mut union_keys)?.is_none() => break,
+                FullChunk::ProbeEnd | FullChunk::Pause => {}
             }
             let resume = if boundary.is_some_and(|key| previous.as_deref() != Some(key)) {
                 Resume::AfterUnemittedClass

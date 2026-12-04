@@ -1,6 +1,6 @@
 //! Fixed Blob result shapes for the local console; the engine owns all query work.
 
-use super::{Page, display, display_groups, display_scalar, extremum, hex};
+use super::{Page, display, hex};
 use crate::{
     handles::Query,
     schema::BinaryObject,
@@ -8,10 +8,7 @@ use crate::{
 };
 use ic_db::Comparison;
 use ic_db::design::prelude::*;
-use ic_db_cli::selector::{
-    FixtureSelect::{self, Grouped, Rows, Scalar},
-    Operation::*,
-};
+use ic_db_cli::selector::FixtureSelect::{self, Rows};
 
 ///
 /// Payload
@@ -76,33 +73,7 @@ pub(super) fn execute(
             .map(|p| display(p, &["payload"], |r| vec![hex(&r.payload)])),
         Rows("optional") => super::read_record::<_, Optional>(query, top)
             .map(|p| display(p, &["optional"], |r| vec![optional_hex(r.optional)])),
-        Scalar(op @ (Min | Max), Some("payload")) => {
-            extremum(query, op == Max, "payload", |r: Payload| hex(&r.payload))
-        }
-        Scalar(op @ (Min | Max), Some("optional")) => {
-            extremum(query, op == Max, "optional", |r: Optional| {
-                optional_hex(r.optional)
-            })
-        }
-        Scalar(DistinctCount, Some("payload")) => query
-            .count_distinct::<Payload>()
-            .map(|r| display_scalar(r, "count")),
-        Scalar(DistinctCount, Some("optional")) => query
-            .count_distinct::<Optional>()
-            .map(|r| display_scalar(r, "count")),
-        Grouped("payload", Count, None) => query
-            .group_count::<Payload>()
-            .map(|r| display_groups(r, "payload", |k| hex(&k.payload))),
-        Grouped("payload", Count, Some("optional")) => query
-            .group_count_field::<Payload>("optional")
-            .map(|r| display_groups(r, "payload", |k| hex(&k.payload))),
-        Grouped("optional", Count, None) => query
-            .group_count::<Optional>()
-            .map(|r| display_groups(r, "optional", |k| optional_hex(k.optional))),
-        Grouped("optional", Count, Some("optional")) => query
-            .group_count_field::<Optional>("optional")
-            .map(|r| display_groups(r, "optional", |k| optional_hex(k.optional))),
-        _ => return Err("unsupported projection or aggregate".into()),
+        _ => return super::immediate::blob(query, select),
     }
     .map_err(super::message)
 }

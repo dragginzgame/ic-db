@@ -1,6 +1,7 @@
 //! Independent RPG database for the local Explorer.
 use crate::{Backing, Database, MemoryRuntime, StableKey, console, runtime, transport};
 use ic_db::{Batch, Store};
+use ic_db_cli::fixture_codec::method;
 use rpg_schema::{Character, Grid, RpgStore, Visit};
 use transport::{ConsolePage, SchemaResponse, Status};
 
@@ -56,9 +57,9 @@ pub(super) fn open() -> Database {
 // limits : 64 KiB request and reply.
 #[ic_platform_runtime::query(
     runtime = ic_platform_runtime, name = "rpg_schema",
-    guard = crate::transport::admit::<152>,
-    decode = crate::transport::decode::<_, 152>,
-    encode = crate::transport::encode::<_, 152>,
+    guard = crate::transport::admit::<{ method::RPG_SCHEMA }>,
+    decode = crate::transport::decode::<_, { method::RPG_SCHEMA }>,
+    encode = crate::transport::encode::<_, { method::RPG_SCHEMA }>,
     max_bytes = 65_536, on_error = crate::transport::endpoint_error
 )]
 fn rpg_schema((): ()) -> SchemaResponse {
@@ -78,9 +79,9 @@ fn rpg_schema((): ()) -> SchemaResponse {
 // limits : 64 KiB request and reply.
 #[ic_platform_runtime::query(
     runtime = ic_platform_runtime, name = "rpg_browse",
-    guard = crate::transport::admit::<153>,
-    decode = crate::transport::decode::<_, 153>,
-    encode = crate::transport::encode::<_, 153>,
+    guard = crate::transport::admit::<{ method::RPG_BROWSE }>,
+    decode = crate::transport::decode::<_, { method::RPG_BROWSE }>,
+    encode = crate::transport::encode::<_, { method::RPG_BROWSE }>,
     max_bytes = 65_536, on_error = crate::transport::endpoint_error
 )]
 fn rpg_browse(

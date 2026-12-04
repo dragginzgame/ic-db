@@ -1,3 +1,4 @@
+import { useCursorHistory } from "../useCursorHistory";
 import { useEffect, useState } from "react";
 import type { BrowseCell, BrowsePage, ExplorerHost, TargetStore } from "../api/browse";
 import type { Entity } from "../api/types";
@@ -63,10 +64,10 @@ export function BrowseData({
   fingerprint: string;
   targetStore: TargetStore;
 }) {
-  const [history, setHistory] = useState<(number[] | null)[]>([null]);
+  const history = useCursorHistory<number[]>();
   const [page, setPage] = useState<BrowsePage | null>(null);
   const [error, setError] = useState("");
-  const after = history[history.length - 1];
+  const after = history.cursor;
   useEffect(() => {
     const ctrl = new AbortController();
     setPage(null);
@@ -120,15 +121,15 @@ export function BrowseData({
         <h2>Data</h2>
         <div className="pager">
           <button
-            disabled={history.length === 1}
-            onClick={() => setHistory(history.slice(0, -1))}
+            disabled={history.pageNumber === 1}
+            onClick={history.previous}
           >
             Previous
           </button>
-          <span>Page {history.length}</span>
+          <span>Page {history.pageNumber}</span>
           <button
             disabled={!page?.next}
-            onClick={() => page?.next && setHistory([...history, page.next])}
+            onClick={() => page?.next && history.next(page.next)}
           >
             Next
           </button>

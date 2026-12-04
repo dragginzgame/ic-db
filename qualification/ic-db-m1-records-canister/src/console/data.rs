@@ -4,8 +4,9 @@ use crate::transport::{
     lowercase_hex,
 };
 use ic_db::{BrowseEntity, BrowseFrom, BrowseValue, FieldType, IndexValue, QueryCursor, TypeBody};
+use ic_db_cli::fixture_codec::method;
 
-#[ic_platform_runtime::query(runtime=ic_platform_runtime,name="explorer_data",guard=crate::transport::admit::<156>,decode=crate::transport::decode::<_,156>,encode=crate::transport::encode::<_,156>,max_bytes=65_536,on_error=crate::transport::endpoint_error)]
+#[ic_platform_runtime::query(runtime=ic_platform_runtime,name="explorer_data",guard=crate::transport::admit::<{ method::EXPLORER_DATA }>,decode=crate::transport::decode::<_,{ method::EXPLORER_DATA }>,encode=crate::transport::encode::<_,{ method::EXPLORER_DATA }>,max_bytes=65_536,on_error=crate::transport::endpoint_error)]
 fn explorer_data(req: Request) -> Result<Page, String> {
     if req.rows == 0
         || req.rows > 32
@@ -87,16 +88,22 @@ fn explorer_data(req: Request) -> Result<Page, String> {
 }
 
 fn key(ty: FieldType, text: &str) -> Result<IndexValue<'static>, String> {
-    macro_rules! parse {($($t:ident),*)=>{match ty {
-        $(FieldType::$t => text.parse().map(IndexValue::$t).map_err(|_|"Invalid primary key".to_owned()),)*
-        FieldType::Subaccount => {
-            if text.len()!=64 || !text.is_ascii() {return Err("Invalid subaccount".into());}
-            let mut b=[0;32];
-            for (i,x) in b.iter_mut().enumerate(){*x=u8::from_str_radix(&text[2*i..2*i+2],16).map_err(|_|"Invalid subaccount")?;}
-            Ok(IndexValue::Subaccount(b))
-        }
-        _=>Err("Unsupported primary key".into())
-    }}}
+    if matches!(ty, FieldType::Subaccount) {
+        let bytes = ic_db_cli::decode_hex(text, 32)
+            .and_then(|bytes| bytes.try_into().ok())
+            .ok_or("Invalid subaccount")?;
+
+        return Ok(IndexValue::Subaccount(bytes));
+    }
+
+    macro_rules! parse {
+        ($($t:ident),*) => {
+            match ty {
+                $(FieldType::$t => text.parse().map(IndexValue::$t).map_err(|_| "Invalid primary key".to_owned()),)*
+                _ => Err("Unsupported primary key".into()),
+            }
+        };
+    }
     parse!(
         Int8, Int16, Int32, Int64, Int128, Nat8, Nat16, Nat32, Nat64, Nat128, U256, Principal,
         Account, Ulid

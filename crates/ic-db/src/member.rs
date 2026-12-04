@@ -28,17 +28,21 @@ impl ResolvedField {
             return Err(Error::InvalidQuery);
         }
         if path.contains('.') {
-            let (position, member) = entity.record_member(path).ok_or(Error::InvalidQuery)?;
-            Ok(Self {
-                position,
-                member: Some(member),
-            })
-        } else {
-            entity
-                .field_position(path)
-                .map(Self::direct)
-                .ok_or(Error::InvalidQuery)
+            return Self::resolve_member(entity, path).ok_or(Error::InvalidQuery);
         }
+        entity
+            .field_position(path)
+            .map(Self::direct)
+            .ok_or(Error::InvalidQuery)
+    }
+
+    pub fn resolve_member(entity: &crate::EntitySchema, path: &str) -> Option<Self> {
+        let (position, member) = entity.record_member(path)?;
+
+        Some(Self {
+            position,
+            member: Some(member),
+        })
     }
 
     pub fn leaf(self, entity: &crate::EntitySchema) -> &'static FieldSchema {

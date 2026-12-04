@@ -4,6 +4,7 @@ use super::{
     Action, CallKind, Command, FIXTURE_OUTPUT_BYTES, FixtureCalls, print_schema, print_schema_json,
     print_status,
 };
+use ic_db_cli::fixture_codec::method;
 use ic_db_cli::{
     ConsolePage, DisplayPage, QueryRequest, RetainedPhase, RetainedProgress, RetainedSelection,
     lowercase_hex,
@@ -12,7 +13,7 @@ use ic_host_text::{bordered_table, escape};
 
 async fn count(calls: &mut FixtureCalls<'_>, entity: &str) -> Result<(), String> {
     let count: u64 = calls
-        .fallible(CallKind::Query, "cardinality", 148, entity)
+        .fallible(CallKind::Query, "cardinality", method::CARDINALITY, entity)
         .await?;
     println!("{}", bordered_table(&["count"], &[vec![count.to_string()]]));
     Ok(())
@@ -50,7 +51,9 @@ async fn fetch_schema(
     calls: &mut FixtureCalls<'_>,
     selected: &Option<String>,
 ) -> Result<ic_db_cli::SchemaResponse, String> {
-    calls.framed(CallKind::Query, "schema", 2, selected).await
+    calls
+        .framed(CallKind::Query, "schema", method::SCHEMA, selected)
+        .await
 }
 
 async fn entities(calls: &mut FixtureCalls<'_>, json: bool) -> Result<(), String> {
@@ -89,7 +92,12 @@ async fn migration(calls: &mut FixtureCalls<'_>, wasm: &[u8]) -> Result<(), Stri
     use ic_db_cli::MigrationAction;
     let mut step = async |action: MigrationAction| -> Result<(bool, Vec<Vec<String>>), String> {
         calls
-            .fallible(CallKind::Update, "migration_demo", 142, &action)
+            .fallible(
+                CallKind::Update,
+                "migration_demo",
+                method::MIGRATION_DEMO,
+                &action,
+            )
             .await
     };
     let (_, rows) = step(MigrationAction::Seed).await?;
@@ -156,9 +164,11 @@ pub(super) async fn execute(
         Action::Local(Command::Count { entity }) => count(calls, &entity).await?,
         Action::Local(Command::Schema { entity, json }) => schema(calls, entity, json).await?,
         Action::Local(Command::Entities { json }) => entities(calls, json).await?,
-        Action::Local(Command::Status) => {
-            print_status(calls.framed(CallKind::Query, "inspect", 1, &()).await?)
-        }
+        Action::Local(Command::Status) => print_status(
+            calls
+                .framed(CallKind::Query, "inspect", method::INSPECT, &())
+                .await?,
+        ),
         Action::Query(request) => query(calls, request).await?,
     }
 
@@ -176,7 +186,7 @@ async fn query(calls: &mut FixtureCalls<'_>, request: QueryRequest) -> Result<()
         fetched,
         output_bytes: bytes,
     } = calls
-        .fallible(CallKind::Query, "query", 3, &request)
+        .fallible(CallKind::Query, "query", method::QUERY, &request)
         .await?;
     let count = rows.len();
     println!("\n{}\n{}", request.entity, bordered_table(&columns, &rows));
@@ -196,7 +206,12 @@ async fn aggregate(
     page_size: u32,
 ) -> Result<(), String> {
     let handle = calls
-        .fallible::<Vec<u8>>(CallKind::Update, "aggregate_start", 120, &selection)
+        .fallible::<Vec<u8>>(
+            CallKind::Update,
+            "aggregate_start",
+            method::AGGREGATE_START,
+            &selection,
+        )
         .await?;
     println!("\n{} — {}", selection.entity, selection.select);
     let mut request = ic_db_cli::RetainedResume {
@@ -212,7 +227,12 @@ async fn aggregate(
     // Cleanup also runs after an output/resource refusal. No automatic
     // restart, lost cursor, or client-side aggregation is hidden here.
     let cleanup = calls
-        .fallible::<()>(CallKind::Update, "aggregate_cancel", 122, &request.handle)
+        .fallible::<()>(
+            CallKind::Update,
+            "aggregate_cancel",
+            method::AGGREGATE_CANCEL,
+            &request.handle,
+        )
         .await;
 
     match (run, cleanup) {
@@ -235,7 +255,12 @@ async fn resume(
             input_bytes,
             output_bytes,
         } = calls
-            .fallible(CallKind::Update, "aggregate_resume", 121, request)
+            .fallible(
+                CallKind::Update,
+                "aggregate_resume",
+                method::AGGREGATE_RESUME,
+                request,
+            )
             .await?;
         let label = phase.label();
         println!(

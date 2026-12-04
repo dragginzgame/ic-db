@@ -1,6 +1,7 @@
 //! Full-row pagination for the read-only qualification Explorer.
 use super::{Page, display, hex, message};
 use crate::{open, runtime, schema};
+use ic_db_cli::fixture_codec::method;
 
 macro_rules! cell {
     (text, $v:expr) => {
@@ -36,9 +37,9 @@ macro_rules! cell {
 #[ic_platform_runtime::query(
     runtime = ic_platform_runtime,
     name = "browse",
-    guard = crate::transport::admit::<151>,
-    decode = crate::transport::decode::<_, 151>,
-    encode = crate::transport::encode::<_, 151>,
+    guard = crate::transport::admit::<{ method::BROWSE }>,
+    decode = crate::transport::decode::<_, { method::BROWSE }>,
+    encode = crate::transport::encode::<_, { method::BROWSE }>,
     max_bytes = 65_536,
     on_error = crate::transport::endpoint_error
 )]
