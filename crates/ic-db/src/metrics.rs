@@ -66,13 +66,10 @@ impl std::error::Error for StorageConflict {}
 /// # Errors
 /// Returns a conflict if another recorder has observed operations or was attached.
 pub fn initialize_with_metrics(storage: Rc<MetricsStorage>) -> Result<(), StorageConflict> {
-    STORAGE.with(|slot| {
-        let active = slot.get_or_init(|| Rc::clone(&storage));
-        if Rc::ptr_eq(active, &storage) {
-            Ok(())
-        } else {
-            Err(StorageConflict)
-        }
+    STORAGE.with(|slot| match slot.get() {
+        Some(active) if Rc::ptr_eq(active, &storage) => Ok(()),
+        Some(_) => Err(StorageConflict),
+        None => slot.set(storage).map_err(|_| StorageConflict),
     })
 }
 

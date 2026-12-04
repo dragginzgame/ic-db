@@ -274,17 +274,11 @@ fn read_distinct(
         let mut remaining = bytes;
         for i in set_bit_positions(mask) {
             let field = &entity.fields[i];
-            if field.optional {
-                let (&tag, rest) = remaining.split_first().ok_or(Error::Corrupt)?;
-                remaining = rest;
-
-                match tag {
-                    0 => continue,
-                    1 => {}
-                    _ => return Err(Error::Corrupt),
-                }
-            }
-            crate::key::consume(&mut remaining, field.value)?;
+            let component = crate::ValueSchema {
+                value: field.value,
+                optional: field.optional,
+            };
+            crate::key::consume_component(&mut remaining, component, false, Error::Corrupt)?;
         }
         if !remaining.is_empty()
             || seen

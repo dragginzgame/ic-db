@@ -492,6 +492,28 @@ impl RetainedPhase {
     }
 }
 
+/// Decode up to `max_bytes` complete hexadecimal byte pairs, accepting either case.
+/// An empty string represents an empty byte sequence.
+#[must_use]
+pub fn decode_hex(digits: &str, max_bytes: usize) -> Option<Vec<u8>> {
+    fn nibble(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    }
+    let (pairs, trailing) = digits.as_bytes().as_chunks::<2>();
+    if !trailing.is_empty() || pairs.len() > max_bytes {
+        return None;
+    }
+    pairs
+        .iter()
+        .map(|&[hi, lo]| Some(nibble(hi)? << 4 | nibble(lo)?))
+        .collect()
+}
+
 /// Render bytes using two lowercase hexadecimal digits per byte and the supplied display prefix.
 #[must_use]
 pub fn lowercase_hex(bytes: &[u8], prefix: &str) -> String {

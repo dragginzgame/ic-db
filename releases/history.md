@@ -16,23 +16,23 @@
 
 ### 🔄 Changed
 
-- Query planning uses resolved fields to detect empty ranges, and sorting shares nested-field access with predicate evaluation. [Wasm size and query measurements](../qualification/measurements.md#query-and-schema-inspection-cleanup-after-0423)
+- Query planning uses resolved fields to detect empty ranges, and sorting shares nested-field access with predicate evaluation. [Wasm size and query measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#query-and-schema-inspection-cleanup-after-0423)
 
 ## [0.42.3] - 2026-11-29
 
 ### 🔄 Changed
 
 - Local and shared schema builds use one generator. Existing single-store scripts retain their free `compiled()` accessor. Use `build_schema!(module => function)` to generate store constructors from a custom build-script `main`.
-- Schema admission validates index components in one pass, and timestamp parsing reads milliseconds directly. [Fixture size and query measurements](../qualification/measurements.md#schema-admission-and-timestamp-cleanup-after-0422)
-- Schema generation shares each field’s codec expressions and uses canonical discriminants for unit enums. Query planning shares nested field resolution. [Wasm size and membership query costs](../qualification/measurements.md#field-codec-and-membership-cleanup-after-0422)
+- Schema admission validates index components in one pass, and timestamp parsing reads milliseconds directly. [Fixture size and query measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#schema-admission-and-timestamp-cleanup-after-0422)
+- Schema generation shares each field’s codec expressions and uses canonical discriminants for unit enums. Query planning shares nested field resolution. [Wasm size and membership query costs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#field-codec-and-membership-cleanup-after-0422)
 
 ## [0.42.2] - 2026-11-29
 
 ### 🔄 Changed
 
-- Schema copy reads managed timestamps from the stored source row and uses bounded bulk removal during cancellation and retired-source cleanup. [Size and migration measurements](../qualification/measurements.md#write-and-maintenance-cleanup-after-0421)
+- Schema copy reads managed timestamps from the stored source row and uses bounded bulk removal during cancellation and retired-source cleanup. [Size and migration measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#write-and-maintenance-cleanup-after-0421)
 - Updated both workspaces and the reviewed snapshot to Toko Tooling 0.46.10.
-- Separated group finalization from result ranking and simplified query planning. [Size and query measurements](../qualification/measurements.md#query-and-aggregate-cleanup-after-0421)
+- Separated group finalization from result ranking and simplified query planning. [Size and query measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#query-and-aggregate-cleanup-after-0421)
 
 ## [0.42.1] - 2026-11-29
 
@@ -40,7 +40,7 @@
 
 - Canic-mounted qualification endpoints now use IC Wire 0.34.1.
 - Qualification uses Canic 0.282.0. Its endpoint dependency graph drops the registry copies of IC DB and its macros at 0.40.0.
-- Query execution reads typed operands from the admitted predicate. The records measurement canister shrank by 6,751 bytes. [Matched query costs](../qualification/measurements.md#predicate-admission-after-0420)
+- Query execution reads typed operands from the admitted predicate. The records measurement canister shrank by 6,751 bytes. [Matched query costs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#predicate-admission-after-0420)
 
 ## [0.42.0] - 2026-11-29
 
@@ -50,7 +50,7 @@
 
 ### 🔄 Changed
 
-- The console fixture compiles only the selectors supported by each entity. Its ordinary records Wasm shrank by 119,508 bytes. [Size and query measurements](../qualification/measurements.md#console-selector-cleanup-after-0410)
+- The console fixture compiles only the selectors supported by each entity. Its ordinary records Wasm shrank by 119,508 bytes. [Size and query measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#console-selector-cleanup-after-0410)
 
 ### 📚 Documentation
 
@@ -87,7 +87,7 @@
 ### 🔄 Changed
 
 - Resolve schema index fields once during macro expansion. Qualification now uses Canic 0.278.0 and IC Platform Runtime 0.23.28, and verifies typed IDs and cursor pagination against published IC DB contracts.
-- Remove the standalone qualification query and codec models and consolidate fixture framing and maintenance audits. [Cleanup measurements](../qualification/measurements.md#qualification-cleanup-on-the-0380-worktree)
+- Remove the standalone qualification query and codec models and consolidate fixture framing and maintenance audits. [Cleanup measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#qualification-cleanup-on-the-0380-worktree)
 
 ## [0.38.0] - 2026-11-28
 
@@ -180,7 +180,7 @@
 
 ### ⚡ Performance
 
-- Validating a list-reference entry checks the target directly against its owner. A restricted delete with 32 links spanning 16 targets used 29.4% fewer instructions in the installed fixture. [List-reference measurements](../qualification/measurements.md#list-reference-owner-checks)
+- Validating a list-reference entry checks the target directly against its owner. A restricted delete with 32 links spanning 16 targets used 29.4% fewer instructions in the installed fixture. [List-reference measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#list-reference-owner-checks)
 
 ### 🧪 Testing
 
@@ -194,7 +194,7 @@
 
 ### ⚡ Performance
 
-- Secondary-index scans compare each visited entry with components derived from its validated owner row without parsing those components twice. Reusing index-key buffers across each page brought the installed 23-page listing to 6.6% fewer instructions than 0.32.0. [Listing measurements](../qualification/measurements.md#indexed-scans-of-validated-owners)
+- Secondary-index scans compare each visited entry with components derived from its validated owner row without parsing those components twice. Reusing index-key buffers across each page brought the installed 23-page listing to 6.6% fewer instructions than 0.32.0. [Listing measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#indexed-scans-of-validated-owners)
 
 ### 🧪 Testing
 
@@ -211,7 +211,7 @@
 
 ### ⚡ Performance
 
-- Adopt IC Storage 0.80.6 and compare B-tree search keys directly with stored bytes. The installed 32-key projected lookup used 2.31% fewer instructions for hits and 6.56% fewer for scattered misses. [Bulk-read measurements](../qualification/measurements.md#borrowed-key-comparison-on-storage-0806)
+- Adopt IC Storage 0.80.6 and compare B-tree search keys directly with stored bytes. The installed 32-key projected lookup used 2.31% fewer instructions for hits and 6.56% fewer for scattered misses. [Bulk-read measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#borrowed-key-comparison-on-storage-0806)
 
 ### 🔄 Changed
 
@@ -230,12 +230,12 @@
 
 ### ⚡ Performance
 
-- Primary-key pages use Storage 0.80.3 to check for a continuation without loading the next row’s external value. [Installed pagination measurements](../qualification/measurements.md#primary-page-lookahead-on-storage-0803)
-- Counts and thresholds proven by one exact physical key use a single presence check. [Measured hit and miss costs](../qualification/measurements.md#exact-key-counts-on-storage-0802)
-- Bulk primary-key reads now share B-tree routing through IC Storage 0.80.2. Whole-row and projected results retain caller order, duplicates and missing slots. [Bulk-read measurements](../qualification/measurements.md#bulk-primary-key-reads-on-storage-0802)
-- Fluent reads whose final bounds identify one physical key use a direct Storage lookup. [Exact-key measurements](../qualification/measurements.md#exact-key-fluent-reads-on-storage-0801)
-- Range counts and early thresholds use IC Storage 0.80.1’s bounded key iterator to skip external values. Existing 0.80.0 stores reopen directly. [Installed count measurements](../qualification/measurements.md#key-only-range-counts-on-storage-0801)
-- Cursorless single-result reads and synchronous count plans skip the cursor binding hash. Range scans consume Storage’s owned entry buffers. [Single-result measurements](../qualification/measurements.md#cursorless-single-result-queries-on-storage-0800) · [Count measurements](../qualification/measurements.md#synchronous-count-and-existence-planning-on-storage-0800)
+- Primary-key pages use Storage 0.80.3 to check for a continuation without loading the next row’s external value. [Installed pagination measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#primary-page-lookahead-on-storage-0803)
+- Counts and thresholds proven by one exact physical key use a single presence check. [Measured hit and miss costs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#exact-key-counts-on-storage-0802)
+- Bulk primary-key reads now share B-tree routing through IC Storage 0.80.2. Whole-row and projected results retain caller order, duplicates and missing slots. [Bulk-read measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#bulk-primary-key-reads-on-storage-0802)
+- Fluent reads whose final bounds identify one physical key use a direct Storage lookup. [Exact-key measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#exact-key-fluent-reads-on-storage-0801)
+- Range counts and early thresholds use IC Storage 0.80.1’s bounded key iterator to skip external values. Existing 0.80.0 stores reopen directly. [Installed count measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#key-only-range-counts-on-storage-0801)
+- Cursorless single-result reads and synchronous count plans skip the cursor binding hash. Range scans consume Storage’s owned entry buffers. [Single-result measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#cursorless-single-result-queries-on-storage-0800) · [Count measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#synchronous-count-and-existence-planning-on-storage-0800)
 
 ### 🔄 Changed
 
@@ -246,7 +246,7 @@
 
 ### ⚠️ Breaking
 
-- `get_many` now builds a lookup. Change `db.get_many::<E>(&keys)?` to `db.get_many::<E>(&keys).fetch()?`. To read selected fields, add `.select(|row| (row.id, row.name))` before `.fetch()`. Both forms preserve duplicate keys, missing rows and input order. [PocketIC comparison](../qualification/measurements.md#projected-bulk-primary-key-reads)
+- `get_many` now builds a lookup. Change `db.get_many::<E>(&keys)?` to `db.get_many::<E>(&keys).fetch()?`. To read selected fields, add `.select(|row| (row.id, row.name))` before `.fetch()`. Both forms preserve duplicate keys, missing rows and input order. [PocketIC comparison](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#projected-bulk-primary-key-reads)
 - IC Storage 0.80.0 requires fresh stable backing for its V1 allocation directory and B-tree. To retain existing data, export with the previous release and import into a fresh store.
 
 ### 📦 Dependencies
@@ -265,7 +265,7 @@
 
 ### 🎯 Qualification
 
-- Measured repeated parent-only delete refusals with 1, 32 and 255 surviving children. All nine preserved the stable backing. [Installed costs](../qualification/measurements.md#repeated-parent-only-delete-refusals)
+- Measured repeated parent-only delete refusals with 1, 32 and 255 surviving children. All nine preserved the stable backing. [Installed costs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#repeated-parent-only-delete-refusals)
 
 ## [0.30.2] - 2026-11-24
 
@@ -281,9 +281,9 @@
 
 ### ⚡ Performance
 
-- Batched deletes can verify neighboring secondary-index entries with one traversal. Deleting 31 documents and their parent took 28.48M commit instructions, down from 33.53M for ascending IDs. Interleaved index values fell back to point reads. [Matched costs](../qualification/measurements.md#installed-atomic-delete-costs)
+- Batched deletes can verify neighboring secondary-index entries with one traversal. Deleting 31 documents and their parent took 28.48M commit instructions, down from 33.53M for ascending IDs. Interleaved index values fell back to point reads. [Matched costs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#installed-atomic-delete-costs)
 
-- Batched deletes reuse empty reverse-index searches across nearby keys. Deleting 31 indexed children and their parent took 19.48M commit instructions on PocketIC, down from 21.93M. [Batch costs](../qualification/measurements.md#installed-atomic-delete-costs)
+- Batched deletes reuse empty reverse-index searches across nearby keys. Deleting 31 indexed children and their parent took 19.48M commit instructions on PocketIC, down from 21.93M. [Batch costs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#installed-atomic-delete-costs)
 
 ### 📦 Dependencies
 
@@ -293,23 +293,23 @@
 
 ### 🎯 Qualification
 
-- Packaged the bulk-delete prototype and repeatable tests for the next Storage engine. Deleting 255 indexed children and their parent took 139.24M commit instructions versus 263.34M with individual removals. [Experiment and controls](../qualification/measurements.md#experimental-sorted-bulk-removal)
+- Packaged the bulk-delete prototype and repeatable tests for the next Storage engine. Deleting 255 indexed children and their parent took 139.24M commit instructions versus 263.34M with individual removals. [Experiment and controls](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#experimental-sorted-bulk-removal)
 
-- Qualified atomic deletes with a one-way child-to-parent reference on PocketIC. Deleting 255 children and their parent fetched the parent once and scanned its incoming references once in the experimental 256-delete build. [Batch costs](../qualification/measurements.md#installed-atomic-delete-costs)
+- Qualified atomic deletes with a one-way child-to-parent reference on PocketIC. Deleting 255 children and their parent fetched the parent once and scanned its incoming references once in the experimental 256-delete build. [Batch costs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#installed-atomic-delete-costs)
 
-- Verified newest-first ULID time listings across page breaks within one millisecond, including cursor reuse after database reopen. ID projection and full-row fetch returned the same 21 IDs over three pages each, under 0.45M measured instructions per page including store open. Projection reduced logical output by 36% on this fixture. [Page costs](../qualification/measurements.md#installed-descending-ulid-time-listing)
+- Verified newest-first ULID time listings across page breaks within one millisecond, including cursor reuse after database reopen. ID projection and full-row fetch returned the same 21 IDs over three pages each, under 0.45M measured instructions per page including store open. Projection reduced logical output by 36% on this fixture. [Page costs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#installed-descending-ulid-time-listing)
 
-- Verified that a retained Duration summary resumes across a same-Wasm upgrade and returns the same two groups as a single advance. A grouped sum that overflowed preserved the checkpoint on retry and allowed explicit cancellation. [Per-advance costs](../qualification/measurements.md#installed-grouped-duration-costs)
+- Verified that a retained Duration summary resumes across a same-Wasm upgrade and returns the same two groups as a single advance. A grouped sum that overflowed preserved the checkpoint on retry and allowed explicit cancellation. [Per-advance costs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#installed-grouped-duration-costs)
 
-- Measured grouped Duration summaries on installed Wasm. Opening the records store and summarizing 96 rows used 1.65M instructions. The whole measurement update cost 8.68M cycles. [Installed costs](../qualification/measurements.md#installed-grouped-duration-costs)
+- Measured grouped Duration summaries on installed Wasm. Opening the records store and summarizing 96 rows used 1.65M instructions. The whole measurement update cost 8.68M cycles. [Installed costs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#installed-grouped-duration-costs)
 
 - Checked filtering and ordering of grouped Duration summaries against SQLite, including millisecond ties above the exact integer range of binary64.
 
-- Qualified primary-key upsert when a batch moves a reference to a newly inserted target. A missing target refuses the batch, and reopening preserves the new reference and its deletion restriction. A mounted upsert batch also preserved its returned timestamps on replay after upgrade and refused a conflicting batch with stable bytes intact. [Installed results](../qualification/measurements.md#managed-upsert-across-an-installed-upgrade)
+- Qualified primary-key upsert when a batch moves a reference to a newly inserted target. A missing target refuses the batch, and reopening preserves the new reference and its deletion restriction. A mounted upsert batch also preserved its returned timestamps on replay after upgrade and refused a conflicting batch with stable bytes intact. [Installed results](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#managed-upsert-across-an-installed-upgrade)
 
-- Measured 11 ordinary mounted query calls covering primary and unique lookups, indexed counts, and filtered pages. All stayed below 4M handler instructions at the tested sizes. [Per-query costs](../qualification/measurements.md#ordinary-query-calls-on-the-mounted-host)
+- Measured 11 ordinary mounted query calls covering primary and unique lookups, indexed counts, and filtered pages. All stayed below 4M handler instructions at the tested sizes. [Per-query costs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#ordinary-query-calls-on-the-mounted-host)
 
-- Measured the cost of retained counts interrupted by a write to a different parent. For 96 matches, the index completed in one or two quiet advances depending on the work budget, and the primary scan needed four. All measured primary-scan advances stayed below 10M cycles. Every index advance exceeded 10M cycles, including those below 10M handler instructions. [Write schedules and costs](../qualification/measurements.md#retained-count-under-writes-to-another-parent)
+- Measured the cost of retained counts interrupted by a write to a different parent. For 96 matches, the index completed in one or two quiet advances depending on the work budget, and the primary scan needed four. All measured primary-scan advances stayed below 10M cycles. Every index advance exceeded 10M cycles, including those below 10M handler instructions. [Write schedules and costs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#retained-count-under-writes-to-another-parent)
 
 ## [0.30.1] - 2026-11-24
 
@@ -319,7 +319,7 @@
 
 ### 🎯 Qualification
 
-- Compared retained counts over 415, 96 and zero matches in 511 items. The primary scan used fewer cycles for 415 matches. At 96 matches the parent index saved 37% of cycles in one advance. Splitting it into two advances lowered its peak instructions by 44% and still saved 19% of cycles over the default scan. [Work boundaries and costs](../qualification/measurements.md#retained-count-at-the-end-of-an-index-range)
+- Compared retained counts over 415, 96 and zero matches in 511 items. The primary scan used fewer cycles for 415 matches. At 96 matches the parent index saved 37% of cycles in one advance. Splitting it into two advances lowered its peak instructions by 44% and still saved 19% of cycles over the default scan. [Work boundaries and costs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#retained-count-at-the-end-of-an-index-range)
 
 - Verified that a retained index count preserves its checkpoint when an owner is missing or its indexed field no longer matches, including when the same advance already processed a healthy entry.
 
@@ -331,28 +331,28 @@
 
 ### ⚡ Query execution
 
-- Unordered aggregates skip a primary-key equality check used for row ordering. Filtered counts saved 801–1,973 instructions per call in the comparison fixture. [Measured paths](../qualification/measurements.md#order-admission-for-filtered-counts-0291-worktree)
+- Unordered aggregates skip a primary-key equality check used for row ordering. Filtered counts saved 801–1,973 instructions per call in the comparison fixture. [Measured paths](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#order-admission-for-filtered-counts-0291-worktree)
 
-- Plain fluent `.count()` now reads the maintained entity count directly after admission. It saved 16.5k–17.9k instructions per measured call. [Count comparison](../qualification/measurements.md#unfiltered-fluent-count-admission-0291-worktree)
+- Plain fluent `.count()` now reads the maintained entity count directly after admission. It saved 16.5k–17.9k instructions per measured call. [Count comparison](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#unfiltered-fluent-count-admission-0291-worktree)
 
-- Retained aggregates now finish on the advance that processes the last candidate, including a full chunk. A 128-row count at work 128 used one advance and 9.47M advance cycles, down from two and 17.52M. [Matched costs](../qualification/measurements.md#completing-a-full-final-retained-chunk-0291-worktree)
+- Retained aggregates now finish on the advance that processes the last candidate, including a full chunk. A 128-row count at work 128 used one advance and 9.47M advance cycles, down from two and 17.52M. [Matched costs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#completing-a-full-final-retained-chunk-0291-worktree)
 
-- Shared aggregate planning and group admission across entity types. Enabling retained counts on a second entity now adds 5,984 Wasm bytes in the matched fixture, down from 7,369. The complete mixed host shrank by 5,519 bytes. [Before and after](../qualification/measurements.md#sharing-aggregate-admission-across-entities)
+- Shared aggregate planning and group admission across entity types. Enabling retained counts on a second entity now adds 5,984 Wasm bytes in the matched fixture, down from 7,369. The complete mixed host shrank by 5,519 bytes. [Before and after](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#sharing-aggregate-admission-across-entities)
 
 ### 🎯 Qualification
 
 - Updated the mounted qualification host to Canic 0.266.2. Its endpoints use Wire 0.29.0 and the driver uses Wire 0.30.0.
 
-- Set the matched Wasm growth budget to 8 KiB per added entity. On a 128-row retained count, increasing the advance budget from 16 to 128 reduced cycles by 76% and raised peak instructions per update from 1.17M to 2.39M. [Retained count results](../qualification/measurements.md#retained-count-at-the-default-query-work-budget-0291-worktree)
+- Set the matched Wasm growth budget to 8 KiB per added entity. On a 128-row retained count, increasing the advance budget from 16 to 128 reduced cycles by 76% and raised peak instructions per update from 1.17M to 2.39M. [Retained count results](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#retained-count-at-the-default-query-work-budget-0291-worktree)
 
-- Measured whole-host Wasm and install/upgrade cycles for the records fixture with and without the mounted multi-entity workload. The workload added 127,641 bytes and raised the cycle cost of a warm indexed replacement through the shared records endpoint by 1.79%. A controlled build attributed 41,914 bytes to the retained-count handler and its dependencies. Enabling the same operations on a second, identically shaped entity added 7,369 bytes. [Installed host comparison](../qualification/measurements.md#installed-multi-entity-host-footprint-0291-worktree)
-- Checked complete ID-ordered listings against SQLite with narrow and wider indexes. For the sparse project, the wider layout needed 17 calls versus 7 with the narrow index. [Listing measurements](../qualification/measurements.md#id-ordered-listings-with-a-wider-index-0291-worktree)
-- Verified indexed existence with an unindexed amount filter before and after upgrade. A match on candidate 64 succeeded at a budget of 64, and checking absence in a 415-row category required all 415 candidates. Adding a compound index let all three probes finish within one candidate and raised seed insert instructions by 21.4%. [Existence measurements](../qualification/measurements.md#indexed-existence-with-a-residual-equality-0291-worktree)
-- Qualified ordinary fluent counts at the default 128-candidate boundary and measured their cost alongside explicit owner validation and frozen IcyDB. A mounted retained count finished 415 matches in four bounded advances. A write for another parent invalidated an unfinished count on the same entity. [Count results](../qualification/measurements.md#ordinary-fluent-counts-and-the-default-work-budget)
-- Rechecked 4,680 query outcomes against frozen IcyDB and isolated experimental schema builds after a growth fixture interfered with the baseline build. Per-query instruction counts matched the 0.28.1 run on both engines. [Current comparison](../qualification/measurements.md#query-matrix-on-the-0291-worktree)
-- Verified that a filtered listing resumes after an atomic batch deletes its cursor row and changes which items qualify on either side of the cursor. A second case verifies which IDs repeat or are missed when a score used for ordering changes between pages. [Mounted continuation results](../qualification/measurements.md#live-listing-after-the-cursor-row-is-deleted)
-- Measured 12 indexed score updates in batches of 1, 4 and 12 on the mounted Canic host. One batch used 83% fewer cycles than twelve calls and 6.9 times the peak handler instructions. A bad reference in the final batch preserved earlier commits, and retrying that batch completed the writes. [Batch measurements](../qualification/measurements.md#mounted-indexed-updates-by-batch-size)
-- Verified that expired-job cleanup resumes across a canister upgrade after new jobs reuse the freed slots. The running count completed and both new handles remained usable. [Mounted cleanup results](../qualification/measurements.md#mounted-grouped-count-under-interleaved-writes)
+- Measured whole-host Wasm and install/upgrade cycles for the records fixture with and without the mounted multi-entity workload. The workload added 127,641 bytes and raised the cycle cost of a warm indexed replacement through the shared records endpoint by 1.79%. A controlled build attributed 41,914 bytes to the retained-count handler and its dependencies. Enabling the same operations on a second, identically shaped entity added 7,369 bytes. [Installed host comparison](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#installed-multi-entity-host-footprint-0291-worktree)
+- Checked complete ID-ordered listings against SQLite with narrow and wider indexes. For the sparse project, the wider layout needed 17 calls versus 7 with the narrow index. [Listing measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#id-ordered-listings-with-a-wider-index-0291-worktree)
+- Verified indexed existence with an unindexed amount filter before and after upgrade. A match on candidate 64 succeeded at a budget of 64, and checking absence in a 415-row category required all 415 candidates. Adding a compound index let all three probes finish within one candidate and raised seed insert instructions by 21.4%. [Existence measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#indexed-existence-with-a-residual-equality-0291-worktree)
+- Qualified ordinary fluent counts at the default 128-candidate boundary and measured their cost alongside explicit owner validation and frozen IcyDB. A mounted retained count finished 415 matches in four bounded advances. A write for another parent invalidated an unfinished count on the same entity. [Count results](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#ordinary-fluent-counts-and-the-default-work-budget)
+- Rechecked 4,680 query outcomes against frozen IcyDB and isolated experimental schema builds after a growth fixture interfered with the baseline build. Per-query instruction counts matched the 0.28.1 run on both engines. [Current comparison](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#query-matrix-on-the-0291-worktree)
+- Verified that a filtered listing resumes after an atomic batch deletes its cursor row and changes which items qualify on either side of the cursor. A second case verifies which IDs repeat or are missed when a score used for ordering changes between pages. [Mounted continuation results](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#live-listing-after-the-cursor-row-is-deleted)
+- Measured 12 indexed score updates in batches of 1, 4 and 12 on the mounted Canic host. One batch used 83% fewer cycles than twelve calls and 6.9 times the peak handler instructions. A bad reference in the final batch preserved earlier commits, and retrying that batch completed the writes. [Batch measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#mounted-indexed-updates-by-batch-size)
+- Verified that expired-job cleanup resumes across a canister upgrade after new jobs reuse the freed slots. The running count completed and both new handles remained usable. [Mounted cleanup results](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#mounted-grouped-count-under-interleaved-writes)
 
 ## [0.29.0] - 2026-11-23
 
@@ -380,16 +380,16 @@
 
 ### ⚡ Retained aggregates
 
-- Expiry cleanup now releases up to 16 jobs with one directory write. The full near-limit PocketIC sweep fell from 30.49M to 8.13M cycles. The new job layout requires a fresh job allocation and incarnation. Finish or retire existing jobs with the previous executable before switching. [Matched measurements](../qualification/measurements.md#fixed-slot-job-cleanup)
+- Expiry cleanup now releases up to 16 jobs with one directory write. The full near-limit PocketIC sweep fell from 30.49M to 8.13M cycles. The new job layout requires a fresh job allocation and incarnation. Finish or retire existing jobs with the previous executable before switching. [Matched measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#fixed-slot-job-cleanup)
 
 ### 🎯 Qualification
 
-- Qualified grouped counts under interleaved writes and retries after missing replies. A caller recovered its checkpoint across an upgrade and retrieved completed counts until expiry. Delayed retries and cancellations left the replacement job intact after slot reuse. [Completion and retry costs](../qualification/measurements.md#mounted-grouped-count-under-interleaved-writes)
-- Qualified bounded expiry cleanup on a full 16-job store. Five expired jobs were removed while a live count continued. A map-only probe traced the previous layout’s extra writes to repeated serialization of surviving job frames. [Mounted cleanup](../qualification/measurements.md#mounted-grouped-count-under-interleaved-writes) · [Near-limit costs](../qualification/measurements.md#near-limit-job-cleanup-on-storage-0788)
-- Measured conditional fluent listings that build the query in branches and fetch once. The 32-entity fixture saved 11,944 Wasm bytes using the existing API. [Size and execution costs](../qualification/measurements.md#conditional-listings-with-a-shared-fetch)
-- Compared 1, 8 and 32 entities on both engines. With eight indexed listing shapes, IC DB added 5,818 Wasm bytes per entity from 8 to 32, against 9,695 for frozen IcyDB. [Matched entity-growth receipt](../qualification/measurements.md#matched-per-entity-wasm-growth)
-- Qualified returning one timestamped row from a two-row atomic update. It saved 73,935 handler instructions and 73,793 cycles against reading the row back in the same call. [Mounted batch comparison](../qualification/measurements.md#returning-one-managed-row-from-a-mounted-batch)
-- Refreshed the [frozen IcyDB query comparison](../qualification/measurements.md#query-matrix-on-0281) and measured the costs of a compound range index for selective grouped reads, inserts, and [read-modify-replace updates](../qualification/measurements.md#replacing-a-row-with-a-compound-range-index).
+- Qualified grouped counts under interleaved writes and retries after missing replies. A caller recovered its checkpoint across an upgrade and retrieved completed counts until expiry. Delayed retries and cancellations left the replacement job intact after slot reuse. [Completion and retry costs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#mounted-grouped-count-under-interleaved-writes)
+- Qualified bounded expiry cleanup on a full 16-job store. Five expired jobs were removed while a live count continued. A map-only probe traced the previous layout’s extra writes to repeated serialization of surviving job frames. [Mounted cleanup](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#mounted-grouped-count-under-interleaved-writes) · [Near-limit costs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#near-limit-job-cleanup-on-storage-0788)
+- Measured conditional fluent listings that build the query in branches and fetch once. The 32-entity fixture saved 11,944 Wasm bytes using the existing API. [Size and execution costs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#conditional-listings-with-a-shared-fetch)
+- Compared 1, 8 and 32 entities on both engines. With eight indexed listing shapes, IC DB added 5,818 Wasm bytes per entity from 8 to 32, against 9,695 for frozen IcyDB. [Matched entity-growth receipt](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#matched-per-entity-wasm-growth)
+- Qualified returning one timestamped row from a two-row atomic update. It saved 73,935 handler instructions and 73,793 cycles against reading the row back in the same call. [Mounted batch comparison](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#returning-one-managed-row-from-a-mounted-batch)
+- Refreshed the [frozen IcyDB query comparison](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#query-matrix-on-0281) and measured the costs of a compound range index for selective grouped reads, inserts, and [read-modify-replace updates](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#replacing-a-row-with-a-compound-range-index).
 
 ## [0.28.1] - 2026-11-23
 
@@ -399,11 +399,11 @@
 
 ### 🧪 Qualification
 
-- Extended installed Wasm growth qualification to isolate direct operations, one fluent shape and eight shapes at 1, 8 and 32 entities. At 32 entities, dispatch and typed fetch wrappers account for 98.2% of the increase from one to eight shapes. [Per-entity comparison and attribution](../qualification/measurements.md#reachable-queries-per-entity-on-0280)
+- Extended installed Wasm growth qualification to isolate direct operations, one fluent shape and eight shapes at 1, 8 and 32 entities. At 32 entities, dispatch and typed fetch wrappers account for 98.2% of the increase from one to eight shapes. [Per-entity comparison and attribution](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#reachable-queries-per-entity-on-0280)
 
-- Qualified automatic index selection and optional cursors in the Canic-mounted listing across a write and an upgrade. The smaller parent examined 15 of 128 items after the move. [PocketIC comparison](../qualification/measurements.md#automatic-index-selection-in-the-mounted-listing-0280)
-- The mounted listing now selects IDs directly on both sides of a schema migration. All 16 listing observations matched the entity-fetch control. [Projection costs](../qualification/measurements.md#id-projection-in-the-mounted-listing-0280)
-- Measured retained count budgets on the mounted host. Processing 16 candidates per update counted 128 items in nine updates and used 85.9% fewer cycles than processing two per update. A subsequent item move invalidated the unfinished count and preserved the completed result for retry. [Count budget comparison](../qualification/measurements.md#retained-count-update-budgets-in-the-mounted-host-0280)
+- Qualified automatic index selection and optional cursors in the Canic-mounted listing across a write and an upgrade. The smaller parent examined 15 of 128 items after the move. [PocketIC comparison](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#automatic-index-selection-in-the-mounted-listing-0280)
+- The mounted listing now selects IDs directly on both sides of a schema migration. All 16 listing observations matched the entity-fetch control. [Projection costs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#id-projection-in-the-mounted-listing-0280)
+- Measured retained count budgets on the mounted host. Processing 16 candidates per update counted 128 items in nine updates and used 85.9% fewer cycles than processing two per update. A subsequent item move invalidated the unfinished count and preserved the completed result for retry. [Count budget comparison](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#retained-count-update-budgets-in-the-mounted-host-0280)
 
 ## [0.28.0] - 2026-11-23
 
@@ -415,7 +415,7 @@
 
 - Hard cut to compiled schema v1. Every store gets a new fingerprint, including scalar-only schemas. Opening 0.27.8 backing returns `IncompatibleSchema` before reading rows, and pre-cut cursors refuse. Export data with the old executable before switching if it must be retained.
 - Typed operations reuse the exact immutable entity descriptor already admitted by the store. Independently supplied descriptors still undergo structural and transitive named-type checks.
-- Schema admission checks recursive dependencies between records and enums. Scalar wrappers and collections provide base cases directly, reducing [cold schema construction](../qualification/measurements.md#cold-schema-construction-on-compiled-schema-v1) on the 64-payload fixture by 44%. A checked Text type requiring nonblank content now refuses a zero-byte or zero-character limit.
+- Schema admission checks recursive dependencies between records and enums. Scalar wrappers and collections provide base cases directly, reducing [cold schema construction](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#cold-schema-construction-on-compiled-schema-v1) on the 64-payload fixture by 44%. A checked Text type requiring nonblank content now refuses a zero-byte or zero-character limit.
 - Cloning a compiled schema shares its entity roster and named definitions. Opening an allocation still checks its current durable manifest.
 
 ## [0.27.8] - 2026-11-23
@@ -438,7 +438,7 @@
 
 - Synchronous aggregates now finish when their final candidate uses the last unit of work. If another candidate remains, the query returns `Limit` without exposing a partial sum, count or group.
 - Bounded sorting and collected DISTINCT also accept an exact fit, up to 512 examined candidates. A complete sort still refuses larger input with `limit(1)`.
-- Indexed queries now assemble the owner lookup key in one allocation and check the row identity once. [PocketIC comparison](../qualification/measurements.md#indexed-owner-lookup-in-the-0277-worktree)
+- Indexed queries now assemble the owner lookup key in one allocation and check the row identity once. [PocketIC comparison](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#indexed-owner-lookup-in-the-0277-worktree)
 
 ## [0.27.6] - 2026-11-23
 
@@ -453,7 +453,7 @@
 
 ### 🎯 Qualification
 
-- A migration copying 4 KiB rows across a canister upgrade now has a [recovery check](../qualification/measurements.md#byte-limited-migration-recovery-0276-worktree) for a byte-limited checkpoint, a refused retry and an interrupted write. The same fixture measures stable memory through a second migration and verifies every row and index entry after each cleanup.
+- A migration copying 4 KiB rows across a canister upgrade now has a [recovery check](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#byte-limited-migration-recovery-0276-worktree) for a byte-limited checkpoint, a refused retry and an interrupted write. The same fixture measures stable memory through a second migration and verifies every row and index entry after each cleanup.
 - The bounded fluent-query milestone now has a [closeout matrix](../docs/design/ic-db-system-design.md#m2-bounded-query-closeout) covering projection, ordering, DISTINCT, grouping and retained jobs, with measured sort limits and per-entity Wasm growth.
 
 ### 🛠️ Tooling
@@ -585,15 +585,15 @@
 - On installed Wasm, a three-row page ordered by unique Decimal descending
   and ID ascending examined three rows, down from 28 on 0.26.11. The cursor
   resumed after upgrade and the full listing matched SQLite.
-  [Instructions and Wasm size](../qualification/measurements.md#unique-index-ordering-before-02612)
+  [Instructions and Wasm size](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#unique-index-ordering-before-02612)
 - With equal entry-ID bounds, the first 20 score-ordered documents took
   82.3% fewer instructions on the listing fixture. Requiring publication
   made the same page 94.8% more expensive. Both listings could resume in
-  five-candidate steps. [Matched listing costs](../qualification/measurements.md#equal-inclusive-bounds-on-ordered-listings)
+  five-candidate steps. [Matched listing costs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#equal-inclusive-bounds-on-ordered-listings)
 - Adding a publication-aware index alongside the score index reduced the
   published listing from 80 owner reads to 20 and kept both listings pageable.
   A publication toggle cost 39.5% more on this fixture.
-  [Index and write-cost comparison](../qualification/measurements.md#index-choice-for-equal-bound-listings)
+  [Index and write-cost comparison](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#index-choice-for-equal-bound-listings)
 
 ## [0.26.11] - 2026-11-21
 
@@ -629,7 +629,7 @@
 - Compared installed Wasm against 0.26.10. With a fixed category and five
   candidate IDs, first-match existence used 17.1% more instructions for an
   early hit and 33.8% fewer for a late hit. Counting two empty indexed titles
-  among eight used 68.8% fewer instructions. [Matched costs](../qualification/measurements.md#filter-costs-before-02611)
+  among eight used 68.8% fewer instructions. [Matched costs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#filter-costs-before-02611)
 - Verified live pagination of indexed empty text across a database reopen.
   A page ending on a filtered-out row can resume after that row leaves the index
   range. Rows entering ahead of the cursor remain visible to the resumed query.
@@ -640,7 +640,7 @@
   A retained query examining seven rows per step returned the same ranked
   groups as the single-call query, including the tie at the cutoff.
 - Verified on installed Wasm that a grouped distinct-count ranking resumed
-  after a same-version canister upgrade and matched SQLite. [Measurements](../qualification/measurements.md#sqlite-reference-checks)
+  after a same-version canister upgrade and matched SQLite. [Measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#sqlite-reference-checks)
 
 ## [0.26.10] - 2026-11-21
 
@@ -673,7 +673,7 @@
 - Repeated the installed-Wasm query matrix against v0.26.9 and frozen IcyDB.
   The planner changes added 941 bytes to the query host. Across 2,340 IC DB
   executions, the largest measured instruction increase was 0.0412%.
-  [Results](../qualification/measurements.md#planner-checkpoint-after-0269)
+  [Results](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#planner-checkpoint-after-0269)
 - `make m2-ranked-listing` checks a filtered project listing against SQLite on
   installed Wasm. It covers automatic index selection, sparse continuation
   pages, timestamp ties and the work boundary for a globally ordered top two.
@@ -1498,12 +1498,12 @@ db query Entry --category 1 --order-by amount:desc --select category --distinct
   It compares total listing instructions and the most expensive page at
   work budgets of 1, 8 and 32 candidates. This application listing defaults to
   eight and can resume a cursor issued with a one-candidate budget.
-  [Workload and measurements](../qualification/measurements.md#skewed-application-workload-02310)
+  [Workload and measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#skewed-application-workload-02310)
 - Added a complete two-row listing comparison against frozen IcyDB. After upgrade
   and startup, IC DB used 14.57M handler instructions and IcyDB used 30.18M
   to return the same ten tuples across six calls. A second run changes category
   membership on both sides of the last returned ID and checks the remaining
-  pages after upgrade against a fresh traversal. [Comparison](../qualification/measurements.md#matched-complete-keyset-listing-02310)
+  pages after upgrade against a fresh traversal. [Comparison](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#matched-complete-keyset-listing-02310)
 
 ## [0.23.9] - 2026-11-18
 
@@ -1586,12 +1586,12 @@ db query Document --bool published false --text title starts-with First --select
 
 - Indexed existence used 37–60% fewer handler instructions than frozen IcyDB’s
   maintained-count lookup across 36 matched PocketIC cases.
-  [Existence comparison](../qualification/measurements.md#indexed-existence-0237)
+  [Existence comparison](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#indexed-existence-0237)
 - Updated Canic to 0.223.1 and removed the Wire 0.24 compatibility dependency.
   All maintained qualification callers use IC Wire 0.25.0.
 - Measured an indexed page, an identical replacement and a retained-count
   advance across upgrade. The count advance used 14.6% more handler instructions
-  and 1.6% more cycles at the same checkpoint. [Opening costs](../qualification/measurements.md#opening-costs-through-the-canic-mount-0237)
+  and 1.6% more cycles at the same checkpoint. [Opening costs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#opening-costs-through-the-canic-mount-0237)
 
 ## [0.23.6] - 2026-11-18
 
@@ -1623,10 +1623,10 @@ db query Document --bool published false --text title starts-with First --select
 - Fluent `.count()` counts primary keys directly for an exact key or an interval
   defined by literal comparisons. The scan work limit still applies.
   A 511-row range used 47.1% fewer instructions than `.count_validated()`
-  on the measured fixture, including opening. [Count comparison](../qualification/measurements.md#primary-key-range-count-costs-0235)
+  on the measured fixture, including opening. [Count comparison](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#primary-key-range-count-costs-0235)
 - Qualified automatic and hinted ordered listings against SQLite and PocketIC,
   including tied keys, empty pages and retries at the output-byte limit.
-  [Listing comparison](../qualification/measurements.md#filtered-ordered-listing-with-automatic-index-selection-0235)
+  [Listing comparison](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#filtered-ordered-listing-with-automatic-index-selection-0235)
 - Qualification fixtures and their CLI use IC Wire 0.25.0. The pinned Canic
   inspection client uses Wire 0.24.6 for Canic’s public protocol types.
   The native SQLite reference uses rusqlite 0.43.0. Both workspace locks select IC Storage 0.78.2.
@@ -2126,7 +2126,7 @@ Each invocation uses a fresh temporary canister; it does not access deployed dat
   pairs, upgrade recovery and completed-result pagination. Verify that output
   limits and checkpoint exhaustion preserve progress. Blob winners also survive
   upgrade and output-budget refusal/retry. See the
-  [variable-sized value witness](../qualification/measurements.md#retained-variable-sized-values-0210).
+  [variable-sized value witness](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#retained-variable-sized-values-0210).
 
 The existing local fixture demonstrates optional-text aggregation:
 
@@ -2215,7 +2215,7 @@ query Document --select entry_id,min:note --group-min ''
   tuples and safely refuses the next. Fill all 16 slots near that bound and
   qualify invalidation, cancellation, bounded/full expiry cleanup, rollback and
   stale-handle refusal after reuse, with measured instructions and cycles. See the
-  [qualification receipt](../qualification/measurements.md#retained-aggregate-envelope-020).
+  [qualification receipt](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#retained-aggregate-envelope-020).
 - Clarify the preferred next design slice: explicit-target application inspection
   through Canic, followed by a typed application listing. Specify bounded metadata,
   maintenance/refusal reporting, unavailable remote cycle charges and unknown
@@ -2290,7 +2290,7 @@ Each command uses a fresh temporary fixture, not a deployed database.
   prepared command launcher owns the server. `make m0-setup` prepares that external
   bootstrap, existing Make probes use it, and standalone `db` still launches
   normally. Missing endpoints never trigger driver-side binary discovery or
-  downloads. [Ownership and checks](../qualification/measurements.md#external-simulator-ownership-019).
+  downloads. [Ownership and checks](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#external-simulator-ownership-019).
   Lint native callers/schema builds on the host and all fixture libraries on
   Wasm, where Platform's IC system calls are available; retain feature-specific
   Wasm checks and the full release behavior gate.
@@ -2299,12 +2299,12 @@ Each command uses a fresh temporary fixture, not a deployed database.
   durable codecs are unchanged; the new raw memory/cycle functions are not used
   by IC DB. Check identity keys and installed endpoint/callback rollback.
   Older supplier-owned selections remain explicitly documented in the
-  [refresh receipt](../qualification/measurements.md#platform-patch-refresh-019).
+  [refresh receipt](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#platform-patch-refresh-019).
 - Exercise all 16 retained aggregate slots together across four query shapes,
   two source entities and three upgrades. Check selective invalidation, stable
   completed results, capacity refusal, stale-handle protection after slot reuse
   and bounded expiry cleanup. Reuse existing host controls; no engine, scheduler
-  or stored-format change. [Receipt](../qualification/measurements.md#shared-retained-job-capacity-019).
+  or stored-format change. [Receipt](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#shared-retained-job-capacity-019).
 - Adopt Toko Tooling 0.44.9 through its published installer in both workspace
   selections. Its executable payload is unchanged; the baseline clarifies named
   supplier adoption scope and frozen comparison exceptions.
@@ -2318,13 +2318,13 @@ Each command uses a fresh temporary fixture, not a deployed database.
   maintenance probes pass. Schema syntax and durable encodings are unchanged.
   Storage and frozen IcyDB retain their older raw-import dependency; Canic's
   separate integration is not upgraded by this change.
-  [Receipt](../qualification/measurements.md#platform-adoption-019).
+  [Receipt](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#platform-adoption-019).
 - Qualify and move the typed database adapter into Canic. Its focused `db-test`
   checks actual-caller authorization, bounded pages/cursors, atomic refusal,
   five upgrades, maintenance/cancellation and reply-encoding rollback. Retire
   IC DB's temporary adapter patch/runner; Canic owns the sole implementation.
   The IC DB engine and durable format are unchanged; remote CLI access remains
-  pending. [Receipt](../qualification/measurements.md#canic-typed-application-integration-019).
+  pending. [Receipt](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#canic-typed-application-integration-019).
 
 ```sh
 make -C ../canic db-test
@@ -2338,7 +2338,7 @@ make -C ../canic db-test
   IC rollback probes qualify the narrow candidate. Opt-in schema declarations,
   broader type/fan-out coverage and bounded publication validation remain before
   product adoption. This candidate is now parked while application integration
-  and engine maturity take priority; see the [receipt](../qualification/measurements.md#maintained-prefix-count-candidate-019).
+  and engine maturity take priority; see the [receipt](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#maintained-prefix-count-candidate-019).
 
 ```sh
 make m2-prefix-candidate
@@ -2379,15 +2379,15 @@ make m4-lifecycle
   growth refusal/retry, retained-job invalidation and copy/cutover/recovery. The
   final matched host adds 967 Wasm bytes, with about 0.11% extra instructions on
   the sampled read/modify/replace journey; whole-entity count remains 574,791
-  instructions at 512 rows. See the [adoption receipt](../qualification/measurements.md#maintained-count-adoption-019).
+  instructions at 512 rows. See the [adoption receipt](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#maintained-count-adoption-019).
 - Add isolated `make m2-count-profile` to separate opening, raw traversal,
   owner-row fetches and validated counting. Owner fetches dominate the sampled
   indexed-count increment; caching opening does not fix its scaling. Record the
-  [decomposition](../qualification/measurements.md#count-cost-decomposition-019),
+  [decomposition](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#count-cost-decomposition-019),
   preserving the existing integrity contract and original comparison artifacts.
 - Add `make m2-count-comparison` at 32/128/256/512 rows. Compare maintained
   whole-entity counts and scanned category counts with legacy's metadata path.
-  Preserve the initial [scan tradeoff](../qualification/measurements.md#exact-count-scaling-019)
+  Preserve the initial [scan tradeoff](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#exact-count-scaling-019)
   separately from the adopted metadata results. Check backing and exact results
   across upgrades. Correct the earlier grouped receipt's access-path
   description: IC DB used its unordered primary scan, not automatic index selection.
@@ -2398,7 +2398,7 @@ make m4-lifecycle
   Decimal sum conversion belongs to the benchmark adapter; product code and
   frozen IcyDB remain unchanged. Four-group queries use 74.0–76.0% fewer
   instructions in this fixture; see the
-  [comparison receipt](../qualification/measurements.md#matched-grouped-aggregates-019).
+  [comparison receipt](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#matched-grouped-aggregates-019).
 - Correct stale private-release wording in `make help` and the design's 0.18
   release status.
 
@@ -2508,7 +2508,7 @@ db query DecimalRow --order-by maybe:desc --select maybe --distinct
   benchmark recovers 913–1,073 instructions on affected ordered reads for 21
   additional shared Wasm/code bytes. Recent query capabilities add about 2.2 KB
   overall while per-entity growth remains about 4.30 KB; see the
-  [measured costs and remaining tradeoffs](../qualification/measurements.md#expanded-sorting-costs-and-direction-admission-018).
+  [measured costs and remaining tradeoffs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#expanded-sorting-costs-and-direction-admission-018).
 - Share projection decoding by output record type. The matched eight-entity
   projection build loses 3,688 raw / 3,686 code bytes; projected growth falls
   from 5.14 KB to 4.61 KB per entity. Eight-entity projected calls improve;

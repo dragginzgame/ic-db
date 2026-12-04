@@ -42,6 +42,7 @@ pub struct RetainedGroups<'a, E, M: Memory, T, I = ()> {
     query: Query<'a, E, M>,
     input: I,
     plan: GroupPlan<'a, E, M, I>,
+    page: Option<PageRequest<'a>>,
     decode: fn(&[u8], Completed) -> Result<T, Error>,
 }
 
@@ -114,6 +115,7 @@ impl<'a, E: Entity, M: Memory> RetainedQuery<'a, E, M> {
         RetainedGroups {
             query: self.query,
             input,
+            page: None,
             plan,
             decode,
         }
@@ -294,7 +296,7 @@ impl<'a, E: Entity, M: Memory, T, I> RetainedGroups<'a, E, M, T, I> {
     /// Set the maximum completed results per response (1–32). Supply the returned cursor for the next page.
     /// Page size may change across resumes. A cursor requires a completed job.
     pub fn page(mut self, size: usize, after: Option<&'a GroupCursor>) -> Self {
-        self.query.request.groups.page = Some(PageRequest { size, after });
+        self.page = Some(PageRequest { size, after });
         self
     }
     /// Create a job at the current entity revision, with a fixed expiry.
@@ -307,7 +309,9 @@ impl<'a, E: Entity, M: Memory, T, I> RetainedGroups<'a, E, M, T, I> {
         expires: Timestamp,
     ) -> Result<JobHandle, Error> {
         observe!(start, {
-            self.query.request.groups.admit_start_page()?;
+            if self.page.is_some() {
+                return Err(Error::InvalidQuery);
+            }
             let job = (self.plan)(&self.query, self.input)?;
             self.query.start_group_job(jobs, now, expires, job)
         })
@@ -324,10 +328,16 @@ impl<'a, E: Entity, M: Memory, T, I> RetainedGroups<'a, E, M, T, I> {
         now: Timestamp,
     ) -> Result<JobStep<GroupPage<T>>, Error> {
         observe!(resume, {
+            if self
+                .page
+                .is_some_and(|page| !(1..=super::super::MAX_GROUPS).contains(&page.size))
+            {
+                return Err(Error::Limit);
+            }
             let point = ResumePoint { sequence, now };
             let job = (self.plan)(&self.query, self.input)?;
             self.query
-                .resume_groups(jobs, handle, point, job, self.decode)
+                .resume_groups(jobs, handle, point, job, self.page, self.decode)
         })
     }
 }

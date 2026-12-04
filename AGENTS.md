@@ -21,8 +21,7 @@ This overlay owns local authority, product boundaries and qualification choices.
 - Read the opening status and affected sections of the
   [system design](docs/design/ic-db-system-design.md), not its entire historical
   evidence inventory on every task. Its delivery section owns implemented scope,
-  remaining milestone gates and current qualification limits. M1 implementation
-  was authorized after its M0 prerequisites; this is no longer design-only work.
+  remaining milestone gates and current qualification limits.
 - Build a multipurpose IC database. Toko is a tier-2 compatibility target, not
   the architecture, feature ceiling or milestone dependency. Authorized read-only
   research uses recorded GitHub revisions; do not restore its obsolete checkout.
@@ -43,20 +42,20 @@ This overlay owns local authority, product boundaries and qualification choices.
 - Retain broad bounded fluent queries, schema types, reference integrity and
   constrained resumable aggregation. SQL, joins and window functions are excluded.
   Ordinary result mapping uses Rust iterators, not engine callback hooks.
-- IC DB owns its durable codec and Serde values. Canic adapters own endpoint framing,
-  transport DTOs and inspection. Keep Canic and Wire out of all published IC DB crates, including the CLI. Version durable changes; unsupported
-  formats refuse intact until a supported transition exists.
-- IC Storage owns allocation/collections. Qualification borrows PocketIC's
-  original async client through Testkit's default-feature-free export; a prepared
-  command-scoped launcher owns the server.
-  Keep setup explicit and attempt instance deletion explicitly; no replacement
-  lifecycle framework belongs in IC DB. The released `ic-testkit-server` launcher remains
-  an external bootstrap tool, independent of the lightweight Testkit library;
-  retain per-attempt diagnostics and its explicit one-hour command bound.
-  Canic's adapter owns endpoints, guards and composition; applications own
-  authorization. Standalone qualification uses Platform hooks and the CLI fixture codec. Wire belongs at Canic mounts and their clients.
-- Canic owns remote application inspection, caller identity, transport and endpoint
-  qualification. IC DB owns the local fixture console and database semantics.
+- IC DB owns database semantics, durable codecs, Serde values, compiled schema inspection
+  and the local fixture console. IC Storage owns named stable-memory allocations and
+  collections. Version durable changes and reject unsupported formats intact at open.
+  Before 1.0, hard-cut superseded formats. Keep historical
+  readers and automatic format promotion out of ordinary operations.
+- Canic adapters own remote inspection, endpoint framing, transport DTOs, caller identity,
+  guards, composition and endpoint qualification. Applications own authorization. Keep Canic and Wire out of
+  all published IC DB crates, including the CLI. Standalone qualification uses Platform
+  hooks and the CLI fixture codec. Wire belongs at Canic mounts and their clients.
+- Qualification borrows PocketIC's original async client through Testkit with default
+  features disabled. Explicitly prepare the released `ic-testkit-server` launcher,
+  which owns the server for a command bounded to one hour. Preserve per-attempt
+  diagnostics and explicitly attempt instance deletion. Keep launcher bootstrap
+  separate from the Testkit library and leave server lifecycle management with the launcher.
 - The declaring crate owns the schema build script, build dependency and generated assembly.
   Follow the [shared schema example](docs/guides/schema.md#build-a-shared-schema-in-its-owning-crate).
   Consumers import the canister type and its `CompiledCanister::STORES`. When extracting a
@@ -76,7 +75,6 @@ This overlay owns local authority, product boundaries and qualification choices.
   source/target identity, closed ordinary access during maintenance, rollback,
   supported cancellation, validated publication and retired-source custody.
   Do not add an inferred DDL planner, ordinary-write WAL or reset/reuse authority.
-- Before 1.0, hard-cut superseded formats. Reject unsupported headers intact at open. Keep historical readers and automatic format promotion out of ordinary operations.
 - Exact aggregates use per-entity revision invalidation and bounded retained
   jobs; continuous-write completion is not promised. Expiry/incompatible upgrades
   must retain supported cleanup. Capacity exhaustion refuses without automatic spill.
@@ -113,7 +111,6 @@ Read the owning design contract before changing its behavior:
   Use the matched 8-to-32-entity slope at fixed operations and build settings.
   Below budget, prioritize measured query and write costs. Preserve reachable
   behavior and report instruction or cycle tradeoffs alongside size savings.
-- Use Storage’s named stable-memory allocations. Preserve the DB-owned codecs and reject incompatible backing intact.
 - Storage source changes needed for this experimental integration are authorized.
   Preserve concurrent sibling work and follow Storage's local instructions; this
   permission does not authorize sibling publication or deployment.

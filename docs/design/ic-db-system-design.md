@@ -1,104 +1,22 @@
 # IC DB system design
 
-IC DB uses IC Storage 0.80.6 named allocations and its V1 directory and B-tree. Stores created with 0.80.0 through 0.80.5 reopen directly. Existing 0.78 and 0.79 backing requires export with the previous release and import into fresh storage. IC DB owns the row, index and job codecs.
+IC DB implements persistent records, bounded fluent queries, resumable aggregates
+and explicit whole-database maintenance. The CLI and Explorer exercise local
+fixtures or compiled schemas. Canic owns remote endpoints and applications own
+authorization. Production workload acceptance remains open.
 
-Status reviewed 2026-11-17: delivered engine scope includes the 0.19 maintained-count
-hard cut and the 0.18 migration, sorting and comparison increments. Version
-0.20 separates 16 KiB job frames from 4 KiB rows and improves console inspection
-and local operation; it does not establish remote application support.
-IC DB owns detailed inspection of its compiled schema. The local console uses the same
-entity and named-type selection. Canic and the embedding application own remote
-transport, authorization and endpoint qualification.
-The changelog and Git tags record releases.
-Native row browsing uses the store roster to resolve a stable key and the query planner to read a primary-key page. The host supplies an entity and top-level field allowlist on every call. A visible structured field includes all its members. Primary-key components must be visible because a continuation contains its traversal position. The cursor also binds the projection, executable schema and database incarnation. The page exposes typed values using the admitted schema and borrows variable-length scalars from its projected bytes. Each projected row reserves four bytes for omitted-field positions. Key components have priority when allocating the remaining budget. An oversized value gets a typed truncation marker. Exact relation lookup admits each primary-key component against the target schema and reads the inclusive point bound using the same executor. The [frozen shell call boundary](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-cli/src/shell/call.rs) placed remote invocation outside rendering. IC DB keeps transport with the host and uses its existing fluent executor for these reads.
+Start with [delivery and open gates](#9-delivery-and-deletion-gates).
+Sections 4–6 own the schema, read and write contracts. Section 7 distinguishes
+accepted scope from implemented combinations. Sections 10 and 12 retain dated
+measurements and research. Use [AGENTS.md](../../AGENTS.md) for release authority
+and the restrictions on frozen IcyDB and read-only Canic research.
 
-Application helpers can borrow a database directly or independently obtain a
-`DatabaseSession` clone from their host. One attachment owns the storage lease.
-A session query owns a handle and observes committed data at execution.
-Explicit read-guard builders borrow their guard. A typed unique lookup uses a
-generated named key with present components in declaration order and returns
-an owned entity. The database owns this lookup. A store session takes one read
-borrow and delegates to it, and a canister session selects the key’s declared
-store. Session insert, replace and delete each submit one batch.
-Changes that depend on each other share an explicit batch. A mounted canister session binds the batch to the store inferred from its entities. As in frozen IcyDB’s typed batch, generated inputs carry entity identity into preparation. The IC DB store type constrains every queued operation at compile time, and the existing store commit validates their combined final state. A batch takes
-exclusive access only for the commit. A caller can select one insert or replacement
-by entity and primary key with `commit_returning`. Preparation decodes that row
-after managed-time assignment, including an unchanged replacement. Only success
-of the entire batch releases the typed result. Frozen IcyDB `6d421e3` qualified
-ordered batch after-images in `db/session/write/identity_pre_key_tests/mod.rs`.
-Here the caller selects a single result and the store uses its prepared bytes.
-A conflicting borrow
-returns `BorrowConflict` before mutation. The last handle can return the database
-to the host for maintenance. Frozen IcyDB `6d421e3` shared a store and request
-root across sessions in `icydb-core/src/db/session/mod.rs`. IC DB keeps its
-existing per-operation budgets. Like the predecessor’s `db/session/write/mod.rs`,
-the session owns write ergonomics. Batch still owns validation and atomic mutation.
-A host imposing cumulative accounting shares
-one request allowance across helpers; it owns the request boundary and accessor. Database, fluent query,
-maintenance and aggregate-job handles use IC Storage's target-default backing.
-This follows the concrete backing used in frozen IcyDB `6d421e3`,
-`db/schema/control_store/mod.rs`. Hosts still select named allocations at open.
-Only installed fault probes substitute a backing to observe or interrupt supplier writes.
-
-Native application tests can opt into `ic_db::testing::Fixture` with the
-`test-support` feature. A named vector-backed allocation is retained across
-database handles. Creation and reopen use ordinary schema admission and return
-the engine’s errors. As in frozen IcyDB `6d421e3`’s
-`db/diagnostics/memory_allocations/tests.rs`, rebuilding the runtime requires
-fresh admission to the retained name. Installed probes own IC rollback and
-upgrade qualification.
-
-Persistent records, bounded fluent queries/resumable aggregates and identified
-whole-database maintenance have product implementations and scoped native/Wasm
-evidence. Broader capability coverage, operational limits and Canic integration
-remain open; this is not a production-readiness or IcyDB-parity declaration.
-Requested releases deliver public source to `dragginzgame/ic-db` and the runtime, macros and CLI to crates.io;
-live deployment and replacement of IcyDB are not. Written 2026-11-13.
-
-Read sections 4–6 for contracts and supported mechanisms, and
-[section 9](#9-delivery-and-deletion-gates) for current delivery status and gaps.
-Section 7 distinguishes accepted scope from availability. Sections 10 and 12
-retain dated measurements and research: their fixture-specific limits are not
-claims about today's complete engine. Historical evidence is not silently
-upgraded when an implementation gains another capability.
-
-Maintainer decision (2026-11-13): freeze IcyDB's local checkout and GitHub
-repository pending the IC DB experiment. Preserve existing committed/uncommitted
-work, releases and data. Read-only research remains allowed; further edits,
-commits, pushes, merges, releases or deployments require an explicit maintainer
-decision to lift the freeze or authorize an exception. This records a work freeze,
-not a GitHub archive/branch-protection change or an IcyDB retirement decision.
-The separately authorized rename to private `dragginzgame/icydb-legacy` preserves
-that freeze and the comparison revision; it does not authorize source changes.
-
-IC DB explores a leaner rewrite of IcyDB for Rust applications on the Internet
-Computer, retaining broad fluent query capability and familiar attribute-based
-schema authoring. IcyDB supplies requirements, failure examples and useful
-algorithms; its accumulated architecture is not a blueprint to reproduce.
-Challenge inherited mechanisms and prove platform assumptions before building
-infrastructure around them. This remains a separate experimental product.
-
-Maintainer clarification (2026-11-17): some IcyDB features and abstractions were
-mistakes or experiments that simply stayed. Their presence is not evidence of
-best practice or an obligation to reproduce them. Assess each capability and
-mechanism against current requirements and total responsibility, including work
-moved to applications. Distinguish an observed legacy difference from accepted
-unfinished IC DB scope; existing commitments still require an explicit decision
-before changing them.
-
-Section 10 records measured reductions for selected matched workloads. Those
-results do not establish whole-product savings, universal safety or feature parity.
-
-Accepted scope decision: IC DB exposes a fluent Rust API only. SQL is excluded,
-not deferred; there is no separate public dynamic-query frontend. This decision
-does not remove SQL from IcyDB or promise parity with its fluent operations.
-The target is a broad, bounded, single-entity fluent query builder, including
-grouping and distinct, with `#[entity]`-style schema authoring. SQL, joins and
-window functions are explicit exclusions. This is a multipurpose database engine
-specialized for the IC, with application-defined schemas and no built-in business
-domain. Delivered fluent semantics and bounds are specified below; extensions
-need equally explicit contracts. More code is
-acceptable where it delivers useful coherent capability.
+IC DB is an independent, multipurpose database experiment. Its fluent Rust API
+supports bounded single-entity queries, grouping and DISTINCT. SQL, joins and
+window functions are outside the product scope. Application code maps results
+with Rust iterators. Evaluate predecessor features against an IC DB requirement
+and account for work moved to callers. Keep accepted unfinished capabilities
+until an explicit scope decision changes them.
 
 Schema changes use compiled, versioned maintenance transitions; general runtime
 DDL and online schema activation are excluded. The implemented commit path has
@@ -107,8 +25,7 @@ bounded batches and IC message rollback. Product Wasm probes cover instruction
 exhaustion, backing-write traps and growth refusal for selected workloads.
 Maintenance persists its own bounded, transformation-specific progress.
 
-Resumable aggregation is required within explicit bounds. Application result
-mapping uses ordinary Rust iteration, not engine callbacks. The broad schema
+Resumable aggregation is required within explicit bounds. The broad schema
 type surface is retained unless a concrete reason supports a deliberate cut.
 Hours-long maintenance is acceptable; copy space is an accepted cost in a system
 that scales across canisters. Efficiency is judged against comparable IcyDB work.
@@ -246,12 +163,11 @@ use one public entry point. Do not recreate
 separate core/model/schema/diagnostic packages without an actual boundary need.
 The runtime depends on IC Storage, Platform Types and the scalar/hash libraries
 selected in its manifest; it owns database semantics and durable codecs. The
-independent `qualification/` workspace contains the Wasm probes and fixture CLI;
-no product dependency may point back into it. Endpoint generation belongs to the separately
-owned Canic adapter; qualification exports are private experiment controls.
-The required native CLI is a separate client boundary, not part of the Wasm
-executor. Its executable currently lives with the qualification driver and reads
-a local M1 fixture; add the product CLI package when the real adapter contract exists.
+independent [qualification workspace](../../qualification/Cargo.toml) owns private
+Wasm fixtures and test drivers. The published [CLI crate](../../crates/ic-db-cli/Cargo.toml)
+owns the native `db` executable and its fixture transport types. The fixture depends
+on those types. Published crates build independently of the qualification workspace.
+Explorer is an independently versioned browser crate. Canic owns application endpoints.
 
 | Owner | Authoritative responsibility | Not its responsibility |
 | --- | --- | --- |
@@ -281,6 +197,44 @@ types. Ordinary application `.map()` closures should not specialize database
 execution. Do not mandate boxing, a universal iterator or dynamic dispatch
 everywhere. Reuse existing IcyDB performance lessons; specialization needs measured
 Wasm/instruction value, not another speculative optimization framework.
+
+### Session ownership
+
+Application helpers can borrow a database directly or independently obtain a
+`DatabaseSession` clone from their host. One attachment owns the storage lease.
+A session query owns a handle and observes committed data at execution.
+Explicit read-guard builders borrow their guard. A typed unique lookup uses a
+generated named key with present components in declaration order and returns
+an owned entity. The database owns this lookup. A store session takes one read
+borrow and delegates to it, and a canister session selects the key’s declared
+store. Session insert, replace and delete each submit one batch.
+Changes that depend on each other share an explicit batch. A mounted canister session binds the batch to the store inferred from its entities. As in frozen IcyDB’s typed batch, generated inputs carry entity identity into preparation. The IC DB store type constrains every queued operation at compile time, and the existing store commit validates their combined final state. A batch takes
+exclusive access only for the commit. A caller can select one insert or replacement
+by entity and primary key with `commit_returning`. Preparation decodes that row
+after managed-time assignment, including an unchanged replacement. Only success
+of the entire batch releases the typed result. Frozen IcyDB `6d421e3` qualified
+ordered batch after-images in `db/session/write/identity_pre_key_tests/mod.rs`.
+Here the caller selects a single result and the store uses its prepared bytes.
+A conflicting borrow
+returns `BorrowConflict` before mutation. The last handle can return the database
+to the host for maintenance. Frozen IcyDB `6d421e3` shared a store and request
+root across sessions in `icydb-core/src/db/session/mod.rs`. IC DB keeps its
+existing per-operation budgets. Like the predecessor’s `db/session/write/mod.rs`,
+the session owns write ergonomics. Batch still owns validation and atomic mutation.
+A host imposing cumulative accounting shares
+one request allowance across helpers; it owns the request boundary and accessor. Database, fluent query,
+maintenance and aggregate-job handles use IC Storage's target-default backing.
+This follows the concrete backing used in frozen IcyDB `6d421e3`,
+`db/schema/control_store/mod.rs`. Hosts still select named allocations at open.
+Only installed fault probes substitute a backing to observe or interrupt supplier writes.
+
+Native application tests can opt into `ic_db::testing::Fixture` with the
+`test-support` feature. A named vector-backed allocation is retained across
+database handles. Creation and reopen use ordinary schema admission and return
+the engine’s errors. As in frozen IcyDB `6d421e3`’s
+`db/diagnostics/memory_allocations/tests.rs`, rebuilding the runtime requires
+fresh admission to the retained name. Installed probes own IC rollback and
+upgrade qualification.
 
 ## 4. Schema and identity: challenge the persisted catalog
 
@@ -542,7 +496,7 @@ accept new declarations. Fresh initialization requires a proven fresh backing.
 Typed accessors reference the admitted compiled contract; there is no recurring
 proposal/reconciliation/candidate-publication pass on ordinary startup.
 
-For M1, select SHA-256 with the domain prefix `ic-db:store-v1:compiled-schema:v1\0` over the bounded
+The store fingerprint uses SHA-256 with the domain prefix `ic-db:store-v1:compiled-schema:v1\0` over the bounded
 canonical contract bytes. Retain the full 32-byte fingerprint in the minimal
 manifest, without a second competing schema hash. The compiled schema producer
 computes it; reopening compares the admitted identity before row decoding.
@@ -556,8 +510,7 @@ identity. Sort entity/index identities and field names canonically while preserv
 key component order. Explicitly encode lengths and tags; reject duplicates and
 dangling references before hashing. The native witness now covers primary-key
 changes and an independent SHA-256 vector. Its small grammar is not the complete
-product contract. The grammar below settles what those encodings must identify;
-the product's exact tags and byte vectors must be fixed before M1 persists them.
+product contract. The [schema implementation](../../crates/ic-db/src/schema.rs) defines the canonical bytes used to admit real stores.
 
 IC DB owns durable row encoding and decoding, independently of transport formats.
 Canic adapters own endpoint transport and inspection. Applications declare the fields exposed over an endpoint and convert validated values at the handler boundary. This preserves the host-owned transport principle from the frozen IcyDB `6d421e3` Wire trial. The engine and its schema macros supply Serde and durable codecs; neither registers transport schemas. Generate storage traversal in canonical
@@ -690,7 +643,7 @@ query page. An inspection span holds two in-memory `u32` offsets, so a selected 
 can follow a 64 KiB blob. Encoded field lengths already use `u32`. The effective row
 bound is part of schema identity. The original 4096-byte bound retains its original
 fingerprint representation for reopening existing stores. The [installed row-width
-measurements](../../qualification/measurements.md#encoded-row-width) cover inserts, replacements,
+measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#encoded-row-width) cover inserts, replacements,
 point reads and trailing-field projections.
 
 The provisional unit-only `Enum` trait/`EnumSchema` give way to one generated
@@ -749,7 +702,7 @@ payload, recursive graph/depth and exact-admission lessons (`6d421e3`,
 `icydb-core/src/db/schema/enum_catalog/codec/tests.rs`). It does not copy catalog
 publication, persisted variant assignments, per-slot framing or Wire conversion.
 Independent bytes/hashes and native/Wasm boundary, rollback and reopen witnesses
-qualify this implementation. Broader nested indexes, references inside collections, payload-enum/record/collection
+qualify this implementation. Broader nested indexes, references nested inside collection elements, payload-enum/record/collection
 keys and set elements, tuples and other retained types remain later increments.
 
 Named value wrappers use the existing field codecs. `#[list(item(...), max_items = N)]`
@@ -1231,7 +1184,7 @@ Specify the allocation, traversal and recovery guarantees IC DB needs. Qualify t
 
 #### Stable storage supplier
 
-IC DB uses IC Storage 0.80.6 named allocations and its V1 directory and B-tree. Stores created with 0.80.0 through 0.80.5 reopen directly. Existing 0.78 and 0.79 backing requires export with the previous release and import into fresh storage. IC DB owns the row, index and job codecs.
+IC DB uses IC Storage named allocations and its V1 directory and B-tree. The [product lockfile](../../Cargo.lock) records the resolved supplier version. Stores created with 0.80.0 through 0.80.5 reopen directly. Existing 0.78 and 0.79 backing requires export with the previous release and import into fresh storage. IC DB owns the row, index and job codecs.
 
 IC Storage's existing allocation reset is an investigated candidate for alternating reusable
 collection slots: a later target may use a fully retired slot after source
@@ -1528,7 +1481,7 @@ remain observable normal refusals where returned, rather than forced host traps.
 The capacity fixture then freezes the indexed target and copies it to a fresh
 third allocation, adding an empty entity. The independent write-envelope byte
 oracle checks every row and index after each retired source is cleaned. The
-[allocation measurements](../../qualification/measurements.md#byte-limited-migration-recovery-0276-worktree)
+[allocation measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#byte-limited-migration-recovery-0276-worktree)
 record physical storage across both migrations. Validation and cleanup must finish within explicit call bounds, with IC
 instruction counts recorded for each phase. This preserves frozen IcyDB's
 indivisible-row/index-work obligation from
@@ -1563,6 +1516,11 @@ A Boolean filtered index stores the field and required value in its schema finge
 
 ## 5. Reads and query semantics
 
+IC DB owns detailed inspection of its compiled schema. The local console uses the same
+entity and named-type selection. Canic and the embedding application own remote
+transport, authorization and endpoint qualification.
+Native row browsing uses the store roster to resolve a stable key and the query planner to read a primary-key page. The host supplies an entity and top-level field allowlist on every call. A visible structured field includes all its members. Primary-key components must be visible because a continuation contains its traversal position. The cursor also binds the projection, executable schema and database incarnation. The page exposes typed values using the admitted schema and borrows variable-length scalars from its projected bytes. Each projected row reserves four bytes for omitted-field positions. Key components have priority when allocating the remaining budget. An oversized value gets a typed truncation marker. Exact relation lookup admits each primary-key component against the target schema and reads the inclusive point bound using the same executor. The [frozen shell call boundary](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-cli/src/shell/call.rs) placed remote invocation outside rendering. IC DB keeps transport with the host and uses its existing fluent executor for these reads.
+
 A successful row page with no continuation has exhausted its matching results. An in-memory
 sort can supply one complete page. When a further distinct output position exceeds the
 page cap, it refuses with `TooManyRows`. Explicit `top(n)` retains ranked winners
@@ -1590,7 +1548,7 @@ tests](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23e
 
 The optional `explain` feature describes the admitted fetch plan from schema and request data. It uses the same physical bounds, clause coverage and ordering decisions as the engine. A bounded sort can therefore be explained before the caller knows whether the actual candidates will fit its work limit. The page owns the execution counters. Frozen IcyDB also kept explanation outside execution. IC DB exposes typed page diagnostics for its fluent interface. [Frozen explanation module](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/query/explain/mod.rs)
 
-Storage checks each encoded map key against the 512-byte bound before binary search. Every in-bound byte string admits a `StoreKey`, whose derived order compares its bytes lexicographically. The borrowed comparator therefore needs no allocation or field decoding. Row and index readers still validate the selected entry. Frozen IcyDB `6d421e3` compares decoded index components in `db/index/key/codec/mod.rs`; IC DB already encodes their ordering in the physical key. [Installed bulk-read measurements](../../qualification/measurements.md#borrowed-key-comparison-on-storage-0806)
+Storage checks each encoded map key against the 512-byte bound before binary search. Every in-bound byte string admits a `StoreKey`, whose derived order compares its bytes lexicographically. The borrowed comparator therefore needs no allocation or field decoding. Row and index readers still validate the selected entry. Frozen IcyDB `6d421e3` compares decoded index components in `db/index/key/codec/mod.rs`; IC DB already encodes their ordering in the physical key. [Installed bulk-read measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#borrowed-key-comparison-on-storage-0806)
 
 When two fixed operands have the same integer type, the planner compares their typed values directly. This preserves the order of their physical components across signed boundaries and all supported widths. Other ordered scalar operands retain their component comparison.
 
@@ -1598,13 +1556,13 @@ Ordinary query cursors may expire across deployments. Within a deployment, a cur
 
 For an explicit compound index, plan admission extends the supplied prefix through consecutive components fixed by filters, up to the physical key limit. Range traversal and key-only count coverage use that same prefix to locate the next comparison field. Cursor binding uses the originally admitted prefix and query terms. Frozen IcyDB `6d421e3` also describes an equality prefix followed by one bounded component in `db/access/path/mod.rs`. IC DB uses its encoded prefix directly.
 
-A full primary-key page checks whether the next key belongs to the entity. Storage 0.80.3 advances the positioned iterator without loading an external value. The last returned row remains the continuation. Frozen IcyDB `6d421e3`, `db/executor/pipeline/contracts/execution/inputs.rs`, also discards lookahead after deciding continuation. The primary page needs only the namespace because it has no residual predicate. [Installed page measurements](../../qualification/measurements.md#primary-page-lookahead-on-storage-0803)
+A full primary-key page checks whether the next key belongs to the entity. Storage 0.80.3 advances the positioned iterator without loading an external value. The last returned row remains the continuation. Frozen IcyDB `6d421e3`, `db/executor/pipeline/contracts/execution/inputs.rs`, also discards lookahead after deciding continuation. The primary page needs only the namespace because it has no residual predicate. [Installed page measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#primary-page-lookahead-on-storage-0803)
 
-Storage 0.80.0 range entries own their buffered key and value. The shared scanner consumes that entry, then applies IC DB's physical-key, row and index validation to the transferred bytes. Continuation uses the same ordered key as before. Frozen IcyDB `6d421e3`, `db/session/tests/cardinality_tiebreak/seek_intersection.rs`, checks ordered continuation against the remaining results after each token. The installed listing probes qualify that invariant here. [Matched instruction and allocation measurements](../../qualification/measurements.md#query-reads-and-b-tree-sizing-on-storage-0800)
+Storage 0.80.0 range entries own their buffered key and value. The shared scanner consumes that entry, then applies IC DB's physical-key, row and index validation to the transferred bytes. Continuation uses the same ordered key as before. Frozen IcyDB `6d421e3`, `db/session/tests/cardinality_tiebreak/seek_intersection.rs`, checks ordered continuation against the remaining results after each token. The installed listing probes qualify that invariant here. [Matched instruction and allocation measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#query-reads-and-b-tree-sizing-on-storage-0800)
 
-Single-result terminals finish query admission before deciding whether they need a cursor binding. A cursorless `first()` or `try_one()` returns an optional row and skips the binding hash. A resumed `first()` checks the incoming binding and physical position. Paged reads and retained jobs continue to bind their query shape. [Single-result measurements](../../qualification/measurements.md#cursorless-single-result-queries-on-storage-0800)
+Single-result terminals finish query admission before deciding whether they need a cursor binding. A cursorless `first()` or `try_one()` returns an optional row and skips the binding hash. A resumed `first()` checks the incoming binding and physical position. Paged reads and retained jobs continue to bind their query shape. [Single-result measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#cursorless-single-result-queries-on-storage-0800)
 
-Synchronous count, existence and threshold plans reject incoming cursors and return a scalar. They skip the cursor binding hash after query admission. The plain entity count still reads its maintained metadata directly. A count proven by a bounded key range uses Storage’s key-only iterator, which skips external row payloads. If the final bounds are the same inclusive key, a covered count checks physical presence once. The validated path reads each required row. Frozen IcyDB `6d421e3` also requires an authoritative presence check for a requested primary key in `db/query/plan/covering/mod.rs`. [Exact-key count measurements](../../qualification/measurements.md#exact-key-counts-on-storage-0802) [Installed range-count comparison](../../qualification/measurements.md#key-only-range-counts-on-storage-0801) A retained count binds the request so an advance can verify the original query. [Count and existence measurements](../../qualification/measurements.md#synchronous-count-and-existence-planning-on-storage-0800)
+Synchronous count, existence and threshold plans reject incoming cursors and return a scalar. They skip the cursor binding hash after query admission. The plain entity count still reads its maintained metadata directly. A count proven by a bounded key range uses Storage’s key-only iterator, which skips external row payloads. If the final bounds are the same inclusive key, a covered count checks physical presence once. The validated path reads each required row. Frozen IcyDB `6d421e3` also requires an authoritative presence check for a requested primary key in `db/query/plan/covering/mod.rs`. [Exact-key count measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#exact-key-counts-on-storage-0802) [Installed range-count comparison](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#key-only-range-counts-on-storage-0801) A retained count binds the request so an advance can verify the original query. [Count and existence measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#synchronous-count-and-existence-planning-on-storage-0800)
 
 In application collections, `Id<E>` delegates hashing and ordering to the primary key, as in IcyDB `5538760`, `types/identity/id.rs`. These operations require traits on the key alone.
 Fluent predicates accept an owned or borrowed `Id<E>` wherever they accept
@@ -1666,7 +1624,7 @@ deletion derive the same component from the validated parent span. Frozen IcyDB 
 builder for maintenance and integrity verification
 (`db/index/plan/mod.rs` and `db/index/plan/integrity.rs`). Preserve that
 agreement between typed writes, stored-row decoding and owner verification.
-The [matched index control](../../qualification/measurements.md#direct-record-member-growth-and-read-cost-0265-development)
+The [matched index control](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#direct-record-member-growth-and-read-cost-0265-development)
 and physical-key probe cover a required Nat16 member on insert, lookup,
 replacement and deletion. The experiment supported reusing the existing key
 codec and owner verification. A product index must bind both parent and member
@@ -1692,7 +1650,7 @@ complete-key limit, including the suffix on non-unique indexes. Only writes
 and maintenance operations that need physical keys assemble the full keys.
 An ordinary query checks membership for the visited entry; verifying the
 existence of every expected entry belongs to complete collection validation.
-The [three/eight-index listing measurement](../../qualification/measurements.md#ordered-document-prefix-listing-0234-worktree)
+The [three/eight-index listing measurement](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#ordered-document-prefix-listing-0234-worktree)
 records both the cost of additional indexes and the effect of this change.
 
 Bounded Blob fields support exact equality/range comparisons, indexes, ordering,
@@ -1711,7 +1669,7 @@ Blob substring matching, sums/averages and primary keys are not admitted.
 Native composition checks cover optional Blob DISTINCT and retained grouped
 min/max whose late winners change prefix membership. Group filtering, aggregate
 ordering and limits apply only to completed winners, with reopen between work
-chunks and result pages; see the [qualification receipt](../../qualification/measurements.md#blob-prefix-composition-022).
+chunks and result pages; see the [qualification receipt](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#blob-prefix-composition-022).
 This retains the post-aggregate selection invariant represented in frozen IcyDB
 `6d421e3`'s `executor/aggregate/runtime/tests.rs`, without copying its general
 compiled-expression evaluator. Existing comparison and finalization paths suffice.
@@ -1734,7 +1692,7 @@ the full filter. A fixed key can satisfy an entire OR clause. Any remaining
 row predicate requires reading the owner. As in frozen IcyDB's exact count
 admission (`6d421e3`, `db/session/query/exact_count.rs`), a shortcut requires
 proof for the full predicate. Primary intervals use the existing bounded
-traversal and require no maintained range counters. The [primary-range count measurements](../../qualification/measurements.md#primary-key-range-count-costs-0235) separate database opening and execution. Index scans retain the work budget. Metadata and index-only counts
+traversal and require no maintained range counters. The [primary-range count measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#primary-key-range-count-costs-0235) separate database opening and execution. Index scans retain the work budget. Metadata and index-only counts
 trust the corresponding stored state. Explicit `count_validated()` checks the
 visited rows and their selected index entries. Prefix metadata counts remain unimplemented. A work limit is never
 silently reinterpreted as a partial exact result.
@@ -1836,7 +1794,7 @@ entity. The existing projection mask selects stored spans. Typed decoding assemb
 tuples in caller order and the cursor binds that order. Frozen IcyDB `6d421e3`
 also distinguishes projection order from physical order (`db/executor/covering/mod.rs`).
 Here ordinary reads continue to validate the owner, including for an ID-only page.
-The [installed projection comparison](../../qualification/measurements.md#typed-column-listing-on-pocketic-0273)
+The [installed projection comparison](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#typed-column-listing-on-pocketic-0273)
 checked SQLite page boundaries for an indexed phase listing and a sparse variant.
 Typed and named ID output each used 16 bytes per match and fetched the same owners.
 Adding the typed ID and then the typed triple to the entity-plus-named build
@@ -1900,7 +1858,6 @@ For a page and its exact filtered total in one response, execute both terminals
 under one synchronous session read guard. Apply the cursor only to the page.
 The count has its own work budget and can refuse even when the page fits.
 A later request acquires a fresh read boundary for both values.
-Test these cases and schema changes before implementation.
 
 Preferred bounded-scan response: return a possibly empty or partial page with a
 continuation when work is exhausted. Only explicit completion ends enumeration.
@@ -1911,7 +1868,7 @@ retain a position before it so the next page retries it; a row exceeding the
 whole response allowance produces an explicit size refusal, not an endless
 empty page or silent skip. These are the implemented progress/retry semantics.
 
-The 0.22.2 [live-page witness](../../qualification/measurements.md#live-pages-across-writes-and-upgrades-0222)
+The 0.22.2 [live-page witness](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#live-pages-across-writes-and-upgrades-0222)
 combines both directions, changed ordering keys and predicate membership, inserts
 and unchanged-schema upgrade. A plain tuple oracle fixes the expected repeats,
 omissions and new matches independently of cursor/key decoding. One-candidate
@@ -1972,7 +1929,7 @@ on complete results unless a separately proved execution path can finalize group
 earlier. Page-local deduplication is not whole-query distinct. Completed output
 may itself need bounded pagination and cleanup.
 
-The 0.20 [retained-envelope witness](../../qualification/measurements.md#retained-aggregate-envelope-020)
+The 0.20 [retained-envelope witness](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#retained-aggregate-envelope-020)
 qualifies selected count/sum/average finalization at 32 groups and filtered,
 ordered output pages across upgrades. Job state now has its own 16 KiB bound,
 independent of 4 KiB rows. Its numeric grouped DISTINCT workload completes with
@@ -2045,7 +2002,7 @@ qualify the implemented contract, not a production write-rate distribution or
 completion SLA. The witness reuses existing qualification endpoints and adds no
 product mechanism; the historical M0 candidate remains separate evidence.
 
-The [mounted grouped-count witness](../../qualification/measurements.md#mounted-grouped-count-under-interleaved-writes) qualifies the end of this interval. At a full retained chunk boundary, the scanner probes the range iterator for one more lazy entry. Exhaustion finalizes the job in that advance. Otherwise it checkpoints the last processed key and reads the next candidate on resume. The source revision must remain valid through the call that produces the completed groups. Writes to another entity in the same store can proceed between advances.
+The [mounted grouped-count witness](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#mounted-grouped-count-under-interleaved-writes) qualifies the end of this interval. At a full retained chunk boundary, the scanner probes the range iterator for one more lazy entry. Exhaustion finalizes the job in that advance. Otherwise it checkpoints the last processed key and reads the next candidate on resume. The source revision must remain valid through the call that produces the completed groups. Writes to another entity in the same store can proceed between advances.
 
 The 0.19 shared-capacity witness fills all 16 job slots with grouped sums,
 grouped counts, grouped DISTINCT counts and an optional-field count on a second entity.
@@ -2063,7 +2020,7 @@ binding. The applicable lesson here is that a continuation cannot acquire a new
 meaning after reuse or against another query. This independently written witness
 checks IC DB's existing retained-slot generations and query binding; it does not
 copy the token MAC, SQL/frontend layers or claim equivalent retained-job support
-in IcyDB. See the [receipt](../../qualification/measurements.md#shared-retained-job-capacity-019).
+in IcyDB. See the [receipt](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#shared-retained-job-capacity-019).
 
 A query's `retained()` builder selects a count, numeric measure, extremum,
 grouped aggregate or DISTINCT enumeration. The typed operation owns its result
@@ -2103,7 +2060,7 @@ The 0.20 envelope witness exercises invalidation,
 cancellation, interrupted cleanup and slot reuse with all 16 jobs near their
 frame bound, including a maximum-size expiry cleanup. This establishes selected
 logical progress/rollback and costs, not physical shrinking or general allocator reuse.
-On Storage 0.78.8 the [fixed-slot comparison](../../qualification/measurements.md#fixed-slot-job-cleanup) measured 8.13M cycles for the full warm sweep, down from 30.49M with the map layout.
+On Storage 0.78.8 the [fixed-slot comparison](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#fixed-slot-job-cleanup) measured 8.13M cycles for the full warm sweep, down from 30.49M with the map layout.
 
 Re-admit the caller's fluent query on each advance. Bind the exact database/schema,
 access path, predicates, source entity, numeric operation, operand/result type and
@@ -2271,7 +2228,7 @@ closed, but supported job cancellation/expiry cleanup remains available even whe
 the executable cannot resume that maintenance version. After supported maintenance
 cancellation restores unchanged source data, an unexpired job can resume its
 original checkpoint. This does not transfer jobs to a published target or bypass
-schema/algorithm identity; the [qualification receipt](../../qualification/measurements.md#retained-jobs-during-maintenance-018)
+schema/algorithm identity; the [qualification receipt](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#retained-jobs-during-maintenance-018)
 records the selected lifecycle.
 
 Native and Wasm publication regressions additionally check an unchanged entity whose
@@ -2361,7 +2318,7 @@ entry. A retained unique value stays occupied throughout final-state validation.
 Field-only edits still advance the entity revision. This adopts frozen IcyDB’s
 unchanged-membership rule while retaining IC DB’s existing-owner check.
 [Legacy mutation planner](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3/crates/icydb-core/src/db/index/plan/mod.rs#L270) ·
-[Matched Document edits](../../qualification/measurements.md#document-replacement-costs).
+[Matched Document edits](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#document-replacement-costs).
 
 Each entity's existing metadata record holds revision and row count together.
 Preparation checks the final net insert/delete delta once per changed entity;
@@ -2380,8 +2337,7 @@ population, under the IC's per-message execution bounds. The invariant is
 the only live mutation owner applies the final presence delta atomically; copy
 inserts rebuild target counts through that owner. Cancelled targets and retired
 sources may be physically cleaned without maintaining counts because they cannot
-serve ordinary access. Storage is bounded by declared entities (currently at most
-32), not by distinct field values. The mechanism has no fixture entity, field,
+serve ordinary access. Cardinality metadata has one count per declared entity. A store admits up to 256 entities. The mechanism has no fixture entity, field,
 population threshold, supplier-node assumption or measured-query special case.
 Measurements assess its cost; they do not establish its correctness or justify
 extending it automatically to filtered counts.
@@ -2413,7 +2369,7 @@ by upgrade and maintenance. It retains IcyDB's final-batch uniqueness lesson fro
 a value released in the complete intended batch must not block its new owner.
 This is independently implemented qualification, not copied executor code. No
 journal overlay, reverse-reference subsystem or optional-count cache is added.
-The [mixed-history receipt](../../qualification/measurements.md#mixed-history-qualification-019)
+The [mixed-history receipt](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#mixed-history-qualification-019)
 owns its small envelope; broader workloads are still needed for general claims.
 
 The initial API uses reads of current state followed by one explicit atomic batch
@@ -2450,7 +2406,7 @@ IC DB transfers the admitted, sorted set of distinct physical keys to Storage
 traps the enclosing message before IC DB publishes row and index writes. This
 keeps physical removal in Storage and final-state admission in IC DB. Storage 0.80.0 groups up to 32 physical deletions per tree transaction.
 The enclosing canister message supplies rollback across those transactions. The
-[earlier qualification](../../qualification/measurements.md#experimental-sorted-bulk-removal) records the 0.78.9 adapter and prototype.
+[earlier qualification](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#experimental-sorted-bulk-removal) records the 0.78.9 adapter and prototype.
 
 Preparation establishes structural bounds on encoded bytes, mutations, index
 fan-out and peak memory. Remaining commit failures must roll back. The
@@ -2647,11 +2603,11 @@ retained capability scope. Later detail explains the implementation and evidence
 | Milestone | Delivered and checked | Remaining boundary |
 | --- | --- | --- |
 | M0 — Scope and feasibility | Entry review accepted; mechanism probes established the chosen write, schema, query and recovery contracts | Historical probes remain scoped evidence, not product qualification |
-| M1 — Persistent records | Attribute schemas, owned codecs, broad stored types, indexes, final-state batches, references, defaults and managed timestamps; reopen/rollback and selected resource/growth comparisons | Full type-operation combinations, broader member indexes, references inside collections, primary keys wider than four fields and additional authoring policies |
+| M1 — Persistent records | Attribute schemas, owned codecs, broad stored types, indexes, final-state batches, scalar references, bounded lists of target IDs, direct record-member references, defaults and managed timestamps; reopen/rollback and selected resource/growth comparisons | Full type-operation combinations, broader member indexes, references nested inside collection elements, primary keys wider than four fields and additional authoring policies |
 | M2 — Fluent queries | Bounded predicates, projection, proven ordered paths, bounded complete sorting with per-field directions, live pages, canonical and first-occurrence DISTINCT, grouping, counts/extrema/sums/averages and retained exact aggregation | [Bounded query closeout](#m2-bounded-query-closeout). Larger or cross-message sorting needs a consumer requirement. M4 tracks production workload acceptance and per-entity Wasm cost. |
-| M3 — Schema maintenance | Identified whole-database copy, validation, cutover, cancellation and retired cleanup; upgrade recovery, successive migrations and [byte-limited copy recovery](../../qualification/measurements.md#byte-limited-migration-recovery-0276-worktree) on maximum-size rows | Added entities start empty; source entities and keys must survive. Broader resource envelopes and long-term allocation policy. Supplier-specific slot reuse remains deferred |
-| M4 — Product qualification | Completed the current mounted-host pass for mixed writes, upgrade, migration, retained counts under contention and [ordinary query calls](../../qualification/measurements.md#ordinary-query-calls-on-the-mounted-host). SQLite supplies the external query reference. The [qualification guide](../../qualification/README.md#sqlite-reference-and-ic-db-measurements) lists installed workloads and the indexed growth check. | Production workload acceptance remains open. The read-only fixture establishes handler instructions for the measured populations; individual query cycle charges are unavailable. Revisit when an application workload, an attributable charge, or a regression gives a concrete question. |
-| M5 — Extensions | Active. Primary-key upsert is the first selected application journey. The [write contract](#6-writes-commit-and-recovery) covers lazy creation, replacement and retry. A [native batch test](../../crates/ic-db/tests/write_contracts.rs) covers changing a reference and replacing its target in one commit, refusal on a missing target, and reverse-reference enforcement after reopen. The [mounted upsert test](../../qualification/measurements.md#managed-upsert-across-an-installed-upgrade) covers a committed reply, same-Wasm upgrade, identical replay and atomic unique conflict. | Select further extensions against a concrete caller requirement and observable acceptance case. Open M1–M4 boundaries remain with their respective milestones. |
+| M3 — Schema maintenance | Identified whole-database copy, validation, cutover, cancellation and retired cleanup; upgrade recovery, successive migrations and [byte-limited copy recovery](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#byte-limited-migration-recovery-0276-worktree) on maximum-size rows | Added entities start empty; source entities and keys must survive. Broader resource envelopes and long-term allocation policy. Supplier-specific slot reuse remains deferred |
+| M4 — Product qualification | Completed the current mounted-host pass for mixed writes, upgrade, migration, retained counts under contention and [ordinary query calls](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#ordinary-query-calls-on-the-mounted-host). SQLite supplies the external query reference. The [qualification guide](../../qualification/README.md#sqlite-reference-and-ic-db-measurements) lists installed workloads and the indexed growth check. | Production workload acceptance remains open. The read-only fixture establishes handler instructions for the measured populations; individual query cycle charges are unavailable. Revisit when an application workload, an attributable charge, or a regression gives a concrete question. |
+| M5 — Extensions | Active. Primary-key upsert is the first selected application journey. The [write contract](#6-writes-commit-and-recovery) covers lazy creation, replacement and retry. A [native batch test](../../crates/ic-db/tests/write_contracts.rs) covers changing a reference and replacing its target in one commit, refusal on a missing target, and reverse-reference enforcement after reopen. The [mounted upsert test](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#managed-upsert-across-an-installed-upgrade) covers a committed reply, same-Wasm upgrade, identical replay and atomic unique conflict. | Select further extensions against a concrete caller requirement and observable acceptance case. Open M1–M4 boundaries remain with their respective milestones. |
 
 #### M2 bounded query closeout
 
@@ -2664,38 +2620,38 @@ The result occupies one byte. Covered index ranges need no owner reads.
 | --- | --- | --- |
 | Filter + ordered path + entity or projection | Live pages of entities, named records, one typed column or a tuple of 2–4 columns. A unique tie-breaker orders equal keys. | Sparse pages can be empty and still carry a continuation. Updating an ordering key or filter membership between calls can repeat or omit a row. |
 | Projection + DISTINCT | A unique projection or contiguous equal keys can stream. Otherwise, one call can collect a complete bounded set. | Scattered duplicates require state. The synchronous collector admits up to 32 distinct tuples within its work, result and byte limits. Retained DISTINCT can page up to 255 completed tuples if the job fits its 16 KiB frame. |
-| Ordering without a matching index, including sorted DISTINCT | Inspect the complete admitted input and retain the best 1–32 results. For non-unique projected tuples, sorted DISTINCT requires that the order lead with the varying projected fields after equality proofs. | No fallback sort cursor. An unsupported DISTINCT order refuses. Insufficient work or retained space refuses the whole result. An explicit index must supply the requested order. |
+| Ordering without a matching index, including sorted DISTINCT | Sorted `fetch()` requires every result to fit one page and returns `TooManyRows` on overflow. Use `top(n)` for the best 1–32 results. For non-unique projected tuples, sorted DISTINCT requires that the order lead with the varying projected fields after equality proofs. | No fallback sort cursor. An unsupported DISTINCT order refuses. Insufficient work or retained space refuses the whole result. An explicit index must supply the requested order. |
 | Filter + scalar or grouped aggregate | Counts, extrema, sums, averages and supported summaries use qualifying input. Group predicates, aggregate ordering and output limits apply to completed groups. | A row limit cannot truncate aggregate input. Row-page cursors cannot serve as aggregate checkpoints. Grouped reductions admit up to 32 groups before group filtering. State and output must also fit the selected operation’s byte bounds. |
 | Retained exact aggregate + writes + completed pages | Steps resume against the captured entity revision. Group filtering and ordering precede completed-output pagination. | A committed change to the source entity invalidates a running job, including a write outside its filter. Writes to other entities allow progress. Retrying is explicit. An already completed result remains independently pageable within its lifecycle. |
 
 **Sort decision.** Keep the bounded complete sorter. The largest qualified open-ended workload sorts 512 candidates with a 512-candidate budget, up to four requested sort fields, a 4 KiB comparison key and 128 KiB of retained key/output buffers. Use an order-producing index for larger live listings. Reopen cross-message sorting when an actual query needs an order that an index cannot supply and the consumer can specify input consistency, page semantics and space. Frozen IcyDB’s `6d421e3` executor also separates order admission from bounded selection. Its larger-window machinery has no demonstrated need at a 32-result limit.
 
-**Disposition.** Close feature work for this bounded M2 contract. The composition review and selected SQLite and installed Wasm probes identified no outstanding correctness blocker for these combinations. A wider type/operation combination needs its own admission rule and witness. For M4 adoption, two measured costs remain: 4,504 Wasm bytes per added entity from 8 to 32 in the eight-shape fixture, and 50.30M instructions for a grouped count selecting 415 of 511 rows (32.12M on legacy). Controlled write schedules establish job invalidation and completion behavior; acceptance under real application traffic remains workload-specific. [Closeout measurements](../../qualification/measurements.md#bounded-m2-closeout-on-pocketic-0276-worktree)
+**Disposition.** Close feature work for this bounded M2 contract. The composition review and selected SQLite and installed Wasm probes identified no outstanding correctness blocker for these combinations. A wider type/operation combination needs its own admission rule and witness. For M4 adoption, two measured costs remain: 4,504 Wasm bytes per added entity from 8 to 32 in the eight-shape fixture, and 50.30M instructions for a grouped count selecting 415 of 511 rows (32.12M on legacy). Controlled write schedules establish job invalidation and completion behavior; acceptance under real application traffic remains workload-specific. [Closeout measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#bounded-m2-closeout-on-pocketic-0276-worktree)
 
-M4 rechecked both costs on 0.27.8. For the dense category, an owner-validated scalar count with identical predicates used 50.05M instructions and grouping used 50.12M. The eight-shape Wasm slope remained 4,504 bytes per entity from 8 to 32. Within one 64-alternative enum, distinct named scalar payloads added 4,090 bytes over sharing one type. Warm typed query work also increased, leading to the [paired typed-admission experiment](../../qualification/measurements.md#typed-admission-on-compiled-schema-v1). [Grouped cost controls](../../qualification/measurements.md#dense-grouped-count-on-0278) and [named-type growth](../../qualification/measurements.md#entity-and-named-type-growth-on-0278).
+M4 rechecked both costs on 0.27.8. For the dense category, an owner-validated scalar count with identical predicates used 50.05M instructions and grouping used 50.12M. The eight-shape Wasm slope remained 4,504 bytes per entity from 8 to 32. Within one 64-alternative enum, distinct named scalar payloads added 4,090 bytes over sharing one type. Warm typed query work also increased, leading to the [paired typed-admission experiment](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#typed-admission-on-compiled-schema-v1). [Grouped cost controls](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#dense-grouped-count-on-0278) and [named-type growth](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#entity-and-named-type-growth-on-0278).
 
-On 0.28.0, the 8-to-32-entity growth was 2,683 bytes per entity with direct operations, 3,482 with one fluent shape and 4,519 with eight. Further size work should distinguish repeated typed call sites from shared query execution. [Installed growth matrix](../../qualification/measurements.md#reachable-queries-per-entity-on-0280).
+On 0.28.0, the 8-to-32-entity growth was 2,683 bytes per entity with direct operations, 3,482 with one fluent shape and 4,519 with eight. Further size work should distinguish repeated typed call sites from shared query execution. [Installed growth matrix](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#reachable-queries-per-entity-on-0280).
 
-Three fetch-wrapper experiments on 0.28.1 left the eight-shape slope above the comparison ceiling. Keep the shared raw executor and the existing session read borrow through typed entity decoding. Revisit this boundary if a candidate preserves that lifetime and improves the measured size and read costs. [Matched PocketIC runs](../../qualification/measurements.md#fetch-wrapper-experiments-on-0281).
+Three fetch-wrapper experiments on 0.28.1 left the eight-shape slope above the comparison ceiling. Keep the shared raw executor and the existing session read borrow through typed entity decoding. Revisit this boundary if a candidate preserves that lifetime and improves the measured size and read costs. [Matched PocketIC runs](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#fetch-wrapper-experiments-on-0281).
 
-The [matched per-entity growth comparison](../../qualification/measurements.md#matched-per-entity-wasm-growth) exercises the same inserts, key lookups and indexed listings on both engines. From 8 to 32 entities, IC DB adds 40% fewer bytes per entity with eight fluent shapes. At 5,818 bytes per entity it fits the 8 KiB budget. Report direct operations and repeated fluent calls separately, and retain read-cost checks when changing either boundary.
+The [matched per-entity growth comparison](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#matched-per-entity-wasm-growth) exercises the same inserts, key lookups and indexed listings on both engines. From 8 to 32 entities, IC DB adds 40% fewer bytes per entity with eight fluent shapes. At 5,818 bytes per entity it fits the 8 KiB budget. Report direct operations and repeated fluent calls separately, and retain read-cost checks when changing either boundary.
 
-For dense-category grouped reads, a declared equality-plus-range index reduced cost when the amount predicate excluded most owners. On 0.28.1 it also raised the full-category count and insert costs. The fluent query already benefits without a hint. Keep index choice workload-specific. [Matched reads and writes](../../qualification/measurements.md#grouped-count-with-a-compound-range-index).
+For dense-category grouped reads, a declared equality-plus-range index reduced cost when the amount predicate excluded most owners. On 0.28.1 it also raised the full-category count and insert costs. The fluent query already benefits without a hint. Keep index choice workload-specific. [Matched reads and writes](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#grouped-count-with-a-compound-range-index).
 
 #### Application qualification
 
-The [installed host comparison](../../qualification/measurements.md#installed-multi-entity-host-footprint-0291-worktree) measures Wasm and install/upgrade cycles for the records fixture with and without the mounted workload. Sharing aggregate admission through the resolved entity descriptor reduced the combined delta from 127,641 to 125,237 bytes. In a separate matched pair, enabling the same retained counts on a second entity still adds 5,984 bytes. A production canister still needs its own size and cycle budget.
+The [installed host comparison](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#installed-multi-entity-host-footprint-0291-worktree) measures Wasm and install/upgrade cycles for the records fixture with and without the mounted workload. Sharing aggregate admission through the resolved entity descriptor reduced the combined delta from 127,641 to 125,237 bytes. In a separate matched pair, enabling the same retained counts on a second entity still adds 5,984 bytes. A production canister still needs its own size and cycle budget.
 
-The [skewed application workload](../../qualification/measurements.md#skewed-application-workload-02310)
+The [skewed application workload](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#skewed-application-workload-02310)
 checks a 128-item listing and exact count on the same Canic mount. Moving an
 item changes indexed membership and invalidates an in-progress count. A new
 count finishes across upgrade. The fixture measures complete listings before
 and after the first post-upgrade update, with budgets of 1, 8 and 32
 candidates per page and a fixed two-row output limit. The qualification
 application uses eight candidates by default and accepts an explicit budget
-for sparse-page and larger-page comparisons. The [live continuation witness](../../qualification/measurements.md#live-listing-after-the-cursor-row-is-deleted) also resumes an empty page after its last examined row is deleted and other items enter or leave the filter. A second mounted case holds filter membership fixed and moves two items across a score-order boundary, demonstrating both a repeated ID and a missed ID.
+for sparse-page and larger-page comparisons. The [live continuation witness](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#live-listing-after-the-cursor-row-is-deleted) also resumes an empty page after its last examined row is deleted and other items enter or leave the filter. A second mounted case holds filter membership fixed and moves two items across a score-order boundary, demonstrating both a repeated ID and a missed ID.
 
-The [mounted batch comparison](../../qualification/measurements.md#mounted-indexed-updates-by-batch-size) measures total cycles and peak handler work for the same twelve indexed changes committed in batches of one, four and twelve. Each run checks the resulting rows, index order and per-batch revision advancement.
+The [mounted batch comparison](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#mounted-indexed-updates-by-batch-size) measures total cycles and peak handler work for the same twelve indexed changes committed in batches of one, four and twelve. Each run checks the resulting rows, index order and per-batch revision advancement.
 
 The CLI demonstrates product schemas, bounded queries and aggregates against a
 temporary local fixture. Version 0.18 adds `db migration-demo`
@@ -2759,43 +2715,20 @@ IcyDB's `db/schema/describe` at `6d421e3`, IC DB reports admitted metadata. Here
 the executable supplies the descriptors, including checked types. Maintained counts
 come from a separate admitted database read.
 
-The 0.20 console adds selected-entity/JSON schema inspection, separate
-reference target/index columns, per-call measured charges, history and quoted
-arguments. These remain fixture presentation and input handling, not a new query
-engine, schema authority or transport contract. The foreground CLI owns editing;
-the prepared Testkit launcher owns the server, including a console-specific
-one-hour total command limit with Testkit 0.111.0 and cleanup on exit (the earlier
-0.106.0 launcher used a 24-hour console idle timeout). No heartbeat or silent restart is added.
-Exact commands, limits and regression evidence live in the
-[installed-console guide](../../qualification/measurements.md#installed-console).
+The foreground CLI owns line editing. The prepared Testkit launcher owns the
+server for the one-hour command lifetime and handles cleanup on exit.
+See the [console guide](../guides/console.md) for commands and limits and the
+[installed-console receipt](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#installed-console) for the measured fixture.
 Frozen IcyDB `6d421e3` supplies the named-schema rendering lesson
 (`shell/render/tests.rs`, `verbose_dossier_golden`) and Rustyline precedent
 (`shell/interactive.rs`); its SQL statement loop and persistent dossier are not
 copied. Host Text owns terminal escaping and table layout; Clap owns command
 admission after Shlex splits words. No deployed representation changes here.
 
-Canic's existing Blob adapter, reviewed at
-[`e84702b`](https://github.com/dragginzgame/canic/tree/e84702b3bdcf4eb209476aadd053df21f18dd8eb),
-established the integration pattern: explicit synchronous application handlers,
-captured callers and reply-encoding traps. Database requests construct existing
-fluent operations with explicit bounds, without a second planner, SQL or a general
-dynamic frontend. A real CLI must consume an explicit adapter/application
-contract; fixture tuple controls are not a public protocol to promote.
-
-The initially isolated adapter probe moved into Canic's working checkout;
-the recorded `make db-test` run passed with its selected dependency graph. The optional
-adapter mounts three synchronous application-supplied handlers; the application
-owns passive request/reply types, method identities, its schema, actual-caller
-authorization and explicit storage initialization. Bounded batches, sparse live
-pages, five upgrades and frozen-source cancellation exercise the existing engine.
-Ordinary Wasm exposes no fixture fault/maintenance controls. IC DB's temporary
-patch and runner are retired, leaving one implementation owner. These Canic
-files remain untracked in the read-only review at Canic HEAD `e84702b` on
-2026-11-16; that review did not rerun qualification or establish delivery.
-At that historical review, application CLI support and a common inspection protocol
-were outstanding. The committed contract and native client below supersede that
-status. See the
-[integration receipt](../../qualification/measurements.md#canic-typed-application-integration-019).
+Canic owns application endpoints. The application supplies its schema, storage
+initialization and per-caller authorization. The earlier three-handler adapter
+was a qualification probe. Its [integration receipt](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#canic-typed-application-integration-019)
+records the bounded batches, sparse live pages, upgrades and cancellation it exercised.
 
 This preserves IcyDB's application-supplied, synchronous caller authorization
 before request construction (`crates/icydb/src/guards/mod.rs`, frozen `6d421e3`).
@@ -2808,2342 +2741,7 @@ replace any tenant/row checks required inside an application's typed handler.
 
 Canic owns the inspection protocol, verified client and installed endpoint tests. Applications decide which callers can inspect a catalogue, selected schema and maintained count. IC DB supplies the schema and admission facts and qualifies bounded fluent listing semantics. The local `db` console operates on the fixture. Its count, schema, aggregate and migration commands share typed request/reply framing over measured PocketIC calls. Command handlers interpret application errors and format results. Frozen IcyDB `6d421e3`, `icydb-cli/src/shell/call.rs`, also separates invocation from rendering. The local fixture uses bounded Postcard for its private methods. Canic adapters own the Wire protocol for mounted application endpoints.
 
-### Current engine delivery and qualification
-
-Maintainer sequencing decision: prioritize application integration and engine
-maturity over further performance tuning. Keep the maintained-prefix counter
-experiment parked and its costs/evidence available. Do not adopt its format,
-metadata obligations or change planner defaults to improve selected benchmarks.
-
-The 0.19 increment adds maintained whole-entity cardinality under the explicit
-format hard cut described in section 4. It does not change schema authoring or
-replace fluent counting, and provides no conversion of earlier stored formats.
-The local CLI exposes this as `db count ENTITY` for its queryable fixture
-entities. It accepts no filtering, limit or continuation options; filtered counts
-remain fluent `db query ENTITY --select count`. This directly calls the existing
-typed cardinality API, with no new engine, cache, metadata or endpoint-generation
-policy. As in frozen IcyDB's `DataStore::exact_entity_count` (`6d421e3`,
-`crates/icydb-core/src/db/data/store/mod.rs`), the result trusts maintained entity
-metadata. IcyDB's journal-overlay deltas and planner-selected prefix-count paths
-are not copied; the CLI does not imply row/index integrity validation or remote
-application support. The existing prefix-count experiment stays parked.
-
-SQLite is the sole external result reference. Installed workloads measure IC DB instruction costs, cycles, Wasm size and stable-memory use directly. Historical comparisons remain attributable to the revisions in their receipts.
-
-The native records witness exercises restricted deletion with 511 staged child removals and one surviving reference. After repointing the survivor, the same batch succeeds. Reopen and indexed enumeration recover all 257 children of the adjacent parent. A separate [installed self-reference workload](../../qualification/measurements.md#cross-chunk-reference-migration-018) measures full-batch refusal with the first or 32nd reverse-index entry still live, followed by bounded deletes across upgrade.
-
-The next qualification emphasis is realistic combinations and operational bounds:
-larger/reference-heavy datasets, aggregate contention, entity/query/endpoint
-composition and independently measured IC DB costs. Maintenance must retain its current narrow
-contract until an extension is deliberately selected. Source-plus-target space
-is accepted; logical cleanup does not imply physical shrink or reusable capacity.
-
-The 0.21.0 slice adds Blob query support and checks retained optional-text extrema and
-large text key/winner pairs through upgrades, exact completed pages and intact
-checkpoint/output refusals. Blob winners use the same checkpoint and finalization
-paths. The public operand enum gains a Blob variant; existing schema identities
-and stored row/key/job representations are unchanged. Retained Decimal averages now also exercise the existing console
-adapter through 13 datasets and upgrades, preserving final-only signed even-tie
-rounding, presence counts and fitting averages of widened totals. The
-[Decimal receipt](../../qualification/measurements.md#retained-decimal-averages-0210)
-distinguishes this from earlier synchronous coverage.
-Frozen IcyDB `6d421e3`'s `value_reducer/tests.rs` and grouped-state
-tests supply the invariant that a selected text value survives later inputs and
-ignores nulls; this witness independently checks durable ownership through heap
-loss rather than copying its value reducer or expression engine. The
-[qualification receipt](../../qualification/measurements.md#retained-variable-sized-values-0210)
-owns workload bounds and evidence; this is not a matched performance comparison.
-
-The 0.18 `make m3-references` probe now checks 256 rows in 128 reference pairs
-across copy chunks and upgrades. Complete-target validation detects a late
-dangling reference before publication; cancellation restores source service.
-The valid case publishes with independently checked row/index bytes and retains
-final-batch restricted deletion. After publication, 254 references to one target
-exercise refusal beyond a deleted prefix and bounded explicit deletion across an
-upgrade. This qualifies the existing mechanism for one small-row entity, not
-nested references or arbitrary populations. Phase bounds and measured
-instructions live in the [qualification receipt](../../qualification/measurements.md#cross-chunk-reference-migration-018).
-
-The M2 slice delivers `Database::query::<E>()` with up to eight comparisons over
-top-level ordered scalar/unit-enum fields, plus absence checks on every optional
-stored type. `filter` adds an AND term; `filter_any`
-adds a nonempty OR clause, ANDed with other terms/clauses. Each alternative can compare an exact literal, another field on the row, or a length threshold. Literal and explicit operand forms bind the same cursor and job identity. One traversal emits each matching row once. Frozen IcyDB
-`6d421e3` composed `CompareFields` under `FilterExpr::or` in
-`db/query/expr/filter/mod.rs`. Here the existing flat clause stores the
-operands directly. All alternatives count
-toward the same eight-term budget; empty or oversized clauses refuse with `Limit`.
-Runtime field names
-resolve against the admitted entity, and operand widths/types must match exactly.
-Equality includes absence; inequality is its complement. Range predicates require
-a present operand and do not match absent fields. No numeric coercion, callbacks,
-arbitrary expression language or separate public dynamic frontend is added.
-
-Primary traversal now intersects mandatory singleton `Eq`, `Lt`, `Le`, `Gt`
-and `Ge` predicates on the primary key with its namespace bounds. It reuses the
-admitted encoded operand: primary keys and comparison components have the same
-ordered encoding. Equal endpoints tighten toward exclusion; contradictory
-intervals finish empty only after all operands and cursor framing are admitted.
-OR alternatives do not narrow this interval. Secondary paths retain their selected
-equality prefix and apply these comparisons to the first field after it. The plan
-carries the admitted fixed-component count already used by DISTINCT; range
-execution does not reconstruct path selection. Bounds cover complete equal-value
-classes, including all trailing components and primary-owner suffixes. With the
-owned self-delimiting component codec, a byte-prefix successor skips that whole
-class; primary exact-key bounds keep their existing inclusive/exclusive rules.
-Optional less-than ranges add a present-tag lower bound so absent values remain
-excluded. Mandatory comparisons on later components and OR alternatives remain
-residual. A derived bound over the 512-byte complete-key cap also remains residual:
-an optimization must not reject an otherwise admitted comparison operand.
-The existing scanner receives the resulting bounds for rows, projections and all
-aggregate terminals. No extra executor, query representation or durable state is
-added. Query/cursor/job identities stay unchanged because the selected path and
-matching sequence are unchanged. A cursor from an older full scan, or a valid
-caller-selected position, intersects rather than widens the interval; ascending,
-descending and inclusive byte retries use the same bound rules. Candidate counts
-can fall and previously budget-exhausted queries can complete. Integrity checks
-cover examined rows, not records outside the selected range.
-
-This adapts the endpoint-tightening algorithm and equal-exclusive/contradictory
-interval lessons from frozen IcyDB `6d421e3`, specifically
-`query/plan/planner/range/bounds.rs` and the primary-range regressions in
-`query/plan/planner/compare/prefix_tests.rs`. Secondary-class boundary lessons come
-from `index/key/codec/mod.rs` (`RangeBoundSide` and component-range lowering) and
-`index/range/tests.rs`. IC DB's concatenated ordered components use byte successors
-instead of IcyDB's framed suffix/owner sentinels. Exact admitted component bytes replace
-its general value/coercion comparison and construction-budget interfaces. The
-bounded eight-term request supplies the preparation envelope. Native witnesses
-compare inclusive/exclusive combinations with integer predicates, cover signed
-extremes and variable-width Principal keys, clamp out-of-range cursors, retain byte
-retries and reopen aggregate progress. Secondary witnesses add duplicate classes,
-optional Text with NUL/Unicode bytes, terminal integer values, exact-cap/oversized
-bounds and old-style logical positions outside the narrowed interval. Wasm
-qualification covers both directions, fixed prefixes, duplicate classes, empty
-ranges and upgrade continuation. These are correctness and candidate-work
-observations, not comparative IC instruction or Wasm-size measurements.
-
-`filter_fields(left, comparison, right)` admits top-level, key-comparable fields
-of the same declared type for Eq, Ne, Lt, Le, Gt and Ge. Text or Blob fields
-can have different size limits within their respective families. Optionality
-may differ. For same-family Text or Blob fields, StartsWith, EndsWith and
-Contains take their exact needle from the right-hand field. Both fields must
-be present. An empty needle matches any present value. These checks are
-residual because the needle varies by row. Two absent values compare equal; ordering requires both values.
-When mandatory equalities or supplied index components fix both fields, the
-planner can disprove Eq or Ne before traversal. A count can prove the comparison
-from a selected key prefix only when that prefix supplies both values.
-Other field comparisons use the row evaluator under the usual candidate budget.
-For residual Eq and Ne, the evaluator compares admitted scalar values directly.
-This follows the typed equality path in frozen IcyDB `6d421e3`,
-`db/predicate/runtime/compare/value.rs`. IC DB admission requires compatible
-types before execution. Literal and field comparisons share scalar equality
-with list and set membership.
-Both fields participate in DISTINCT class admission and continuation identity.
-The fixture CLI accepts `--text FIELD OP VALUE` for a text literal (including
-an empty string), `--bool FIELD true|false` for Boolean equality, and
-`--compare LEFT OP RIGHT` for a field comparison. Fixing `published` lets an
-ordered Document title listing seek a literal prefix on `(published, title)`.
-The [two-page PocketIC comparison](../../qualification/measurements.md#ordered-document-prefix-listing-0234-worktree) checks candidate counts, tied titles and continuation cost.
-Both `db query` and `db aggregate` pass these filters to the fluent builder,
-including on each retained resume. Document queries project `title` and
-optional `note` through typed `select_as` records. The output-byte limit
-applies to the encoded projection.
-The installed-Wasm retained-count witness scans two candidates per call.
-Changing only the right field refuses with `InvalidJob`; that refusal and a
-trapped advance each preserve stable memory byte for byte. After a same-code
-upgrade, the original job finishes with five matches across six candidates.
-The retained console count also checks `title Contains note` over six documents
-with a two-candidate work limit. After a same-code Wasm upgrade, changing the
-needle field refuses without altering stable memory. Replaying the previous
-sequence returns the saved progress. The original job counts three rows,
-including an empty needle and a repeated substring. Changing a source note
-during a separate run invalidates it before it can return a count.
-Ordered field comparisons prove presence for both operands. Comparing a
-field with itself for equality succeeds even when the field is absent. After admission, an ordinary
-count uses entity cardinality when every mandatory clause contains a comparison
-that always holds and no index restriction was requested. Self-inequality and strict self-ordering
-are false even for absent fields. A clause containing only those alternatives
-proves an empty traversal. Inclusive self-ordering matches exactly the present
-values. The same presence proof applies to admitted Text and Blob pattern
-comparisons with an empty literal or with the field itself. Collection
-membership still requires an equal element, even when the needle is empty.
-For a required field the presence test holds on every row. A record member carries
-that guarantee only when both its parent and the member are required. For
-an optional field, an ordinary count can use an admitted present-only index
-containing that field, provided the index also answers the other filters.
-An ordinary index also supports this count when the optional field is its
-first component after the fixed prefix. Its `01` presence tag supplies the
-inclusive lower bound. Counts can read that range directly, and ordered pages
-skip the absent entries in either direction. With additional residual filters,
-the range still narrows traversal while the row evaluator checks each candidate.
-Equality with a required field proves presence for its optional counterpart. Equality between
-an optional field and a direct record member supplies the same proof only
-when both the parent record and the member are required. For optional operands,
-equality also proves presence when a mandatory literal or length filter on the
-other operand rejects absence. An OR clause supplies this proof when every
-alternative directly requires that operand to be present. The planner follows
-one field equality for this check. Inequality to a field fixed to absence by a
-mandatory literal equality also rejects an absent indexed operand. An explicit
-index prefix fixes each supplied component for this proof. For example, on
-the present-only index `(calibration, sample, id)`, the prefix `calibration = 7`
-and the comparison `sample == calibration` together require a present sample.
-Inequality with that same prefix can still match an absent sample. These comparisons
-remain row filters and do not establish a constant index bound.
-This keeps the two-field admission check from frozen IcyDB `6d421e3`
-(`db/query/predicate/validate.rs`) and omits its cross-type coercion rules.
-
-`Contains` on a stored list or set tests exact member equality for elements
-supported by the scalar key codec, including scalar newtypes and unit enums.
-The needle may also come from a top-level field or a direct scalar member of
-a record on the same row. This uses
-the same field type compatibility rules as scalar field comparisons, applied
-to the element type. An absent needle is a nonmatch. The right-hand field
-participates in cursor and job identity just as it does for scalar comparisons.
-For example, a list of `StartedAt` timestamps accepts a `StartedAt` field as
-its needle. An `ExpiresAt` field is refused even with the same underlying
-encoding. A unit-enum literal must match the complete enum contract; changing
-only Rust declaration order preserves that contract. The installed Wasm
-fixture checks each enum variant against a stored set after a trapped
-replacement and a same-code upgrade. A variant present only in a neighboring
-map is a nonmatch. Replacing the set with an empty set removes all matches.
-A native grouped-count test reopens after 512 of 520 candidates, rejects a
-literal substituted for the field with the checkpoint intact, and counts three
-matching rows across two groups. Each matching list contains the needle twice.
-An absent or empty container has no matching member. Text and Blob members are
-compared whole; scalar Text and Blob fields retain byte-substring semantics.
-The row decoder validates the complete container first. The residual predicate
-then reads the bounded item sequence from its field span and compares each
-decoded scalar directly with the typed needle. For unit enums, admission checks
-the enum contract once and the scan compares ordinals. The first match suffices. Maps and
-structured elements refuse admission. This retains the list membership semantics
-from frozen IcyDB `6d421e3`, `db/predicate/runtime/compare/value.rs`, using
-the declared element type and the same equality semantics as scalar field comparisons.
-
-`filter_length(field, comparison, n)` compares UTF-8 bytes for Text, raw bytes for
-Blob, and item counts for lists, maps and sets, including named lists and scalar
-wrappers. Absent values match only Ne. Eq(0) therefore selects present empty
-values and Gt(0) selects present nonempty values. The planner uses the inclusive
-range from zero to the declared maximum to recognize comparisons with a uniform
-result for present values. With a maximum of three bytes, Eq(4) matches no
-rows, Ne(4) matches every row including absence, and Le(3) matches precisely
-the present values. Counts can use cardinality or a covering present-only index
-for those cases. Mandatory length bounds on the same field intersect in the
-declared integer length domain. For example, a three-byte maximum and a
-mandatory length greater than two together fix the length at three. An OR clause is impossible only if every alternative is
-disproved. A length inequality (`Ne`) alone still permits absence. This adapts
-the bound intersection in frozen IcyDB `6d421e3`, `query/plan/planner/range/bounds.rs`,
-to lengths without constructing storage keys.
-A mandatory literal equality or an explicit index prefix fixes the byte
-length of a Text or Blob. The planner can reject a contradictory clause before
-traversal and an index covering the other filters can count entries directly.
-A mandatory literal prefix, suffix or substring on the same field gives a lower bound on its byte length.
-The same bound applies when a mandatory equality or explicit index prefix fixes the pattern field.
-For list and set membership, a matching collection has at least one element regardless of whether the needle is a literal or comes from another field.
-The length uses the original value, including UTF-8 and raw zero bytes.
-For top-level residual length filters the u32 count comes from the validated field span.
-For a direct Text or Blob member of a record, the scanner takes the byte length
-of the borrowed member value. An absent parent and an absent member both match
-only Ne. The continuation binds both the member position and the threshold.
-The threshold is bound to cursor and job identity. `QueryOperand::Length(n)` uses the same term
-inside an OR clause. The local `db query` and `db aggregate` commands pass
-`--length FIELD OP N` to the same builder. Frozen IcyDB `6d421e3` tested Text and list emptiness in
-`db/predicate/runtime/compare/value.rs`; the current row format supplies an
-explicit length without materializing the container.
-
-The fluent methods `filter_absent(field)` and `filter_present(field)` lower directly
-to `Eq(Absent)` and `Ne(Absent)`, preserving cursor and job identity.
-The local query and aggregate commands expose these as `--absent FIELD` and
-`--present FIELD`. When supplied together both conditions must hold.
-Both comparisons also accept optional blobs, lists, named records,
-payload enums, sets and maps. Empty values and unit variants are present. Required
-fields reject absent operands; unknown fields refuse rather than implying absence.
-Other comparisons on non-orderable types remain unsupported. Admission marks these
-fields in one transient presence mask instead of requesting scalar key slots;
-the existing full-row decoder supplies validated byte spans. Execution reads the
-optional tag and shares comparison absence semantics. It still validates the
-entire present value before filtering, without materializing a generic value tree.
-For top-level scalar presence tests, the executor uses the decoded scalar's
-presence or an already required field span. Neither requires encoding the value
-as a comparison key.
-This retains IcyDB `6d421e3`'s structural null/presence distinction from
-`db/predicate/runtime` and missing-path regression lessons, without its separate
-scalar/value predicate dispatch, nested-path rules or SQL null nodes. Existing
-cursor/job bindings, projection, DISTINCT admission and aggregate scanning remain
-the owners of their respective rules. Native probes cover all these type families,
-empty values, malformed tags/rows, paging and retained-job reopen; Wasm checks
-optional-list filtering and projection across upgrades. No durable representation
-or schema grammar changes are needed.
-
-The bounded flat term list carries clause boundaries into the same scanner.
-All operands are admitted before execution, even when another alternative would
-match. Row queries ordered explicitly by a fixed-width scalar primary key can seek each
-ordinary nonunique secondary equality prefix and merge the primary-key suffixes.
-This uses one lookahead per prefix. Each consumed index entry counts as a candidate.
-Overlaps share one owner read and validate each visited physical key. The cursor
-stores the logical primary position and can resume on a primary scan at a lower
-work limit. The frozen [composite union design](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/docs/design/archive/0.16-composite-union/0.16-design.md)
-also requires ordered, duplicate-free output. Here the common owner suffix supplies
-the ordering directly. Aggregates retain their existing paths. DISTINCT retains its whole-class predicate
-proof, now applied to every alternative. OR clauses do not introduce nested trees,
-boolean normalization or persisted query models.
-Clause boundaries enter cursor/job identity only when a clause has multiple
-alternatives, preserving existing conjunction-only bindings and singleton-clause
-equivalence with `filter`. Changed structure or operands refuse continuation.
-
-Both membership methods accept typed slices and convert each member at the fluent
-boundary. Rust `Option<T>` operands map `None` to the existing absent operand
-and `Some` to the underlying value, following IcyDB `6d421e3`’s
-`crates/icydb-core/src/value/input/mod.rs`. Existing field admission checks apply.
-Frozen IcyDB `6d421e3` accepted application strings and byte vectors in the same
-input module. IC DB borrows their contents for the query lifetime, including
-fixed-size byte arrays as Blob literals.
-Typed membership follows frozen IcyDB `6d421e3`’s `in_list` in
-`db/query/expr/filter/mod.rs`. The shared term budget is checked before conversion.
-
-`filter_in(field, values)` lowers directly to that same OR clause of exact
-equalities. It accepts a nonempty list under the shared eight-comparison budget;
-duplicates consume budget but never duplicate rows. Optional absence matches an
-explicit absent member, with no SQL null rules or implicit conversion. The same
-ordered equality clause shares cursor/job identity; reordering members refuses
-continuation. This retains IcyDB `6d421e3`'s equality and duplicate-result lessons
-from `db/predicate/normalize/tests/owned_membership.rs`, without its sorting,
-deduplication or canonical membership representation. Both fluent methods share
-clause construction; no temporary member collection or new execution path is needed.
-An OR branch on Text or Blob byte length can supply an interval endpoint
-when its bound proves the present empty value. Every branch must identify an
-exact value on the same component for this interval to apply.
-For counts, when both ends of the selected membership interval encode the same
-value, every index entry in the interval proves the clause, including tied
-owners of a record-member value. On a secondary index with a fixed-width
-component, including a leading component of a unique compound key, the same
-proof holds when the clause includes each encoded value
-from the lowest to the highest. The planner searches the supplied operands for
-each successive encoded key, borrowing their bytes directly. The eight-term
-limit allows at most seven successful steps. A gap retains
-the ordinary residual check unless another proof covers the clause.
-
-`filter_not_in(field, values)` adds consecutive ordinary `Ne` filters in supplied
-order, under the same nonempty-list and eight-comparison bounds. An absent field
-matches unless an explicit absent operand excludes it. Every member is admitted,
-even if an earlier predicate rejects all rows; duplicates consume budget. The
-equivalent inequality chain has identical cursor/job identity. This retains the
-exact exclusion requirement represented by frozen IcyDB `6d421e3`'s `NotIn` in
-`db/predicate/runtime/compare/value.rs`; its list-value/coercion evaluator is not
-copied. IC DB rejects invalid operands during admission and needs no additional
-comparison variant, negation executor or retained representation. Native oracles
-cover optional values, duplicate exclusions, both page directions, bounds and
-continuation through ordinary inequalities, including retained counts.
-
-`filter_range(field, start..end)` expresses a half-open interval using the same
-`Ge` and `Lt` terms as two explicit filters. This lets callers pass a UTC day
-as a timestamp range and resume either spelling with the same cursor.
-
-`filter_between(field, lower, upper)` is shorthand for `Ge` then `Le`, retaining
-both endpoints, the same cursor/job identity and two ordinary comparison terms.
-Operands must have the field's exact admitted type; absence refuses as a bound
-and never matches as a field value. Reversed bounds match nothing but do not
-bypass admission. This retains frozen IcyDB `6d421e3`'s inclusive `FieldRef::between`
-semantics (`db/query/builder/field/mod.rs`), without its allocated expression tree. For two mandatory literal bounds on the same field, range scans and point probes
-can establish an empty input from the admitted keys before reading candidates.
-This also covers equal endpoints when either comparison is strict, following
-the lower/upper rule in IcyDB’s `db/predicate/simplify/mod.rs` at that revision.
-An alternative inside an OR clause cannot establish a mandatory bound.
-
-`filter_not_between` lowers to one OR clause (`Lt lower`, then `Gt upper`),
-retaining IcyDB's `FieldRef::not_between` semantics and two-term budget without
-general negation. Absence never matches. Equal bounds exclude that value; reversed
-bounds match every present value once, even when both alternatives match. Existing
-single-path traversal bounds apply; there is no two-range seek or union plan.
-Sparse scan/index pages and retained counts through reopen use the same explicit
-comparison identity. This is native qualification, not new Wasm performance evidence.
-
-Two `filter_fields` calls compare a field against inclusive row bounds, using
-`Ge` for the lower field and `Le` for the upper field. For a strict outside range,
-one `filter_any` clause uses `Lt` and `Gt` with `QueryOperand::Field` bounds.
-If one bound is absent the other alternative can still match. These comparisons
-retain the semantics of frozen IcyDB’s
-[`FieldRef` range builders](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/query/builder/field/mod.rs#L199).
-IC DB’s existing field-comparison admission, work limits and cursor binding
-apply to these two terms.
-
-`Comparison::StartsWith`, `EndsWith` and `Contains` admit present Text operands under the declared byte
-limit, for row filters and completed text min/max group selection. Matching is
-literal, case-sensitive UTF-8 with no normalization; an empty operand matches
-every present text value, including empty text, but not absence. All three
-comparisons also accept Blob operands and match raw bytes.
-Shared admission and comparison reuse existing terminated text keys,
-stripping presence and terminator framing only when matching, while preserving
-escaped NUL bytes. This prevents optional empty text from matching suffix U+0001.
-Encoded operands stay unchanged. No codec, schema or job-format change is needed;
-existing comparison discriminants and continuation bindings remain unchanged.
-`EndsWith` and `Contains` remain residual predicates under ordinary scan budgets.
-This retains frozen IcyDB `6d421e3`'s strict text-prefix/suffix semantics from
-`db/predicate/runtime/mod.rs`, without its case-fold/coercion machinery.
-Independent Rust string oracles cover Unicode,
-embedded NUL, presence framing, absence, DISTINCT and completed groups; retained jobs bind both
-input and group text comparisons across reopen. Group operand admission and key
-encoding share one path across counts, extrema and numeric results; the comparator
-receives transient framing metadata, without another durable representation.
-The Wasm witness checks sparse pages,
-byte refusal, cursor binding and upgrade without changing backing bytes.
-
-Text and Blob row filters compare the borrowed field bytes directly with the
-admitted literal or the other field. The row evaluator and fixed-value planner
-share this comparison, including prefix, suffix and substring checks. Embedded
-NUL and literal FF need no escaping on this path. Index bounds and continuation
-bindings still use the encoded literal prepared at admission.
-For operands already encoded as key components, Blob suffix matching checks that the matched suffix
-does not begin at the `FF` continuation of an escaped zero (`00 FF`). Removing
-framing first and checking the preceding byte preserves exact raw-byte semantics
-without decoding buffers or a new predicate representation. Frozen IcyDB's
-`predicate/runtime/mod.rs` at `6d421e3` permits suffixes for Text but only Eq/Ne
-for Blob; this is an IC DB extension using its owned key encoding. Blob substring
-search first finds the encoded needle. A match beginning inside a zero escape
-is ambiguous because a valid occurrence may overlap it. Only in that case,
-decode both bounded components and search the raw bytes once. Each temporary
-holds at most 4 KiB. Both searches take linear time. Text cannot trigger the
-fallback because a UTF-8 needle cannot start with FF. The predicate uses
-ordinary scan work limits and the existing cursor and job bindings.
-
-Mandatory `StartsWith` on the first index field after the admitted fixed prefix
-now narrows that same scan interval. Remove only the encoded Text terminator,
-retain optional presence and escaped UTF-8 bytes, and use the existing byte-prefix
-successor for the exclusive upper bound. Empty prefixes span present text,
-including empty text, without admitting absence. The derived bound is checked
-after removing the terminator; oversized bounds stay residual. OR alternatives,
-later fields and completed-group selection do not become seek predicates.
-This carries forward the empty/NUL/Unicode-boundary cases in frozen IcyDB
-`index/range/tests.rs`, using the owned component codec instead of its semantic
-Unicode-successor construction or lower-only mode. Even a prefix ending at the
-maximum Unicode scalar has a bounded byte successor under the index namespace.
-Native string oracles cover both directions, DISTINCT, exact-cap/fallback bounds,
-existence/counts and retained-count reopen. Wasm qualifies a fixed-prefix compound
-index, empty/nonmatching/NUL/terminal-Unicode prefixes and byte retries across
-upgrade. Stored formats, selected paths and cursor/job bindings do not change.
-
-`Contains` means literal substring search, distinct from collection membership.
-It retains IcyDB `6d421e3`'s `TextContains` behavior and null/empty/Unicode lessons
-from `db/predicate/runtime`, without adding its separate executable node,
-case-folded mode or generic value evaluator. Feature-free `memchr` 2.8.3 owns
-the byte-search algorithm with [linear time and constant extra space](https://docs.rs/memchr/2.8.3/memchr/memmem/fn.find.html).
-This avoids a custom matcher and quadratic repeated-window comparisons.
-A valid UTF-8 needle cannot start inside an escaped NUL's FF byte or a UTF-8
-continuation byte, so searching the unframed comparison keys preserves literal
-substring semantics. Native tests compare with Rust strings, including long
-repetitive inputs and escaped NULs. Existing row/operand limits bound each search;
-no search cache, compiled pattern or persisted search state is introduced.
-
-The maintainer has deferred a restriction on which queries may search inside
-Text values. The current fluent and fixture APIs still admit substring scans.
-The eligibility rule remains open. Exact list and set membership follows the
-separate contract above.
-
-The `literal_text_scan_cost` PocketIC probe counted matches across 256 documents
-with 32-byte titles. Every case fetched all 256 rows. The unfiltered fluent
-count used 3,880,082 instructions. Exact equality used 4,692,494, and substring
-matching used 4,860,382 with a one-byte needle or 5,021,192 with a 32-byte
-needle. All three filtered counts matched only the last row. These figures cover
-database open through result formatting inside the measurement endpoint. Larger
-text fields, multiple predicates and other access paths need separate evidence.
-
-This retains frozen IcyDB `6d421e3`'s full-child admission from
-`db/query/predicate/validate.rs` and OR short-circuit semantics from
-`db/predicate/runtime/mod.rs`. Its recursive predicate copying, normalization and
-multi-path planning are not copied: this slice has a flat eight-comparison bound
-and one proven access path. Native qualification covers independent boolean
-oracles, bounds, optional absence, planner safety, DISTINCT and retained reopen.
-The Wasm witness covers bounded pages, exact query identity, upgrade and unchanged
-backing when a conjunction cursor resumes after a same-code upgrade.
-
-Primary-key order is the default. `using_index(name, prefix)` adds exact leading
-component constraints and uses the complete physical index order, including the
-primary-key suffix on nonunique indexes. `reverse_order()` reverses that whole order.
-An admitted unique index also supplies a live order when the requested leading
-terms cover its varying components in index order and one direction. With those
-components equal there is at most one matching owner, so trailing requested
-terms and the implicit primary key cannot break ties. The varying unique
-components determine scan direction. Sparse membership must still be proven.
-Frozen IcyDB `6d421e3` checks deterministic index ordering and direction in
-`icydb-core/src/db/query/plan/order_contract/mod.rs`. IC DB makes this proof
-during path selection and uses its existing forward or reverse cursor traversal.
-Two mandatory inclusive literal bounds on the same field and exact value also
-fix an index component. Frozen IcyDB `6d421e3` simplifies conjunctions in
-`icydb-core/src/db/predicate/simplify/mod.rs`. IC DB derives the equality
-from the admitted request for path selection. Both comparisons still count
-toward the term budget and bind the cursor. A bound inside an OR clause does
-not independently establish this equality.
-Sparse indexes require presence proof for every optional indexed field: either
-a present prefix operand or a mandatory filter clause whose every alternative
-requires that field to be present. An incomplete sparse path refuses rather
-than silently losing matching rows. Prefix admission and complete-key bounds
-share the direct-read implementation.
-`order_by(&[...])` accepts 1–4 distinct ordered top-level fields and appends the
-primary key unless explicitly listed last. It prefers a complete ordered path;
-`reverse_order` reverses every component together. Unknown/unorderable fields,
-duplicates and a nonfinal primary key refuse. With an explicit index the same
-order proof checks that requested path. Without `order_by`, existing primary or
-explicit-index semantics and cursor bindings remain unchanged.
-
-As in Toko's typed query facade (`2f45ba193`) and frozen IcyDB's
-`6d421e3` `db/query/dynamic/mod.rs`, appending a sort field gives it lower
-priority than preceding fields. `order_asc(field)` and `order_desc(field)`
-append to the same order used by slice-based queries.
-`order_by(&[(field, SortDirection), ...])` replaces that field list with
-individual ascending/descending directions. An omitted primary key is appended
-ascending; `reverse_order()` reverses all components. A physical index remains
-eligible only when every varying component agrees with the primary tie-breaker's
-direction. Equality-fixed fields may differ. Incompatible automatic paths use the
-same bounded complete sorter; explicit paths refuse. Existing all-ascending
-orders retain their cursor identity. Other direction lists add a bounded signature
-suffix; changing directions cannot reuse a live cursor.
-
-Selection first admits all predicates, including contradictions. Two mandatory
-literal equalities that require different values of one field prove empty input.
-The same proof applies when a mandatory equality disagrees with an explicitly
-fixed index component. Pages finish without a continuation and counts return
-zero with no candidate visits. Unvisited owners receive no integrity check.
-A fixed value can also disprove an equality or inequality inside an OR clause.
-Fixed scalar operands decide ordered comparisons using the row filter’s key order.
-For Text and Blob, fixed operands also decide prefix, suffix and substring
-predicates using their original bytes. Frozen IcyDB `6d421e3` separates strict
-and case-folded text comparisons in `db/predicate/semantics/mod.rs`; IC DB
-uses exact UTF-8 or raw Blob bytes. Two required prefixes on one field must agree up to the shorter prefix. Suffixes follow the same rule from the end. A fixed field operand supplies the same bytes as a literal for this proof. An unfixed haystack with compatible bounds still needs its usual
-access path and work budget.
-Skip traversal only if every alternative in that clause is false. This covers
-`filter_in` excluding a required value and `filter_not_in` forbidding it.
-For key-only counts, one alternative proven true by the selected index prefix
-or a mandatory primary-key equality satisfies its OR clause. Other mandatory clauses still need independent
-proof. If no alternative is proven true and one is unknown, the clause remains
-a row predicate. Only explicit
-prefix components and singleton literal equalities establish fixed values. This follows the validation
-precedence in frozen IcyDB `6d421e3`, `db/query/plan/planner/index_select/mod.rs`,
-using the existing bounded conjunction and index prefix. An absent component
-in an explicit index prefix or a mandatory absent equality produces an empty traversal when another mandatory clause
-requires that field to be present in every alternative. Sparse-index admission
-and this empty-range check share the presence proof. Frozen IcyDB
-`6d421e3`, `db/query/plan/planner/predicate/mod.rs`, likewise uses empty
-access for a provably impossible null test on a primary key. IC DB applies
-the rule to admitted optional-field filters; invalid operands still refuse. Singleton equality terms
-supply exact leading index operands; all predicates remain residual checks.
-An equality inside a multi-alternative OR clause cannot establish a fixed field
-or an index prefix, even when several alternatives happen to be identical.
-Ordering compares requested and physical field sequences after removing constant
-components, ending at the unique primary key. Presence proof does not fix a field
-to one value or create an equality prefix. For ordinary ordered pages a mandatory literal primary-key equality selects the
-primary range before comparing secondary indexes. The one possible row satisfies
-any admitted order and still passes all residual checks. Fresh DISTINCT projections
-also use this seek. Explicit index requests and resumed pages retain their traversal
-contracts. This reuses frozen IcyDB
-`6d421e3`’s primary-lookup preference (`db/query/plan/planner/mod.rs`) with the
-existing primary range scanner. Automatic selection considers only prefixes
-that can form a complete physical key within 512 bytes, including the owner
-suffix where required. An absent component also disqualifies a derived prefix
-on a present-only index. The admitted predicates still apply on the selected
-path. Explicit prefixes go through the original strict admission.
-Compatible secondary indexes rank by longest
-equality prefix, then fewest fields, then logical name. Prefer direct primary
-traversal when it supplies the order and no compatible index has a restrictive
-prefix. This is deterministic bounded metadata inspection (at most eight indexes
-of four components), without statistics, catalog state or plan caching.
-When automatic selection finds no complete path, the bounded complete sort below
-applies; an explicitly requested path still refuses an incompatible order.
-Sparse membership and execution share one absence rule: `Ne(Absent)`, present
-equality, ranges and text comparisons exclude absence; `Ne(present)` does not.
-An OR containing an absent member or a different field cannot prove presence.
-When the next indexed component is optional, `filter_present` seeks to the
-present tag. The range includes present empty values and fully covers this
-filter for counting. Inequality against a present literal can still match
-absent rows. Each component of a compound sparse index is checked independently.
-Once the planner proves that the index contains every possible match, each entry
-proves presence for every indexed component, regardless of its position.
-A count can therefore scan just those keys within its work budget. Predicates
-on other fields still need their own proof or an owner read. This adapts
-IcyDB `6d421e3`'s nullable-guard lessons from
-`db/query/plan/planner/index_select` and its implication regression tests to the
-existing flat eight-comparison contract. It adds no recursive implication engine,
-predicate normalization, copied proof objects or durable metadata. Native checks
-cover compound membership, ordering, DISTINCT and retained-count reopen; the Wasm
-witness covers absence refusal, byte limits and both page directions across upgrade.
-Newly eligible paths participate in the existing deterministic selection. If a
-physical path changes, old cursor/job bindings refuse and callers must restart;
-unchanged selected paths retain their identities and cleanup remains available.
-The [M2 closeout](#m2-bounded-query-closeout) records the supported sorting and DISTINCT combinations.
-
-**Automatic unique lookup (0.23.12).** For fresh entity reads and ordinary field projections, mandatory literal equalities on every component of a unique index admit
-an exact index range in either filter order. At most one owner qualifies, so
-any admitted output order holds. Frozen IcyDB `6d421e3` uses the same reasoning
-for exact primary-key reads in `db/query/plan/covering/mod.rs`. The scanner validates the owner and
-checks residual predicates. Sparse indexes require present values in every
-optional component. After predicate and continuation bounds are intersected, identical inclusive endpoints identify one physical key. Row traversal then uses Storage’s exact lookup and runs the ordinary owner, row and predicate checks on a hit. [Exact-key measurements](../../qualification/measurements.md#exact-key-fluent-reads-on-storage-0801) Existing
-cursors continue on their admitted traversal. Partial keys and OR alternatives
-alone do not prove uniqueness. The literal comparison methods `eq`, `ne`, `lt`, `lte`, `gt` and `gte` follow frozen
-IcyDB `6d421e3`'s `db/query/expr/filter/mod.rs` spellings and construct the same
-predicate as `filter(field, comparison, value)`. Both forms share cursor identity. The `first` terminal returns an entity, a proven miss, or a work-limit
-refusal when traversal stops before either outcome.
-
-On an unfiltered primary-key `Database::page()`, a full page checks one more
-physical key in the same iterator. Its entity prefix determines whether to
-return the last emitted ID as a continuation. The next value is decoded only
-if the caller resumes. This describes exhaustion at read time on a live traversal.
-
-Use `get::<E>(key)` for a known primary key and `get_many::<E>(&keys).fetch()`
-for a page of related keys. The bulk call accepts a slice of raw keys or
-entity-typed IDs, like frozen IcyDB `6d421e3`’s `db/query/typed.rs` for typed IDs.
-Database, store session and canister session share
-this read path. The canister session selects the declared store once, and the
-builder owns its bounded key list. A session builder retains the attachment and takes one read borrow at `fetch`, observing commits since construction. The batch admits the entity once, reads up to 128
-positions and preserves input order, duplicates and missing slots. This carries
-the positional contract of frozen IcyDB `6d421e3`,
-`db/session/query/exact_key/mod.rs`, into the existing typed read path. The
-positional bound is independent of page size. A request for one distinct key uses a point lookup. For multiple distinct keys,
-IC DB groups the complete physical keys in sorted order with a 128-bit input-position
-mask per key. Storage shares routing reads and visits each hit or miss once.
-IC DB decodes each hit directly into its caller slots and returns the first decode
-error to the visitor, which stops traversal. Only one stored value is passed to
-IC DB at a time. The projected bulk read accepts the same generated columns
-as fluent `select`. Each hit validates the entire stored row and its physical
-primary key, then decodes the selected field spans in caller order. Frozen
-IcyDB's [exact-key reader](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/session/query/exact_key/mod.rs)
-also deduplicates stored reads and preserves caller positions. IC DB uses its
-128-position and schema-declared row bounds and returns owned typed values.
-Toko's asset/thumbnail flow at `2f45ba193` illustrates why
-the order of the input page matters. A query's `filter_in` instead selects
-matching entities once in query order. When every alternative in one OR clause
-is a literal equality on the next traversal component, the shared scanner
-can seek between the smallest and largest encoded members. For a secondary
-field the exclusive upper bound is the successor of the greatest member’s
-full prefix, preserving every tied owner. Primary keys and owner suffixes
-use inclusive endpoints. Aggregate path selection uses the same range proof. Interior nonmembers consume work and are
-checked against the original clause. This extends the inclusive-range principle
-in frozen IcyDB `6d421e3`, `db/query/plan/planner/range/extract.rs`, without
-a second traversal or a new cursor representation.
-
-For a filtered lookup, `try_one()` verifies at most one match across the whole
-query. Like Toko's terminal, it probes for two even after `limit(1)`; IC DB
-reports `MultipleMatches` on a second row and `Limit` when a partial page
-cannot establish cardinality. A continuation refuses. Use `first()` when
-the caller wants the first match in order. Schema uniqueness controls writes.
-At the work boundary, both single-result terminals can check whether the bounded iterator is exhausted. Another entry costs no owner read and yields `Limit` if the answer still depends on it.
-For ordinary `try_one()`, the planner validates every order field and can scan
-the filtered input directly when the requested order would require a sort.
-Ordering cannot affect which single owner matches or whether a second exists.
-During a bounded sort, two retained results prove multiplicity even if later
-rows change their rank. For sorted DISTINCT the sorter counts distinct keys.
-When traversal supplies the requested order, the first validated output completes `first()` without allocating a continuation. Returning the first sorted value still requires proving the order.
-For a record projection, `select_as::<R>().first()` and `select_as::<R>().try_one()` apply the
-same cardinality rules to the output of `select_as::<R>().fetch()`. Byte limits apply
-to the projected records. Inline scalar and tuple selections use the same probes
-through `.select(...).first()` and `.select(...).try_one()`. A match with an
-absent selected value returns `Some(None)`, while an exhausted miss returns `None`.
-Once a second result is proven, reporting `MultipleMatches` needs no output
-space for that result. Duplicate projected values in DISTINCT supply no such proof.
-DISTINCT checks projected field comparability only when it must compare tuples.
-A fixed primary key or a complete unique key identifies at most one owner, so
-a selection may include a record-valued column. A sparse unique key provides
-this guarantee only for matching rows proven to belong to that index.
-DISTINCT also uses the index planner’s one-step equality transfer: when a
-mandatory field equality links a selected column to a directly fixed value,
-that column is constant across matching rows. The target must admit the value.
-An equality inside a disjunction does not supply this proof. A mandatory equality
-between two top-level fields also lets a physical index or bounded sort use one
-component to distinguish both projected values. A mandatory equality with a direct record member also lets
-that exact member distinguish the selected top-level column during an index
-scan or bounded sort. Sibling members and the enclosing record supply no such
-proof. The full projection is decoded in caller order after the owner passes the residual predicate. If one side is
-the primary key and the other side is selected, the projected tuple identifies
-its owner and uses ordinary row pagination. For a unique index, each component
-may likewise be selected, directly equal to a selected field, or fixed by the
-query. The same sparse-index membership check still applies.
-For paginated adjacent DISTINCT, if the scan prefix fixes every component of
-the class key, emitting one validated result completes enumeration. Before a
-match, each work-limited page can still advance past nonmatching owners.
-For DISTINCT in first-occurrence order, the first observed class establishes
-the first result and a second class disproves uniqueness. When literal equalities
-or the selected index prefix fix every projected field, the first validated match
-also proves uniqueness, even if ordering the matching owners would otherwise
-require a complete sort. With varying fields, returning a sole
-class still requires exhaustion. A miss always requires proof of exhaustion. Selecting the first result through a complete sort
-also requires exhaustion.
-
-For application listings use fluent predicates, typed projections, directed
-ordering and live cursors. Grouped counts for a bounded key set compose
-`filter_in` and `group_count` within the existing predicate and work limits.
-Larger sets remain a qualification gap. Offset contracts and accepting serialized
-recursive filters are application compatibility decisions. Filtered deletes
-must collect explicit keys and fit the normal atomic batch contract.
-For a bounded read of physical index entries in
-index order, `index_prefix` also admits partial prefixes of sparse indexes.
-Ordinary fluent queries must cover every possible matching entity.
-Index reads, restricted deletion and maintenance validation share the owner
-lookup. The index value contains the encoded primary key. The lookup checks
-its type and framing and uses those bytes to fetch the row. Each caller still
-checks that the row belongs to the visited index entry.
-
-**Default-order equality pages (0.23.13).** Entity reads and ordinary projections
-may traverse a non-unique equality prefix when the remaining key produces primary-key
-order. Admission uses the same membership and ordering proofs as an explicit
-primary-key order. Index reads validate the owners visited within that range.
-Pre-cut cursors fail the schema binding check.
-Frozen IcyDB `6d421e3` distinguishes unordered traversal from primary order in
-`db/query/plan/planner/prefix/branch_tests.rs`. IC DB promises primary order
-even when the caller omits `order_by`.
-
-After equality fixes every declared component of a non-unique index, the next
-bytes encode the owner primary key. A comparison on that ID tightens the
-physical range, including strict last-ID boundaries in either direction.
-A fully covered count can count those keys directly. With a fixed non-unique
-index prefix covering all declared fields, an ID membership list supplies the
-remaining owner suffix. When only the final declared component remains and it
-is the primary key, the same ID supplies both that component and the appended
-owner suffix. Both copies count toward the physical key-size bound. The existing point-count path probes each distinct
-complete key within budget, including misses for IDs under other prefixes. A synchronous aggregate
-with additional row predicates can still use the prefix when it preserves every usable primary-key bound.
-An individual ID alternative supplies no independent bound; an all-ID literal equality clause can bound the interval as a whole. The scanner checks remaining predicates on each visited owner.
-For synchronous `count()` with a required OR of primary-key literal equalities and
-no explicit index, the planner collects distinct candidate keys. Other clauses
-of primary-key literal comparisons intersect this set using the row evaluator’s
-comparison rules. Each surviving key costs one probe, including misses.
-Sets exceeding the budget fall back to bounded traversal. A predicate involving
-another field still requires ordinary planning. Frozen IcyDB `6d421e3` also
-deduplicates membership inputs in `db/query/plan/planner/compare/mod.rs` and
-tests intersection of borrowed keys in `db/query/plan/planner/predicate/child_tests.rs`. IC DB retains all authored terms for admission
-and leaves validated counts on the owner-reading path.
-A membership clause in which every alternative asserts the same typed literal
-equality fixes that field for index selection. Frozen IcyDB collapses singleton
-membership during access planning in `db/query/plan/planner/compare/mod.rs`.
-IC DB compares the bounded alternatives directly and keeps the authored terms
-for query binding. A mandatory literal inequality on the same field rules out
-that value before the planner checks whether the surviving alternatives fix one
-value. The same check intersects mandatory membership lists: a clause excludes
-a candidate only when all its alternatives reject that value on the same field.
-Literal range comparisons use the same absence and key ordering rules as other
-fixed-value comparisons. An alternative on another field keeps the clause open for that membership proof.
-For sparse-index coverage, a presence test inside an OR suffices when every
-other alternative either requires presence too or is disproved by an explicit
-index prefix or a fixed query value. Field-to-field alternatives use the shared
-fixed-comparison evaluator; an unknown comparison cannot be discarded.
-Equality between two fields transfers a proven presence requirement across one
-comparison. The other field needs independent evidence, so two optional fields
-that are merely equal may still both be absent. Unspecified sparse-index
-components provide no evidence about omitted rows.
-A unique index has no owner suffix. Membership on its last unfixed component
-can reuse the point probes when every preceding component is fixed by a mandatory
-equality or by an explicit prefix. A mandatory comparison between equal fields
-can transfer a fixed literal from a filter or an explicit index prefix across one field equality when the destination field admits the value. For ordering, this fixes both fields on matching rows. Traversal extends its seek through consecutive components with proven values, including a fixed owner ID. The first unfixed or oversized component ends the extension. Owner suffixes remain ordered within it, and page cursors can only tighten those bounds. On primary traversal, a transferred equality bounds both
-ends of the scan to the encoded ID. The same exact range applies when the
-owner ID follows a fully fixed non-unique index prefix. Membership probes
-intersect their literal candidates with the transferred value before accessing
-storage; a surviving hit still evaluates any owner-dependent predicates. The authored comparison remains on the query. Each other clause must be proven by that
-selected prefix or evaluated against the candidate value of the last field. Each
-probe then addresses one complete physical key. Sparse-index admission still
-has to prove that every matching row belongs to the selected index. Once that
-proof holds, absence in a membership list has no physical entry to probe.
-Without a proof of presence, the query must still count matching absent rows. Frozen IcyDB `6d421e3` also relies on primary-key suffix
-order for fixed secondary prefixes in `db/query/plan/planner/predicate/mod.rs`.
-
-**Bounded complete sorting.** If automatic path selection cannot supply
-the requested order, `top(n)` retains the best 1–32 matching rows. For `fetch()`, the sorted result must fit a single page.
-Since 0.26.4 the sorter shares filtered input selection with scalar aggregates.
-It may traverse a secondary index whose bounds narrow the input and whose
-membership includes every possible match. The selector preserves primary-key
-range bounds. Each visited secondary entry still requires an owner lookup and
-validation. A broad index range can cost more per candidate than a primary scan.
-This follows the distinction between index access and materialized order in frozen
-IcyDB `6d421e3`'s `materialized_sort_admission.rs`. IC DB's ordinary bounded
-sort accepts that combination. It checks all scanned rows and residual predicates,
-including records after the eventual output limit would have been filled.
-A ranked result requires proof of input exhaustion. The final allowed candidate can complete the scan when the iterator is exhausted. Another candidate beyond the work bound returns `Limit`. The installed
-[ranked listing check](../../qualification/measurements.md#ranked-project-listing)
-exercises this boundary and compares time-ordered traversal, price-bounded
-complete sorting and equality-prefix complete sorting with SQLite. When the
-price and time indexes coexist, the time index supplies the requested live order.
-
-Retain only encoded output bytes and comparison keys in requested field order,
-including the unique primary tie-breaker. Use the existing component codec and
-projection spans, with a 4096-byte key cap and 128 KiB total retained key/output
-buffer capacity; the separate 32-retained-row cap also bounds container overhead. Full
-entity and projected output share this concrete collector, without generic
-execution specialization. A sorted `fetch()` refuses with `TooManyRows` when another output exceeds the page cap. For `top(n)`, only the winning rows consume response bytes. Any refusal drops
-the whole result. Return `next: None`; no cursor or explicit-index
-fallback is admitted. Retained first-occurrence DISTINCT requires a physical
-input order and cannot use this sort. Indexed live pages
-and their bindings are unchanged. The existing work cap admits 512 candidates on an open-ended scan. Iterator
-exhaustion completes both sorting and collected DISTINCT at the exact work bound. Larger or resumable sorting is outside the accepted M2 envelope.
-
-Bounded selection keeps up to 32 retained rows in requested order. Once full,
-the last key supplies the cutoff: only a strictly better candidate needs a
-binary search for its insertion point or an equal DISTINCT key.
-Insertion can move at most 31 retained row handles. The worst row is dropped
-before copying its replacement output, and completed rows are emitted in order.
-The scanner reuses its temporary component buffer for each candidate key.
-Field offsets also use a scan-local buffer. When the plan requires offsets,
-row inspection overwrites every declared field's range, including absent fields,
-before any consumer reads it. Borrowed field values remain local to each row.
-Only a retained row owns a key copy, charged at its exact encoded length.
-All matching candidates still obey the comparison-key bound, even when discarded.
-The retained buffer cap applies throughout selection, so oversized intermediate
-winners may refuse even if later winners would be smaller. Native full-sort
-oracles and Wasm upgrade checks cover 512 candidates, mixed directions, ties,
-projection, exact work/output refusal and unchanged backing. This adapts frozen
-IcyDB `6d421e3`'s bounded-selection invariant and regression oracle from
-`db/executor/order`; its heap-index optimization serves larger windows and is
-not copied for this 32-row envelope. These are scoped correctness checks, not
-whole-product performance evidence.
-
-Frozen IcyDB `6d421e3`'s `db/executor/order` and its
-`bounded_selection_matches_sorted_prefixes_in_both_directions` regression supply
-the cached-key, deterministic-tie and full-sort-oracle lessons. IC DB reuses its
-own exact encoded keys rather than copying IcyDB's slot/value caches, bounded heap,
-resource trackers or expression ordering. Native/Wasm checks exercise late winners,
-projection, absence/text order, resource refusal and unchanged indexed continuation.
-Per-field descending order complements the existing prefix-free component bytes
-before comparison, preserving exact text terminators, absence and later ties.
-No comparator callback, owned value cache or persisted key format is added.
-Native independent tuple/text oracles cover mixed directions and fixed-field
-index proofs; Wasm/CLI checks cover explicit directions, complete selection,
-resource refusal and direction-bound cursors across upgrades.
-
-Sorted DISTINCT accepts inherently unique entity/primary-bearing projections.
-For other projections, require all varying projected fields to lead the explicit
-order, ignoring components fixed by a mandatory literal equality. This includes
-a direct scalar member fixed on its complete path. The complete sorter validates the requested
-order, then omits fixed components from the physical sort key for both ordinary
-and DISTINCT results. Fixing a sibling leaves the sort member free to vary. If every
-projected field is fixed, matching rows form one class with an empty comparison
-key. An empty input still returns zero rows and a full scan is still required.
-Trailing fields only distinguish source rows with an equal projection. Encode
-the leading components alone and use that key for both equality and ordering.
-For `top(n)`, skip duplicates and retain the best `n` distinct tuples within 128 KiB.
-A discarded tuple cannot qualify later under another primary key. After input
-exhaustion, sort the retained tuples and enforce output bytes. A varying unprojected
-field before the complete projected prefix makes the order ambiguous and the
-query refuses. This retains IcyDB's projected
-equivalence and post-deduplication window rules from
-`db/executor/projection/materialize/distinct` at `6d421e3`, without its global replay,
-canonical value/hash state or cursor machinery. Existing live and unsorted complete
-DISTINCT modes keep their contracts.
-
-Decimal sorting now has independent fixed-scale integer-cent oracles for both
-directions, primary ties, signed extremes, absence, DISTINCT and grouping agreement.
-The Wasm console witness checks `1`, `1.0` and `1.00` collapse together, absent
-values survive sparse-index fallback, and exact work/output refusals preserve
-backing across upgrade. It reuses the existing Decimal projection records; no
-product codec, executor or persisted state changes. This carries the canonical
-decimal-equality invariant from frozen IcyDB's
-`projection/materialize/distinct/tests/canonical_keys.rs` at `6d421e3`, without
-its general value/hash representation. It does not qualify all retained types.
-
-`limit` bounds returned rows (1–32), `work_limit` bounds examined candidates
-(1–512), and the engine bounds summed encoded output-row bytes at 128 KiB.
-Default limits are 32 rows, 128 candidates and 131072 bytes. Literal text operands
-are bounded to 4096 bytes before encoding; eight terms and four prefix components
-bound request preparation. Transport framing and its separate limits remain with
-the host. Every fetched row is structurally validated, including unselected fields;
-predicates borrow a bounded 16-slot field view and only returned rows become typed
-entities. This is transient borrowed data, not a persisted slot layout or a new
-universal owned value tree. Mutation inspection uses the same field decoder.
-
-`select_as::<R>().fetch()` now returns a `QueryPage<R>` using an existing `#[record]`
-declaration as the output shape. It matches 1–16 top-level fields by name and exact
-value shape, including optionality, declared bounds and complete transitive named
-definitions. Entity defaults, managed-time policies and reference enforcement do
-not become output-record policies. No aliasing, coercion, nested path selection
-or computed projection is implied. An output type is not registered in the stored
-schema and changing its Rust name alone does not change query meaning.
-
-Product `.distinct()` admits complete entities and projections
-containing the primary key as inherently unique. A comparable projection containing
-the varying fields of a declared unique index also identifies at most one owner
-if every matching row participates. A mandatory literal equality or a fixed
-component of the selected index prefix can supply any omitted key field.
-When mandatory equalities fix the primary key or an entire unique index key,
-fresh DISTINCT row queries share the ordinary single-owner lookup. Every admitted ordering holds
-for the one possible owner. Its row still passes the normal residual checks.
-The projection must fit the output budget. The comparison-key byte cap applies
-when execution actually constructs a key for deduplication.
-An equality alternative inside an OR cannot supply that guarantee. For sparse unique indexes the planner reuses index
-membership admission. This works even when the requested order traverses another
-index or primary storage. These projections use the ordinary scanner and its live
-page limits. Other live projections must form the
-leading tuple of a selected index after fixed prefix components. Residual predicates may vary inside that tuple.
-Ordering supplies the admitted prefix count for both automatic and explicit paths;
-DISTINCT does not independently infer it from equality terms. All operands and
-residual predicates remain validated, including contradictions.
-Projection field order need not match index order; equality
-covers the complete selected tuple.
-The existing key codec supplies equality, including optional absence. One bounded
-previous-key buffer suppresses adjacent duplicates; examined duplicates still
-undergo whole-row/index validation and consume work. An exclusive cursor carries the last processed physical key and distinguishes
-a class already emitted from one still awaiting its first match. Resuming
-after a nonmatch can therefore emit a later match in the same class. Inclusive
-byte retries revisit an unreturned value. The new exclusive flag uses the
-existing frame size; readers predating the flag refuse that cursor.
-Live updates retain
-live-enumeration limitations, never an exact aggregate input guarantee.
-
-For live indexed DISTINCT, the consumed index prefix can also identify a class
-when every remaining projected field is fixed by a mandatory literal equality.
-For example, with amount fixed, a category index orders distinct
-`(category, amount)` tuples. Owners still pass the residual amount check before
-a class is emitted. A mandatory equality may also fix an unprojected index
-component between projected fields. With `published = true`, the index
-`(category, published, amount)` keeps each matching `(category, amount)`
-pair together. The cursor compares the full physical prefix through amount.
-If publication can vary, the same pair can recur in separate runs.
-When mandatory equalities fix the entire projection, all matching rows belong
-to one class even on a primary-key scan. The existing cursor tracks whether a
-match has been emitted. Nonmatching rows consume work and can yield an empty
-page with a continuation, both before and after the first match.
-
-This retains IcyDB's ordered-adjacent proof and cross-page equality invariants
-from `db/executor/projection/materialize/distinct` and
-`db/executor/pipeline/operators/distinct/tests` at frozen revision
-`6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac`.
-
-For ordered scalar/unit-enum projections without the adjacency proof, the same
-scanner collects all matching input in one synchronous operation. A bounded
-comparison-key set detects nonadjacent duplicates using the same exact tuple
-encoding as grouping and DISTINCT counts. It compares all varying projected
-fields and omits fields fixed by mandatory literal equality or the selected
-index prefix. Each emitted row still includes the complete projection and is
-charged at its full size. The scanner searches a sorted vector
-of owned keys by borrowing its scratch buffer. Only a newly seen tuple retains
-a key and a projected row. Keep only the first matching projected
-record per key, in physical traversal order (reversed for descending queries).
-Every examined row/index is validated, even when its projected key was seen.
-Optional absence is a value; Decimal equality uses declared-scale semantics.
-Unsupported comparison types refuse before traversal.
-
-Complete collection admits no input cursor and returns one page with `next: None`.
-Cap distinct tuples at 32, comparison keys at 4096 bytes and combined retained
-encoded key lengths and projected-row buffer capacities at 128 KiB; collection metadata is separately
-bounded by the tuple cap. The query's output count and bytes must fit the complete
-result. Work exhaustion, including a boundary where exhaustion is not yet observed,
-returns `Limit`, as do cardinality/state/combined-output exhaustion. A single
-projected row larger than the output budget returns `RowTooLarge`. No partial
-success is exposed. Preparation, traversal and result conversion remain in one
-call; no stored seen-set, revision record or job payload is introduced.
-
-This carries forward IcyDB's nonadjacent equality, first representative and hard
-budget refusal invariants from `db/executor/projection/materialize/distinct`
-and its tests at the same frozen revision. It does not copy global replay/window
-pagination, canonical universal values or hashing machinery. Existing comparison
-keys suffice for the admitted type surface; direct adjacent execution still needs
-no set. For scattered duplicates across more than one call, applications needing
-exact values in canonical key order can already use `retained().group_count::<K>().start(…)`,
-resume with `page`, and map completed rows to their keys. This path admits
-at most 32 keys within the retained frame and uses revision invalidation.
-Two bounded compositions cover some larger results. When a full scan fits one
-call, a single projected field can be enumerated in ascending value order by
-repeating a sorted DISTINCT query with a strict lower bound on the last
-returned value. A short page establishes exhaustion; an exact multiple needs
-one final empty query. After an absent value, use `filter_present`. Without an index,
-every page scans the source again; each call reads live data. When a scan needs
-several calls and the value domain has known disjoint ranges, a retained group
-job per range can enumerate the keys. Each range must fit the 32-key/frame
-bounds, including all matches, and the ranges must cover the domain (handle
-absence separately). To claim one exact result, accept only completed partitions
-from the same source revision of the same database incarnation; discard a mixed
-run. Each unindexed partition scans the source once. Frozen IcyDB’s projection
-facade at `6d421e3` replayed input and skipped emitted outputs for global DISTINCT.
-These explicit queries expose their scan costs and use existing predicates and jobs.
-For an unknown domain, `retained().distinct::<K>()`
-scans scattered input once using the retained-job revision, sequence and expiry
-contract. The grouping table retains one projected record per canonical key.
-Lookup borrows the scanner's comparison buffer. Only a new group takes ownership
-of a fixed-length key, so its byte charge is identical during accumulation and
-checkpoint restore. Frozen IcyDB `6d421e3` uses the same ownership rule in
-`grouped_fold/utils/path_key::materialize_path_group_key`. IC DB keeps the ordered
-map and its existing canonical byte comparison.
-Its versioned job binding selects a checkpoint containing the one-byte
-tuple count and the record bytes for each tuple. The one-byte
-tuple count permits up to 255 keys; key, memory and 16 KiB whole-frame limits can
-refuse sooner. The scanner saves no per-key aggregate or frequency.
-For DISTINCT, `.page(size, after)` selects 1–32 completed keys per call and defaults to 32 on the first page. Retained DISTINCT
-supports canonical ordering via `order_groups(Key)` (the default) or `order_groups(KeyDescending)`.
-Direction binds the job and determines the byte charge order for each page.
-Canonical DISTINCT paging walks the restored map in that direction once,
-moving each returned record into the page after its byte charge fits.
-Both directions read the same canonical checkpoint; the default keeps its
-original binding. `GroupOrder::FirstOccurrence` binds a separate DISTINCT job.
-It keeps the first matching representative in input traversal order (ascending
-primary key by default, or the specified index order). For first-occurrence jobs,
-fluent input ordering uses the row planner to select a matching primary or index
-traversal. Reversing the traversal also reverses its primary-key tie-breaker.
-An order requiring a sort refuses before allocation. Input order and direction
-bind the job on every resume. Checkpoints encode the
-same count and projected records in encounter order. Restore rebuilds the
-membership map, rejects duplicate keys, and recovers positions from that
-sequence. Group checkpoint restore feeds each projected field directly from the
-row decoder to the same tuple-key builder used during accumulation. The 255-key and 16 KiB bounds also apply here. As in frozen IcyDB
-`6d421e3`'s projection materializer, later equal keys preserve the first
-representative. The retained checkpoint avoids replaying input for each page.
-Only projected record bytes count toward the output budget. The 0.25 release used transport version 2 above position 32 and version 1 below or at that boundary. A changed source
-invalidates an unfinished run. Completed pages keep their captured revision.
-The [release-boundary probe](../../qualification/measurements.md#ordered-distinct-release-compatibility)
-verified that the 0.25.0 candidate resumes both an unfinished canonical DISTINCT
-job and a completed page cursor from 0.24.4.
-For M2, keep exact scattered DISTINCT within one retained frame. Capacity
-exhaustion returns `Error::Limit` without publishing a partial result or advancing
-the last successful checkpoint. A smaller output page cannot make the retained
-set fit. Callers can cancel the job to release its slot. For a live listing
-where the access path puts equal keys together, adjacent DISTINCT already pages
-without retaining the whole set. Its live cursor has different consistency
-guarantees from a completed revision-bound job.
-
-Revisit larger exact results when a workload needs more retained keys or bytes
-and requires one source revision across pages. Widening the tuple count alone
-would leave the byte limit in place. Spilling keys into another collection
-would require bounded writes and cleanup across cancellation, expiry and upgrade.
-The existing one-frame contract keeps those operations within the job's current
-storage lifecycle.
-
-Native witnesses
-cover result/work/byte/cardinality/state/key bounds, optional text, Decimal equality,
-varying predicates and corruption in a later duplicate; Wasm/CLI witnesses cover
-complete results and refusals across upgrade. Durable state and existing adjacent
-cursor identities remain unchanged.
-
-Synchronous `exists()` returns `Aggregate<bool>` using the same admitted path and
-scanner. It validates each examined row/index and stops at the first match,
-including for a list of complete primary or secondary keys. When the distinct
-candidate keys fit the work budget, it probes them in physical key order.
-Before fetching owners for unresolved predicates, point probes apply the same
-contradiction check as range scans. An impossible required clause costs no probes.
-A missing key spends one probe and fetches no owner. An index hit requires owner
-validation even when the key alone satisfies the filters. If the list exceeds
-the probe budget, the range scan can still find a match on the final allowed
-candidate. After the last allowed nonmatch, the range iterator can establish
-exhaustion and return false. If another entry remains, existence returns `Limit`
-before inspecting that entry or fetching its owner. Processing the inclusive terminal key of the physical range
-establishes exhaustion within the same candidate budget, including when that
-row fails a residual filter. Ascending traversal checks its upper bound and
-descending traversal checks its lower bound. A matching row deferred by the
-output-byte limit must still be retried. Row pages, reductions and key counts share this rule.
-A secondary equality prefix may still contain many owners. Existence does not materialize an entity or
-inspect later rows after a match. The result occupies one logical byte. Output
-`limit` does not truncate input; cursors, DISTINCT, input ordering and group
-modifiers refuse under the scalar admission rules. Without an explicit index,
-a covered primary range takes precedence. An index equality prefix covering
-every predicate uses the same proof as count. When multiple indexes cover the same equalities, a complete unique key proves exhaustion on the matching entry. A one-candidate count can therefore finish regardless of index declaration or name order. For residual filters, a complete unique key bounds the scan to one owner, including when an ID inequality needs to be checked on that row. An exact primary-key lookup retains priority for a residual scan. Otherwise, existence and synchronous row count may use a mandatory leading equality
-prefix or a mandatory range on the first index field if it preserves the available primary-key restrictions. A presence test on the required primary key or an inclusive comparison at a proven physical domain extreme imposes no restriction to preserve. For a row scan the same holds for an ID membership interval spanning both proven domain extremes. Membership still filters every candidate. Terminals supporting individual ID probes preserve that access path. Both require complete index membership and a representable bound. At equal prefix length, aggregate scans prefer an index whose next component admits a mandatory encoded range bound, then fewer index fields and the logical name. An inclusive all-zero lower or all-ones upper endpoint on a required fixed-width component excludes no keys. It gives no range preference in automatic selection. The same rule applies when the smallest and largest membership operands span the entire component and trailing keys require an interval scan. For required Booleans the encoded endpoints are 0 and 1. For required unit enums they are zero and the last ordinal in canonical variant-name order. An inclusive upper bound on the minimum or lower bound on the maximum fixes a unit enum, integer, Date, Timestamp or Duration to that present value, including on optional fields. Integer bounds use the exact signedness and width of the field. For these discrete types, a strict comparison below the minimum or above the maximum proves an empty traversal. Date range ranking uses the encoded calendar endpoints for years 0000–9999. An inclusive bound covering the domain tests presence, so a count can use maintained cardinality on a required field and must exclude absence on an optional field. Two mandatory bounds can also isolate one integer, unit-enum variant, Date, Timestamp or Duration when one or both are strict. The planner checks adjacency in the admitted domain. Dates step by one calendar day and timestamps and durations by one millisecond. Each successor is checked at the maximum. Two mandatory strict bounds on consecutive values of the same field prove empty input for any selected traversal. An interval spanning those endpoints covers the full domain, even when the membership filter excludes interior values. An ordinary optional index starts with absence. A membership interval from absence to a proven greatest present value covers that index, while an interval starting at the first present variant skips absence. An admitted present-only index already excludes absent entries, so a full present range can serve as a fallback. A narrower range ranks ahead of it with equal coverage and fixed prefix. On Text and Blob, byte length equal to zero, at most zero, or less than one fixes the indexed value to the present empty string or blob. Collection length filters retain their existing row semantics. For Text and Blob, an empty prefix and an inclusive lower bound of empty both test presence. Neither narrows a required field. A strict upper bound of empty matches no row, including when the field is absent. A Boolean range admitting one present value fixes the component for ordering, DISTINCT and prefix selection. Inequality against a Boolean literal fixes its opposite when the field and its parent are required. An absent optional field also satisfies that inequality. Boolean bounds below false or above true exclude all rows. Inclusive bounds covering both values prove presence and can use maintained counts on required fields. An inclusive upper bound of empty fixes the field to its present empty value for prefix selection and contradiction checks. Membership on a complete physical key gets a point-probe preference only for terminals that can execute those probes. Field counts, grouping, DISTINCT reductions and bounded sorting rank their actual scan intervals. An index that proves predicates can still answer a scalar count from keys alone. For grouped counts and existence checks, predicate coverage by itself cannot avoid the owner read. Existence validates each visited owner. An ordinary count reads owners only when the selected keys leave a predicate to evaluate. Count must establish exhaustion within the candidate budget.
-This carries forward frozen IcyDB `6d421e3`’s separation of access bounds and
-residual predicates in `db/query/plan/planner/index_select/mod.rs`. An existence check on an index hit
-fetches and validates its owner. An empty prefix range returns false
-without fetching a row. The transient existence accumulator has no admitted job checkpoint.
-This retains frozen IcyDB `6d421e3`'s false-initial/true-on-match reducer semantics
-from `aggregate/contracts/state/reducer` and `grouped`; early completion is a
-small scanner branch instead of a copied expression/reducer framework. Native
-tests cover budgets, empty/no-match input, presence filters, index paths and
-corruption before versus after the first match. Wasm and the installed-layout
-CLI qualify `db query --select exists` through the same terminal across upgrades.
-
-The first counting terminals are synchronous `count()` and
-`group_count::<Record>()`, returning `Aggregate<u64>` or
-`Aggregate<Vec<GroupCount<Record>>>` with execution/encoded-output costs. Counts
-include every matching row; an absent group key is a group, not a discarded
-operand. Empty scalar counts yield zero and empty grouped counts yield no groups.
-`using_index(name, prefix).count_index_entries()` counts physical keys in the selected secondary index range. It accepts the index’s typed leading operands and refuses additional row predicates. It fetches zero owner rows, so a dangling entry contributes to the result. The range iterator proves completion even when its length exactly matches the work limit. One further entry returns `Limit` before its key or value is inspected. The same rule applies to primary-key intervals and covered index ranges selected by `count()`. The operation adds no stored metadata or write work. The [prefix-count comparison](../../qualification/measurements.md#prefix-count-paths-0234) measures this contract alongside owner validation and legacy maintained counts.
-
-For membership counts over complete physical keys, a fixed index prefix can
-settle alternatives in a mandatory OR clause. A true alternative admits the
-whole clause. When the prefix disproves an alternative, the remaining key
-comparisons can narrow the set before probing. If a clause includes a row predicate,
-key-only counting can proceed when each remaining candidate satisfies a key
-alternative in that clause. A candidate that still needs a row is tracked
-until all mandatory key filters have had a chance to exclude it, in either
-filter order. When the surviving complete keys fit the work budget, each
-unresolved key uses the ordinary scanner over that single key to validate its
-owner and evaluate the row predicate. Keys already proved by the filters need
-only an existence probe. Missing keys consume one probe and fetch no owner.
-If the probe set exceeds the budget, the bounded range scan may still complete.
-For the same complete keys, `count_validated()` checks every hit with the
-ordinary row and index validator. It visits each distinct candidate once,
-including misses, and skips rows in the gaps between candidates.
-Each candidate supplies its original typed literal alongside its encoded lookup
-key. The planner can therefore check Text or Blob length and compare the
-candidate with a fixed prefix field on either side of a predicate. A surviving
-candidate consumes one probe even when the database has no such key.
-
-An admitted equality operand whose complete encoded key exceeds 512 bytes
-cannot have a stored entry. Point counting discards that candidate before
-charging probes, including when it appears in the first of two intersecting
-lists. Range endpoints still follow their separate bound checks.
-
-`count_field("field")` counts present values of any top-level stored type,
-including present empty blobs/collections. It reads validated presence tags from
-the existing row spans, without requiring ordered-value support or typed decoding.
-Synchronous field counts, distinct tuple counts and validated row counts use the same equality-prefix
-selection as existence and check every visited owner before counting matches.
-`group_count_field::<Record>("field")` applies that rule to each group and retains
-groups with zero present operands. `count_distinct::<Record>()` counts projected
-tuples, including absence, using a bounded comparison-key set; output `limit` does
-not truncate this scalar count. Filtering out absence before distinct counting
-expresses distinct-present counting. The synchronous scalar count shares the
-fixed-field proof with projected DISTINCT. Its comparison key contains only
-varying fields. A fully fixed tuple still requires a matching row, and the
-scan must establish exhaustion. Retained jobs keep their full checkpoint keys.
-Grouping uses exact top-level ordered scalar/unit-enum record fields. It does not
-require an index or contiguous groups: a bounded transient map uses the existing
-ordered component codec for tuple equality and order. Output keys follow canonical
-field-name order, independent of the source declaration or traversal order.
-
-Synchronous grouped row, field and distinct counts use the same index-prefix selection as scalar counts. They validate visited owners and apply all row filters before grouping.
-All matching input is counted before `limit` selects the first completed groups.
-Synchronous output has no continuation; retained grouped terminals provide
-completed-output pagination under the job contract above. Input cursors, DISTINCT, explicit
-`order_by` and `reverse_order` refuse rather than acquiring ambiguous aggregate
-meaning. Explicit index prefixes and ordinary row filters retain their meaning.
-When the last candidate uses the final unit of work, iterator exhaustion completes the
-synchronous aggregate. Another candidate returns `Limit` before its row or index
-owner is read. Frozen IcyDB also finalizes grouped folds on input exhaustion
-(`executor/aggregate/runtime/grouped_fold/bundle/mod.rs`, `6d421e3`). IC DB
-uses the shared scan iterator for that decision. The
-existing scanner still validates every examined source row/index, including
-nonmatches, and count-only execution never materializes full typed entities.
-
-Initial synchronous group bounds are 32 retained groups, a 4096-byte encoded
-comparison key and 128 KiB retained comparison keys, record capacities and reducer payloads. Map
-nodes and fixed bookkeeping are separately bounded by group cardinality; the
-byte cap is not a measured total peak-memory claim. Group keys have their own
-bound, not the physical 512-byte index-key cap. The validated source-row bound
-limits transient key encoding; oversized keys refuse before retention. Finalization
-visits at most 32 groups and applies the output-byte allowance to key-record bytes
-plus eight count bytes. Work/state/cardinality/combined-output refusal returns
-`Limit`; an individually oversized output returns `RowTooLarge`.
-
-This follows IcyDB's exact grouping/equality and empty/null lessons, inspected at
-`6d421e3` under `db/executor/aggregate/value_reducer/tests` and
-`db/executor/aggregate/runtime/grouped_fold/utils/path_key`. Row count is explicitly
-distinct from IcyDB's present-value reducer count. Shared ordered codecs and named
-record conversion replace a universal owned value/reducer layer for this slice.
-The present-field terminal retains that reducer's tested null-exclusion behavior;
-it does not silently apply null exclusion to distinct projected tuples. The
-`[10, absent, 30, 10, absent, absent]` witness distinguishes row count 6,
-present-field count 3, distinct tuple count 3 and distinct-present count 2.
-These synchronous terminals add no job records, revisions, journal, format or
-macro changes. They establish aggregate semantics independently of the retained
-count/sum/average and grouped-count jobs described above. Further numeric
-combinations remain subsequent implementation work; retained completed-output
-pagination is described above.
-
-`group_count_distinct::<KeyRecord, Record>()` now counts unique projected operand
-tuples inside each group, with overlap between the projections allowed. It shares
-one distinct reducer with scalar `count_distinct`: store comparison keys only,
-using the same tuple encoder as group keys. An absent tuple participates, so an
-all-absent group counts one. This remains separate from present-field counting.
-Within a synchronous group, operand fields fixed by the group key, mandatory
-literal equality or the selected index prefix consume no per-tuple key bytes.
-The complete group key still counts against its own resource limits. Retained
-jobs validate and store complete operand keys in their existing format.
-Scalar distinct counting no longer retains a group map and projected-record copies.
-
-Each set admits at most 32 distinct keys, independently of the 32-group cap. The
-128-KiB query state budget charges each owned tuple’s encoded length, plus the existing
-group keys, output records and reducer payloads. The set is a sorted vector of
-key handles. Binary search locates a duplicate or its insertion position in one
-lookup, and insertion moves at most 31 handles. The lookup borrows the scan buffer. Only a new
-tuple acquires an owned key. Checkpoint restore validates ordered tuple bytes
-before copying them and applies the same charge. Duplicate values add no retained charge, even
-after reaching the set cap. New distinct values that exhaust a bound refuse before
-group filtering/order/output limits; final counts use the ordinary Nat64 selection
-and output path. No cursors, durable seen-set or new schema representation is added.
-
-This retains IcyDB `6d421e3`'s independent per-group distinct-state and cardinality
-lessons from `aggregate/runtime/grouped_fold/bundle`, without importing compiled
-expressions, aggregate bundles or a separate global-distinct execution route.
-Native witnesses cover nonadjacent duplicates, absent and overlapping tuples,
-Decimal equality, independent group/distinct caps, shared byte exhaustion and
-whole-row corruption. The Wasm/CLI probe covers unique amounts, repeated category
-values and an absent note; grouped results survive reopen through the same engine.
-
-The synchronous terminals `min::<Record>()` and `max::<Record>()` accept
-one exact projected field and return `Aggregate<Option<Record>>`. Multi-field
-projections refuse rather than choosing tuple extrema or independent field
-extrema implicitly. Ordered scalars and unit enums retain their stored types;
-optional absence is ignored. Empty/all-absent input returns `None`; a present
-zero returns a record, with its declared optional wrapper when applicable.
-Equality keeps the first encountered value. No index is required.
-
-Counts and extrema share aggregate admission and the existing scanner through
-a closed internal accumulator choice. Extrema retain one ordered component key
-(at most 4096 logical bytes) and one encoded projected value (bounded by the
-4096-byte source row), with temporary candidate encoding bounded by that same
-row contract. This is not a physical peak-memory measurement. Each present operand uses the scanner's temporary component buffer for comparison.
-Only winners are copied. Equal-sized replacements overwrite the retained key and
-value in place. Other replacements charge their own buffers against the group
-allowance. Only the completed result is decoded at the typed boundary.
-The output byte allowance applies after complete scanning, so a large provisional
-winner cannot reject a smaller final result. `None` has zero payload bytes;
-transport option framing is outside this metric. Work exhaustion refuses even
-if a plausible minimum/maximum has already been found. Cursors, DISTINCT and
-explicit ordering retain the existing aggregate refusals.
-
-This adapts IcyDB `6d421e3`'s `value_reducer` null exclusion, strict winner
-replacement and selected-value ownership lessons, including its borrowed text
-regression. Exact schema types and the existing ordered component codec replace
-its numeric-or-strict value comparison here; no universal value tree, coercion
-or generic reducer framework is imported. Native witnesses cover optional zero,
-empty input, decimal agreement, owned text, final-output limits and key/work
-refusals; the Wasm/CLI witness covers exact amounts, absent notes, present zero
-priority, upgrade/reopen and unchanged backing bytes. Scalar extrema also have
-retained start/resume terminals under the contract above. Schema macros, stored
-contracts and cursor formats are unchanged.
-
-`group_min::<KeyRecord, ValueRecord>()` and `group_max::<KeyRecord, ValueRecord>()`
-extend this contract through the same grouping table as counts. Keys use an exact
-record projection; the operand uses an exact single-field record, with overlap
-allowed. `GroupValue { key, value: Option<ValueRecord> }` retains absent-key and
-all-absent groups; empty input has no groups. Output defaults to canonical key order,
-with limits applied after complete input. Encoded bytes count the key record plus
-the present winning record, excluding transport framing. State admission includes
-new groups and growing winners; replacement releases the previous winner's
-charge before admitting its replacement. Temporary candidates remain row-bounded.
-Counts and extrema use the same concrete reducers for scalar and grouped execution,
-with no parallel count map or user-extensible reducer framework. This retains
-IcyDB `6d421e3`'s independent group state, winner ownership and memory-admission
-lessons from `aggregate/contracts/state/grouped/tests` and
-`aggregate/runtime/grouped_fold/bundle`. Qualification covers interleaved groups,
-absence/zero, overlap, independent result oracles, shrinking/growing text winners
-and work/state/output refusals. Retained grouped extrema use the completed-output
-pagination contract above; synchronous terminals return their bounded result at once.
-
-Completed grouped aggregates accept `filter_groups(comparison, operand)`,
-`filter_groups_any(&[(comparison, operand), ...])` and `order_groups(GroupOrder)`.
-Ordinary terms and nonempty OR clauses are ANDed. Up to eight group comparisons
-are admitted independently of the eight input comparisons. Every alternative is
-validated, including branches whose earlier sibling would match. Counts admit
-exact Nat64 operands; extrema admit
-the exact source field type, including declared scale/enum identity. Grouped
-extrema are nullable even for required inputs: absence supports Eq/Ne, while
-range comparisons require present operands/results. Invalid operands refuse even
-for empty input. Row fetches, scalar counts/extrema/sums and distinct counts refuse
-group modifiers, including an explicit default key order.
-
-The stages are input filtering, complete accumulation, group filtering, group
-ordering, output limit and byte admission. Builder call order cannot change these
-stages. Default `GroupOrder::Key` uses ascending canonical keys; `KeyDescending`
-reverses the complete tuple in canonical field-name order, with absence last.
-AggregateAscending and
-AggregateDescending compare completed values and always break ties with ascending
-keys; absent extrema sort first ascending, last descending. The last order call
-wins. Input work and retained group/state caps still apply to groups later excluded;
-only selected output records consume output bytes. Synchronous terminals add no
-cursor or implicit retry; retained jobs keep their completed-output pagination.
-At most 32 aggregate groups reach finalization. The grouping map yields records
-in canonical key order, so finalization can release each encoded comparison key.
-Filtering keeps that order. A stable sort by completed value preserves it for
-ties in either aggregate direction. Each group finalizes and passes its state check before its predicate is tested.
-Only qualifying records and results enter the output buffer. This follows frozen
-IcyDB `6d421e3` at `grouped_fold/generic/page_finalize::push_candidate`. IC DB
-finishes every remaining group even after enough results qualify for the output limit;
-a later overflow still refuses the query.
-For key ordering, the finalizer visits groups in ascending order for the same
-range and resource checks in either direction. It keeps the first qualifying
-groups for ascending output or the last qualifying groups for descending output.
-Both buffers are bounded by the query limit. Retained-job page size selects
-from the ordered result independently.
-For aggregate-value ordering, when the query limit is smaller than the number
-of accumulated groups, the finalizer keeps a sorted buffer of at most that
-limit. Each qualifying group enters after equal-ranked groups, preserving the
-smaller canonical keys across a tie at the cutoff. The 32-group cap bounds
-insertion work. When all groups fit, one stable sort supplies the same order.
-The query limit applies across all pages of a retained result.
-Admitted predicate keys are separately bounded to eight keys of at most 4096
-logical bytes; source literals also retain the row-byte bound before encoding.
-
-OR uses the same flat clause boundaries as row selection, within the existing
-completed-group selector. Retained jobs hash a clause mask only for actual OR;
-conjunction-only and singleton-clause identities remain unchanged. Resuming the
-same leaves under different grouping refuses before checkpoint mutation. No
-predicate AST is persisted. IcyDB `6d421e3`'s
-`query/plan/semantics/group_having/tests` rejects OR on its restricted streaming
-route and checks nested eligibility even for short-circuited branches. IC DB
-retains the completion and full-admission lessons without adding streaming HAVING
-or a general expression compiler: every group finishes before OR selection.
-Native tests cover composition, absence/text/numeric results, overflow, clause
-identity and completed pages after reopen. Wasm checks trap rollback and upgrade,
-including a recorded predecessor's conjunction-only grouped checkpoint.
-
-This preserves IcyDB `6d421e3`'s completion-before-HAVING and
-HAVING-before-pagination behavior from
-`aggregate/runtime/grouped_fold/generic/page_finalize`. Its general projection,
-top-k and page-resumption machinery is not copied: this slice has one aggregate
-value per group and the accepted small synchronous cap. Native witnesses cover
-stage composition, ties, absence, exact operand refusal and resource bounds;
-Wasm repeats group filtering/order after upgrade with unchanged backing bytes.
-The local CLI maps `--group-min`/`--group-max` (inclusive exact typed bounds) and
-`--group-order key|key-desc|asc|desc` to these fluent methods without local result sorting.
-Descending key order retains the same IcyDB finalization lesson: choose the
-canonical direction before applying the output window. Native witnesses cover
-optional compound keys, filtering, limits and reopen; the console witness covers
-all six grouped reducer families and retained count pages across upgrade.
-Retained query identities bind descending key order with a new tag; the three
-existing order tags remain unchanged. A different order refuses without changing
-the checkpoint. No durable payload, schema contract, cursor format or macro
-changes are introduced. Exhaustive Rust matches on `GroupOrder` must handle the
-new `KeyDescending` variant.
-
-Scalar integer `sum::<Record>()` now returns `Aggregate<Option<Record>>` through
-the same scanner. The single-field record names the source field, preserves its
-optionality and explicitly selects an equal or wider integer result type within
-the same signed/unsigned family (including unsigned widening to U256). All other
-projection operations retain their exact-type contract. Narrowing, cross-family
-conversion, unsupported inputs and malformed result shapes refuse before scanning,
-including empty input. Group modifiers and ordinary aggregate-incompatible
-modifiers refuse. Output limits do not truncate input.
-
-The accumulator is one I256 or U256 plus presence, without per-row allocations.
-The 512-candidate work cap bounds signed 128-bit input totals well inside I256.
-Unsigned U256 overflow refuses on addition; final conversion to the selected
-result width reports `ArithmeticOverflow` if it cannot fit. Signed cancellation
-is therefore independent of a narrow overflowing prefix. Empty/all-absent input
-returns `None`; present zero returns a record with the declared optional wrapper.
-Final bytes come from the ordinary database-owned codec. No arithmetic result
-format, persisted state, schema/macro change or dependency is added.
-
-This retains IcyDB `6d421e3`'s absent-input, exact U256 and typed-overflow lessons
-from `aggregate/value_reducer/tests`, without importing its general numeric
-coercion path. Its Nat128-to-decimal representability refusal does not apply to
-this integer-only path. Signed overflow is checked at final result conversion,
-not at the narrower running-result boundary. Native witnesses cover every integer
-width, widening beyond u64/u128, cancellation at both i128 bounds, U256 overflow,
-absent/zero results, source corruption and admission/work/output refusal. Wasm
-checks sums across upgrade and an exact widened total beyond u64, with unchanged
-backing during queries. Retained scalar/grouped sums reuse this arithmetic under
-the job contract above.
-
-Synchronous scalar and grouped sums, averages and extrema reuse the row
-planner's unique lookup when mandatory equalities fix an entire unique key.
-At most one owner can contribute. Residual predicates and row validation still
-run on a hit. Explicit access selection and primary-key equality keep priority.
-Retained jobs use their existing traversal so saved cursors remain resumable.
-
-**Finite float aggregates.** For Float32 and Float64 inputs, sum the exact stored
-values and round once to the input width, nearest with ties to even. Ignore absent
-values, return absence when no value was present, and canonicalize an exact zero
-to positive zero. Report `ArithmeticOverflow` if the rounded result would be
-infinite. A large intermediate total can still cancel to a finite result.
-Traversal direction and checkpoint boundaries must preserve result bits.
-
-The [float accumulator](../../crates/ic-db/src/store/query/aggregate/float_sum/mod.rs) uses
-an integer in units of the smallest subnormal (2⁻¹⁰⁷⁴). One finite operand uses at
-most 2,098 magnitude bits. The retained job limit of one million candidates
-adds at most 20 bits; 34 signed 64-bit words cover that range (272 bytes for the
-total, plus presence). Binary32 uses units of 2⁻¹⁴⁹ and needs at most 277
-magnitude bits per operand. Five signed 64-bit words cover a million operands
-(40 bytes). Rounding directly to binary32 avoids rounding twice near a midpoint. This applies the exact fixed-point sum and final-rounding
-principle described by [Radford Neal](https://arxiv.org/abs/1505.05571).
-Frozen IcyDB `6d421e3` separates integer SUM and decimal AVG in
-`db/executor/aggregate/contracts/state/grouped/mod.rs`. IC DB already shares
-its numeric reducer across traversal paths. Keep that ownership when adding
-the binary64 arithmetic.
-
-The same numeric reducer serves synchronous and retained sums, scalar and
-grouped. Float64 sums and averages allocate the 272-byte total. The Float64 algorithm
-has its own job binding and stores 34 little-endian words with the existing
-presence count. Restore checks the exact payload length and bounds its magnitude
-by the number of present inputs times the maximum finite operand.
-The [installed product witness](../../qualification/measurements.md#float64-sums-across-upgrade)
-covers a real cursor, refusal with preserved backing, a smaller retry and
-reopen after upgrade. Both widths reuse the exact total and present count for averages.
-Finalization divides the magnitude by the present count in subnormal units.
-The remainder participates in nearest-even rounding, including when the result
-rounds to canonical zero. Each operation has its own job binding. A mean of
-finite operands always fits Float64, even when the total alone would overflow.
-
-Decimal sums now use the same accumulator at the field's declared scale (0–28).
-The result record must preserve scale and optionality. Each borrowed value supplies
-its exact fixed-scale coefficient; at most 512 signed i128 coefficients fit I256.
-Final conversion must fit an i128 coefficient at that scale, even when removing
-trailing zeros would fit a different representation. There is no intermediate
-rounding, rescaling or integer/Decimal coercion. Empty/all-absent and present-zero
-semantics match integer sums. The ordinary owned Decimal codec supplies result
-bytes and canonical comparison keys for group filtering/ordering.
-
-This carries forward IcyDB `6d421e3`'s absent-input and typed-overflow regressions
-from `aggregate/value_reducer/tests`. Its general numeric-to-Decimal conversion
-path is not copied. Unlike its bounded running Decimal total, this synchronous
-I256 total permits overflowing i128 prefixes to cancel before final conversion.
-Native witnesses cover scale/optionality refusal, exact cents, 28-place precision,
-both signed coefficient bounds and excluded-group overflow. Wasm repeats exact
-scalar/grouped results after upgrade and verifies unchanged stable bytes, including
-overflow refusals. The CLI seeds three DecimalRow samples through its private write
-endpoint and constructs the ordinary fluent queries; schema and durable formats
-remain unchanged. Averages use the separately selected contract below.
-
-`group_sum::<KeyRecord, ResultRecord>()` now uses that same exact sum reducer inside
-the existing group table. Group predicates admit the result type, not the source
-width: a widened Nat128 result requires Nat128 operands. Absent keys and all-absent
-groups remain; sum and key projections may overlap. Min/max/sum share
-`GroupValue { key, value }`, replacing the narrower GroupExtremum name without a
-compatibility alias. Named imports must change; schema attributes do not.
-
-A bounded completion phase consumes every retained reducer before filtering,
-sorting and limiting. Any group's result-range overflow refuses the whole query,
-including groups outside the requested output. This is deliberately stricter than
-lazy finalization of only selected output. Final result key/record allocations
-replace the accumulator payload's state charge and must still fit the 128-KiB cap.
-At most 32 groups complete; there is no job interpreter or extra durable state.
-Counts and extrema use the same completed-result selection path. IcyDB's one-table
-per-group state and completed-value-before-HAVING lessons remain applicable;
-its lazy/continuation selectors are unnecessary for this bounded synchronous slice.
-
-Native witnesses cover integer widening, absent/zero groups, stable ties, signed
-cancellation and overflow in excluded groups. A large-key witness fits count
-state but refuses sum finalization even when a filter removes all output. Wasm
-repeats grouped sums and selection across upgrade, verifies widened totals beyond
-u64, and checks unchanged backing during reads. CLI selectors construct the same
-fluent calls. The fixture's bounded `--group-min`/`--group-max` text is parsed directly into
-the selected sum result's Nat128, Int128 or Decimal type at its adapter.
-
-`avg::<ResultRecord>()` and `group_avg::<KeyRecord, ResultRecord>()` now accept
-integer inputs of every width, including U256, and Decimal inputs. The result
-record preserves the source name/optionality and selects Decimal scale 0–28.
-The shared numeric reducer retains an exact I256/U256 total and present count.
-Finalization aligns source/result scale and divides once, using quotient/remainder
-to round to nearest with ties to even. The final fixed-scale coefficient must fit
-i128; there is no precision fallback. Empty/all-absent input yields `None`, while
-rounded zero is present. Finalized rounded values determine group filtering and
-ordering, including ties; all groups must finish before selection.
-
-The synchronous 512-candidate cap bounds signed totals and the scale multipliers.
-Unsigned totals too large for I256, or overflowing U256, cannot yield a fitting
-Decimal average after division by at most 512; they refuse explicitly. Otherwise
-division precedes result conversion, so an oversized individual U256 value or an
-unrepresentable sum need not prevent a fitting average. Retained-state admission
-charges 32 bytes for the total and 8 for the average denominator, with fixed
-metadata still bounded by the group cap. No average-specific scanner, group table,
-result format, schema attributes or durable state is added. The private numeric
-module owns sum/average admission and arithmetic; output admission remains shared.
-
-IcyDB `6d421e3`'s `numeric::average_decimal_terms_checked` and reducer tests supply
-the total/count, absence and typed-overflow lessons. Its Decimal division chooses
-the greatest fitting scale up to 18 and rounds ties away from zero. This design
-instead uses the maintainer-selected result scale and ties-to-even contract;
-neither a general numeric conversion layer nor fitting-scale retries are copied.
-Native witnesses cover every integer width, signed ties, repeating fractions at
-28 places, absence, rounded group comparisons and final overflow. Wasm checks
-rounding, upgrade/reopen, an overflowing sum with a fitting average and unchanged
-stable bytes. The CLI's average selectors choose scale 2. Scalar and grouped
-average jobs reuse this Decimal arithmetic. Float64 averages use the binary64
-contract above.
-
-The existing row inspector optionally records at most 16 validated byte ranges,
-including optional presence tags. Filtering/index integrity still use borrowed
-values; matching rows copy only selected field bytes into the output record codec.
-Projection admission resolves the named fields to a 16-bit mask. Group keys,
-DISTINCT tuples, projected output and restored keys visit its set bits from
-lowest to highest. This keeps the declared tuple order and full-row validation.
-Frozen IcyDB `6d421e3` likewise traverses resolved grouping fields in
-`grouped_fold/utils/path_key::resolve_path_group_values`; top-level IC DB
-projections already carry every selected position in their mask.
-The root record adds no extra nesting level to the original entity's budget.
-Full-row validation remains mandatory, including omitted structured values and
-shared depth/node/item bounds. The supplier still fetches the whole row; this is
-selective materialization, not partial storage I/O. Output byte admission occurs
-before copying/decoding and counts projected bytes, so a large omitted blob cannot
-cause `RowTooLarge`. All other page/progress rules remain shared with entity reads.
-
-`QueryPage<T>` reports results, examined/fetched counts, encoded bytes and `next`.
-Reaching a row/work limit may conservatively require a final empty page. An output
-limit retries the first unreturned candidate through an inclusive position;
-`RowTooLarge` refuses an individually oversized match. A cursor carries version,
-query binding and one bounded physical-key position, with a maximum 546-byte frame.
-Binding includes incarnation, schema, entity/access path, exact prefix/predicate
-sequence and direction; explicit ordering additionally binds its field sequence,
-and projected reads bind their field shape.
-Equivalent record names share that shape, while entity/projected-result cursors
-are distinct. Existing entity-result cursor bindings remain unchanged.
-Page resource limits may change. Resume validates all key
-framing and retains no trusted counts or route authority. Callers may select a
-logical boundary; cursors are not authentication tokens or exact-enumeration proofs.
-An unchanged-schema upgrade preserves their meaning; live updates retain the
-documented duplicate/omission behavior.
-
-Frozen IcyDB `6d421e3` supplies the relevant precedents: cursor direction/signature
-mismatch tests, strict token framing, residual-filter admission and borrowed scalar
-projection tests under `db/cursor`, `db/executor/projection/eval` and
-`db/data/persisted_row/reader/structural_slot_reader/tests`. The new path retains
-exact admission, complete residual checks and small borrowed reads, without its
-catalog/layout route pins, authenticated progress counters or historical readers.
-Unlike a lazy false predicate, the chosen initial reader validates the complete
-stored row before deciding membership. Selective output retains IcyDB's direct
-projection lesson (do not construct unused owned values), using existing record
-codecs rather than cached universal values or a slot/catalog envelope. No macro
-expansion, durable state, dependencies or execution specialization were added.
-The ordering increment also retains the uniform-direction/primary-key tie-break
-and equality-prefix lessons in frozen IcyDB's `query/plan/order_contract` and its
-admission tests. One small shared proof owns explicit and automatic paths. Broader
-grouped contracts, construction budgets and expression-label machinery are not
-imported into this structurally bounded field-order slice. Independent full-sort
-oracles check duplicate values, both directions and page/work bounds.
-`make m2-queries` selects native
-and Wasm correctness witnesses. The local `db query [Entry|Document|DecimalRow]` adapter now
-constructs the same fluent calls, with explicit field ordering, direction, bounded
-execution and typed `id`/`id,amount` output shapes. `Entry` remains the default.
-The fixture accepts Entry amount/category filters and a Document entry-reference
-filter. This finite host mapping is not a public dynamic engine or general literal
-language. Supporting another entity requires an explicit typed host adapter;
-schema inspection still covers all entities. Production endpoints remain Canic-owned.
-The old post-page filtering endpoint is removed. Numeric `--after ID` is replaced
-by a hexadecimal cursor, and normal output reports results, work and continuation
-without command tutorials. `make m2-cli` checks real installed-layout use; broader
-remote CLI integration remains separate. Source codecs, schema identity and stored
-data are unchanged; only private fixture transport changes.
-
-Each increment includes its callers, qualification, diagnostics, instructions
-and removal of superseded mechanisms. Record evidence here and in executable
-experiments, not a parallel local issue queue or a second engine. Architecture
-changes require evidence or an explicit product decision. IcyDB remains frozen
-and separate; implementation progress does not authorize deployment or data migration.
-
-### Persistent-record delivery and M1 gates
-
-Before implementing each subsystem, inspect IcyDB's relevant implementation,
-regression tests and explanatory history. Its accumulated work supplies solved
-mechanisms as well as requirements and counterexamples. Identify the user outcome,
-original failure, established solution and changed assumptions; reuse or adapt
-sound code where it fits this contract. Reimplementation alone is not a benefit.
-Carry applicable failure cases into IC DB's qualification. SQL-authored tests can
-still establish retained fluent behavior.
-Do not transplant their SQL transport, schema lifecycle or generated adapters
-along with the invariant. Reading a historical test is not evidence that it passes
-in the new engine, or that every historical requirement remains applicable.
-
-The read/write boundary review at frozen revision `6d421e3` illustrates this:
-[canonical commit-key preparation](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/commit/prepare/mod.rs)
-retains its decoded key, with
-[regressions](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/commit/prepare/tests/mod.rs)
-for truncation, trailing bytes and wrong entity identity.
-[Direct row readers](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/data/persisted_row/reader/direct.rs)
-share row opening and primary-key validation before selected-field decoding.
-These are established ownership/validation lessons for our typed boundary;
-this inspection does not claim every IcyDB read path decodes exactly once or
-establish performance parity. Its historical-layout and journal obligations remain
-distinct from IC DB's exact-schema, synchronous-message contract.
-
-M1 delivers application-defined schemas, not a prescribed user/account model.
-Use a small synthetic parent/dependent schema to establish typed records,
-references and bounded batches, plus unrelated scalar/composite/nested schema
-examples to expose accidental domain coupling. Fixture names are test vocabulary,
-not built-in entities. The retained type-operation matrix defines the scope;
-application-specific fields, defaults and string limits do not enter it.
-
-Keep the current attribute-owned declarations and small generated typed boundaries.
-Section 4 defines the implemented authoring, generated surfaces, inspection output
-and acceptance cases. Typed schemas and `db schema` use the same compiled metadata.
-
-The M1 API journey is create a fresh database; reopen a compatible one; insert
-related records in one bounded batch; look up by primary and secondary key;
-read/modify/replace typed values; reject conflicts; reopen after upgrade.
-Whole-row replacement must distinguish present/absent values and preserve the key.
-If partial updates are exposed, omission and setting an optional field to `None`
-must remain different operations. Generated IDs, defaults and timestamps have
-explicit ownership; conversion from a row must not silently replace a supplied ID.
-The delivered `Database`, `Batch`, typed insert inputs and query APIs implement
-this journey; additional authoring policies need their own explicit contracts.
-
-**Historical M0 entry review (2026-11-14).** The accepted contracts and probes
-permitted M1 implementation. This was an entry decision, not full product
-qualification. Current status is in the milestone table above; sections 4–6 own
-the resulting schema, aggregation and write contracts.
-
-The original scalar-slice acceptance ceilings used the exact section 10 host/profile,
-32-row dataset and reachable operations: 3,085,116 uncompressed Wasm bytes and
-2,976,507 code-section bytes; 1,098,700/1,072,863 instructions for primary-key
-hit/miss; 3,083,202 for the eight-row indexed listing; 2,932,585 instructions and
-10,027,045 cycles for the read/modify/replace call, with complete-journey ceilings
-of 7,022,010 instructions and 21,196,330 cycles including settling. Compare insert
-costs against the baseline's per-position samples, not a best-case average.
-Do not move work outside the interval to pass. A regression needs the maintainer's
-explicit tradeoff decision. These are gates on matched workloads, not universal
-limits on richer features. The initial matched comparison passed these ceilings;
-section 10 records subsequent supplier selections and measurements. New comparisons
-must refresh both sides under a matched graph, not reuse old figures as current costs.
-
-M1's ordinary mutation path owns the atomic entity revision; M2 owns aggregate
-state and advancement. Canic checks
-caller permissions, while the database validates job/query/schema/source identity.
-Concrete job quotas, expiry, upgrade identity and cleanup behavior are implemented
-under section 5's constrained resumable aggregation contract. Completed output belongs
-to its captured input boundary. This requires no row history or ordinary-write WAL.
-Opening is manifest admission, not a scan of every entity revision. Explicit
-revision reads validate the current counter. Batch preparation reads each touched
-entity's counter once, including no-op replacements; only real changes advance it.
-Malformed/missing counters refuse the complete affected batch before persistent
-mutation, and exhausted counters refuse real changes but permit no-ops. No counter
-survives the operation in a cache. Ordinary row reads and unrelated writes can
-proceed despite another entity's broken revision metadata: this intentionally
-narrows corruption detection from eager opening to the operation using that counter.
-Requiring eventual completion under continuous writes later would be an explicit
-scope change; the five contended probes do not establish it.
-
-**Current M1 implementation.** `ic-db` owns shared mutation and storage access;
-`ic-db-macros` owns typed records, canonical codecs and compiled metadata.
-Familiar IcyDB authoring and integrity semantics carry over; its catalog lifecycle,
-public dynamic frontend and generated endpoint machinery do not. Canic owns
-product transport.
-
-**Accepted IcyDB carryover sequence.** Reuse solved mechanisms and failure cases;
-neither the absence of slots nor the absence of runtime values is a product goal.
-
-| Piece | Decision and delivery boundary |
-| --- | --- |
-| Owned scalar codecs | Adapted for the current scalar types, with independent bytes and malformed-input checks. Start remaining rich types from their relevant owned IcyDB codecs and domain-validation cases. |
-| Borrowed field access | Shared stored-key inspection in writes, references and fluent predicates validates values without constructing a complete entity. Field/row validation and physical key/index checks remain. |
-| Selective query reads | M2 predicates and aggregates borrow validated fields; typed record projection copies selected field ranges and decodes only output. The 1024-byte blob witness measures full versus ID-only materialization. It does not measure aggregate or broader query compositions. |
-| Equality, ordering and hashing | Inspect and adapt IcyDB's type-specific rules together before adding predicates, uniqueness, grouping or DISTINCT for each type. Do not let different facilities invent incompatible meanings. |
-| Offset tables | Conditional on measured selected-field workloads. Sequential rows remain the current format; fixed compiled offsets or bounded skipping may suffice. A durable directory needs an explicit format decision. |
-| Decoded-field caches | Conditional on demonstrated repeated field decoding in one operation; no eager general value cache. |
-| Runtime value representation | Add the smallest borrowed/owned representation required by admitted fluent operations. SQL removal does not make shared value handling unnecessary, but does not justify importing the complete existing Value layer. |
-
-The frozen IcyDB
-[scalar view](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/data/persisted_row/codec/scalar/mod.rs)
-and [selective reader regressions](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/data/persisted_row/reader/structural_slot_reader/tests/direct_projection.rs)
-establish useful precedents: borrow variable payloads and avoid a decoded-value
-cache for direct scalar access. Adapt those properties to IC DB's admitted layout;
-do not import historical fallback readers, runtime schema reconciliation or the
-surrounding adapter layers. Retaining IcyDB's mechanisms does not establish parity
-or a performance improvement until matched workloads qualify them here.
-
-| Stored family | Implemented semantics |
-| --- | --- |
-| Finite Float32/Float64 | Exact finite IEEE values; both zero signs normalize to positive zero |
-| U256 | Exact unsigned 256-bit domain; 32-byte big-endian row/index payload |
-| Ulid | Exact 16-byte identity; canonical uppercase text; timestamp-prefix byte order |
-| Date | Proleptic Gregorian years 0000–9999; signed epoch days, including pre-1970 dates |
-| Timestamp | Full signed i64 Unix-millisecond domain; sub-millisecond conversion floors |
-| Duration | Full unsigned u64 millisecond domain; sub-millisecond conversion explicitly truncates |
-| Decimal | Exact i128 coefficient at a declared scale 0–28; no implicit rounding |
-| Nat/Int8/16/32/64/128 | Exact Rust integer domains; no narrowing or floating-point coercion |
-| Bool | Exact true/false values |
-| Principal | Canonical Platform Types identity; zero to 29 significant raw bytes |
-| Subaccount | Exact 32-byte opaque value; lexicographic order |
-| Account | Owner then effective subaccount; absent and explicit-zero subaccounts share one identity |
-| Bounded Text | Exact UTF-8 bytes, without normalization |
-| Bounded Blob | Arbitrary raw bytes; explicit length framing, including empty values |
-| Optional forms of these types | Absence remains distinct from empty, zero and false |
-
-Field validation runs before encoding and after decoding; whole-row bounds apply
-independently. Secondary indexes admit Nat/Int8/16/32/64/128, U256, Ulid, Date,
-Timestamp, Duration, Decimal, finite Float32/Float64, Account/Subaccount, Principal,
-Bool and bounded Text components, including optional values; primary keys require
-non-optional signed/unsigned 8–128-bit integers, U256, Ulid, Principal, Account or Subaccount. Required/optional
-references match the target key type exactly.
-Storage support does not imply arbitrary indexing, predicates or arithmetic.
-Named structured types and the current fluent terminals are described in their
-sections below and in §5. Nested references and schema-owned identity generation
-remain work; no retained capability or product attribute has been retired.
-
-Date fields use `value(item(prim="Date"))`, including optional/list forms and
-scalar set/map keys. `ic_db::Date` adapts frozen IcyDB `6d421e3`'s
-`icydb-schema/src/date/mod.rs` bounded March-cycle Gregorian conversion, strict
-`YYYY-MM-DD` parser, formatting and checked day arithmetic. Its valid epoch days
-are -719,528 through 2,932,896 (0000-01-01 through 9999-12-31). The owned scalar
-codec stores four little-endian signed bytes; keys use sign-biased big-endian
-bytes. Both row and key readers reject out-of-domain values, including unindexed
-fields examined during writes. Optional absence differs from epoch day zero.
-Tag 23 binds the type, without changing schemas that omit it. There is no calendar
-dependency, clock read, timezone conversion or transport codec. IcyDB's numeric
-conversion and Serde/Wire layers are omitted; its leap-century, strict parsing,
-range and overflow failure cases carry over. A separate month/day counter checks
-the complete supported calendar without repeating the March-cycle algorithm.
-Native/Wasm checks cover independent bytes/fingerprints, ordered indexes, collection
-duplicates, unique swaps/refusals, rollback and unchanged upgrade.
-
-Timestamp/Duration use `value(item(prim="Timestamp"))` and `prim="Duration"`,
-with optional values, lists and scalar collection keys. The public wrappers adapt
-IcyDB `6d421e3`'s `icydb-schema/src/time_atoms` and its database-owned scalar codec:
-signed i64 Unix milliseconds and unsigned u64 duration milliseconds occupy eight
-little-endian row bytes. Ordered keys use sign-biased big-endian timestamp bytes
-and ordinary big-endian duration bytes. Every bit pattern is valid in its own
-type; neither integer coercion nor Timestamp/Duration interchange is admitted.
-Tags 24/25 bind these meanings without changing schemas that omit them.
-These tags permanently denote milliseconds. Any future finer-precision scalar
-requires a distinct schema type and tag. Existing fields keep their units, row
-and index encodings, and fingerprints. Changing an existing field to the new
-type requires an explicit schema transition.
-
-Retain IcyDB's negative-time correction: sub-millisecond timestamps and whole
-timestamp seconds use Euclidean division, so -1 microsecond becomes -1 millisecond,
-not zero. Duration's sub-millisecond constructors explicitly truncate. The seconds
-constructor and Rust arithmetic operators preserve IcyDB's saturation contract;
-timestamp/duration arithmetic computes in i128 before clamping. Thus MIN timestamp
-plus MAX duration reaches MAX timestamp exactly. Timestamp subtraction returns a
-nonnegative duration, clamping earlier-minus-later to zero. Aggregates accumulate present durations in a wide total. Sum must fit u64
-milliseconds or return ArithmeticOverflow. Average divides by the present count
-and rounds once to the nearest millisecond, with ties to even. Both return
-Duration and follow the existing empty-input and grouped-result rules.
-
-Preserve duration integer/suffix parsing with checked scaling and timestamp integer
-or strict RFC3339 parsing, including offsets and fractional flooring. Timestamp
-calendar parsing shares `Date::parse` rather than duplicating calendar admission.
-The timestamp numeric domain is wider than the parser's four-digit calendar;
-display uses integer milliseconds. Omit Serde/Wire, timers
-and managed write policies. No dependency or durable state is added. Native/Wasm
-witnesses carry the relevant IcyDB flooring, offset, invalid-calendar, overflow and
-full-range arithmetic cases, and independently check bytes, schema identity,
-collection ordering, unique swaps/refusals, rollback and upgrade preservation.
-Managed created/updated timestamps are implemented as the separate write policy
-described in section 4. Applications can explicitly capture a batch time with
-`Timestamp::now()`, which reads the IC execution clock on Wasm and system time on native hosts.
-
-Decimal fields use `value(item(prim="Decimal", scale=2))`; declared scale 0–28
-is required, including for list elements and scalar set/map keys. The maintainer
-explicitly retained this IcyDB constraint. `ic_db::Decimal` adapts frozen IcyDB
-`6d421e3`'s `icydb-schema/src/decimal` exact comparison and text parsing. Public
-values normalize fractional trailing zeros and zero at construction, making
-Eq/Ord/Hash agree without a runtime numeric conversion layer. Values retain the
-full i128 coefficient domain; comparison never passes through floating point.
-
-Adapt the database-owned `structural_field/typed.rs` codec: signed big-endian
-coefficient (16 bytes), followed by one scale byte. Encoding rescales exactly to
-the declared scale and refuses excess precision or coefficient overflow. Decode
-checks the stored scale against the declaration before normalization; numerically
-equivalent bytes with another scale are corruption, including unindexed fields
-examined during deletion. Tag 26 plus a little-endian u32 scale binds this rule
-into schema identity. Schemas without Decimal keep their identity.
-
-Retain IcyDB's `index/key/ordered/normalize.rs` bounded sign/exponent/digits
-algorithm (at most 45 bytes). It gives canonical, scale-independent numeric keys
-for `1.0 = 1.00` without changing the exact-operand boundary or specializing the
-executor by field scale. A smaller fixed-coefficient key would need the declared
-scale at every key construction boundary; this increment favors the established
-algorithm over that extra plumbing. Key integrity rejects redundant encodings,
-invalid exponents/digits and values outside the field's fixed-scale domain.
-
-Optional absence remains distinct from zero. Lists preserve repetition; sets/maps
-use canonical numeric equality and reject duplicate stored members before
-materialization. Native witnesses use independent I256 alignment, literal row/key
-bytes and a separately authored schema fingerprint. Wasm witnesses cover full
-coefficient bounds, precision refusal, equivalent-value no-ops/unique refusal,
-unique exchanges, whole-message rollback and unchanged upgrade. No dependency,
-durable metadata or job state is added. IcyDB's Serde/Wire, generalized numeric
-conversions and saturating/divide-by-zero arithmetic are not imported; Decimal
-aggregate precision, rounding and overflow remain a separate accepted contract.
-
-ULID fields use `value(item(prim="Ulid"))`, including optional/list forms and
-scalar set/map keys. `ic_db::Ulid` adapts IcyDB's schema-owned 16-byte atom and
-strict canonical uppercase text wrapper. Unlike re-exporting the upstream value,
-this preserves IcyDB's rejection of lowercase/alias text and does not expose an
-automatic generator. Both row and ordered-key codecs store the exact 16 bytes,
-with the six-byte timestamp prefix first. All 128-bit patterns are valid; truncated
-or surplus payloads refuse. There is no coercion from Nat128 or Text. Tag 22 binds
-the new type; schemas without ULID retain their identities. Supplied ULID primary keys and references are now admitted as described below.
-
-The inspected frozen IcyDB `6d421e3` sources are `icydb-schema/src/atom/mod.rs`,
-the database-owned `persisted_row/codec/scalar` implementation, and
-`icydb-core/src/types/ulid/{generator,tests}.rs`. The 16-byte codec and canonical
-text behavior carry over, without Serde/Wire or generated endpoint layers.
-The `ulid` 3.0.0 dependency supplies text conversion with default features disabled,
-matching IcyDB: its `std` feature would enable native `rand`. It nevertheless
-declares `web-time` for wasm32-unknown-unknown, adding browser-related packages to
-the resolved graph; the actual fixture, including reachable text parsing/display,
-imports only `ic0`. This is a dependency/build cost, not an enabled browser clock.
-Independent byte/schema vectors, malformed text/widths, collection duplicates,
-row limits, uniqueness/no-ops, message rollback and unchanged upgrade qualify
-storage. They do not qualify generation or cross-canister uniqueness.
-
-**ULID generation carryover and the first 0.6 increment.** IcyDB owns
-its generator because the upstream generator requires std. Native IcyDB lazily
-seeds an `ic-entropy` stream from `getrandom`; Wasm instead constructs a
-deterministic component from timestamp bits and a process-local sequence. It
-increments the previous 80-bit suffix for equal/backward timestamps and refuses
-overflow without changing the previous value. Commit `4cedc33e` changed the
-generator to accept the write operation's timestamp; generated fields must use
-that same captured time rather than independent clock reads.
-
-A typed insert that omits a primitive ULID primary key issues it from the
-same predictable stream as `Ulid::generate_prand()`. An explicit key, including
-zero, is stored verbatim. The insert input uses the batch timestamp when supplied
-and otherwise reads the current clock. Resolving the input consumes the ID, so
-a later refusal may leave a gap. Legacy `6d421e3` selected ULID issuance with
-`generated(insert = "Ulid::generate")`; IC DB infers this single omission
-rule from the declared key type. Non-key ULID fields follow ordinary omission rules.
-
-On Wasm, `Ulid::generate_prand()` owns a private heap-local stream
-and reads IC time, principal and version through Platform. Owned seeded generators also accept a captured operation timestamp through
-`next_at(timestamp)`, reusing the exact validation and monotonic increment of
-`UlidGenerator::generate`. This preserves the explicit write-time choice in
-frozen IcyDB commit `4cedc33e`.
-The helper keeps the heap-local
-monotonic increment from frozen IcyDB `6d421e3`,
-`icydb-core/src/types/ulid/generator.rs`. Legacy's time bits and local sequence
-can coincide on another canister or after a heap reset. On first issuance the
-host supplies the canister's raw principal and current version. IC DB hashes
-the domain tag `ic-db:ulid-stream:v1`, principal bytes and eight-byte big-endian
-version with SHA-256, retaining the first ten bytes and clearing the high bit
-to leave at least 2^79 increments in each millisecond. Each newer millisecond
-starts at this seed. Equal or earlier times increment the previous suffix.
-This requires no random source, stable allocation or network access. The
-system version changes on upgrade. The callback is evaluated only when the
-heap-local stream is first initialized. [IC canister version](https://legacy.internetcomputer.org/docs/references/ic-interface-spec#canister-version)
-
-Native callers use the same issuance methods and monotonic increment. Their
-seed inputs are a 32-byte OS seed per thread and the process ID, and their
-clock is Unix time. Fresh generator construction reads OS entropy once.
-This keeps OS entropy outside the canister dependency graph.
-
-Owned pseudo-random generators use the separate tag `ic-db:ulid-owned:v1`
-and append a checked heap-local 64-bit stream number to the seed input.
-The async generator constructor uses Platform's bounded `raw_rand` call before a
-write batch. It obtains a seed once and applies the same monotonic algorithm as an owned pseudo-random
-stream. Each owned generator advances independently with synchronous `next_id()`.
-
-An ordinary upgrade derives a new stream even at the same timestamp. Ordering
-across upgrades requires a checkpoint. The 79-bit seed allows collisions
-between independent streams; a restored heap snapshot can also replay stored
-generator state. These IDs are predictable. Native and Wasm checks exercise
-same-time ordering and a new stream after a version change.
-
-For reads, `filter_ulid_time` intersects a half-open timestamp interval with
-the unsigned 48-bit ULID time domain. Its inclusive key bounds cover every
-suffix in the first and last selected milliseconds. An empty interval uses
-contradictory ordinary bounds so field admission still runs. Frozen IcyDB
-`6d421e3` preserved the 16-byte key order in `icydb-core/src/types/ulid/mod.rs`.
-The current planner can seek those bounds on the primary key. If they span every ULID, both comparisons prove field presence. A required ULID then admits the stored row count, and an optional ULID still excludes absent values. A descending listing resumes at the full ULID, including its suffix. A native test reopens the store between pages and checks that changing the effective key bounds or sort direction invalidates the cursor.
-
-The explicitly owned `UlidGenerator` accepts a `Timestamp` and ten host-provided
-bytes for applications with their own issuance and recovery policy. Negative or greater-than-48-bit millisecond times refuse before any
-state change. A first issuance at epoch zero uses the supplied randomness rather
-than treating a nil ID as an earlier issuance. Equal/backward times increment
-the previous suffix; exhaustion refuses without wrapping into another timestamp.
-The logical timestamp in that ID may differ from the operation time that future
-managed timestamp fields use.
-
-Successful issuance advances caller-owned state before database preparation.
-Expected application or database refusals may therefore consume IDs and leave
-gaps; an IC trap reverts state in its current execution. `last()` and
-`resume_after()` expose explicit checkpoint/restoration, without adding database
-metadata. The host must retain its authoritative last-issued value to preserve
-monotonicity across upgrades. Reset/stale state can repeat IDs; separate streams
-require independently provisioned randomness. This does not promise cross-canister
-uniqueness or secret-token suitability. The native and installed Wasm witnesses
-cover range/exhaustion, ordering, refusal/trap consumption, real indexed inserts
-and explicit restoration. They do not qualify an automatic recovery service.
-Any asynchronous entropy acquisition must precede the synchronous mutation
-boundary; no randomness call may split an ordinary batch. Literal schema defaults
-and managed timestamps are implemented separately above; automatic identity
-generation attributes remain a later write-policy
-increment, with one captured operation time and existing-row values preserved
-where required. The explicit ULID utility itself changes no authoring attribute
-or persisted contract; schema-owned policies are separate, versioned additions.
-
-Account/Subaccount fields use `value(item(prim="Account"))` or
-`prim="Subaccount"`, including optional/list forms and scalar set/map keys.
-The public values are re-exported Platform Types, with no extra database wrapper.
-A standalone Subaccount and the subaccount inside an Account share one tagged
-encoding in rows and keys. Account rows contain the
-existing Principal encoding (u32 little-endian owner length, then raw owner)
-followed by a one-byte tag. Tag 0 encodes both absent and explicit-zero subaccounts
-and decodes to `subaccount: None` inside Account. For a standalone field it
-decodes to the all-zero array. An optional field has a separate presence tag, so
-absence and a present all-zero array are distinct. Tag 1 precedes the 32 subaccount bytes.
-Decoders reject other tags and tagged all-zero payloads.
-Account keys use the Principal key's one-byte length and raw owner, then the
-same tagged suffix. Ordering agrees with Platform Types: owner length,
-owner bytes, then effective subaccount. Operand types must match exactly.
-
-This retains frozen IcyDB `6d421e3`'s default-account equality and boundary cases
-from [account tests](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-schema/src/account/tests.rs) and [subaccount tests](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-schema/src/subaccount/tests.rs), and adapts the
-owned scalar codec's fixed 32-byte Subaccount payload. The Account row composition
-is new; it is not copied from a Wire representation. IcyDB's separate wrapper,
-transport conversions and packed presence-first account ordering are not retained:
-the existing platform value already supplies the selected equality/hash/order.
-Tags 28/27 bind Subaccount/Account into the contract. Stores using a previous
-layout for either type refuse to open before reading rows or indexes. No new dependency, durable metadata or authorization policy is
-added. Independent byte/order witnesses cover owner lengths 0–29, zero identity,
-duplicate stored map keys, malformed lengths and row limits. Wasm probes cover
-unique exchanges, no-ops/refusals, complete-message rollback and unchanged reopen.
-
-Float fields use `value(item(prim="Float32"))` or `prim="Float64"`, with
-optional/list forms and scalar set/map keys. Public `Float32`/`Float64` wrappers
-admit finite primitives through `try_new` and expose them through `get`. Both
-zero signs normalize to positive zero at construction. No integer/other-width
-coercion, float arithmetic operators or aggregate implementation is implied.
-
-The row codec stores exactly four/eight little-endian IEEE-754 bytes. Finite
-extrema and subnormal bits remain exact; decoding refuses NaN, infinities and
-negative-zero bytes instead of repairing persisted data. Secondary keys transform
-the canonical bits by complementing all bits for negative values, or flipping
-the sign bit for nonnegative values, then store big-endian bytes. This yields
-numeric order over the finite domain; key validation also refuses noncanonical
-encodings. Equality, hashing, collection keys, no-op detection and uniqueness
-share one zero representation. Absence remains distinct from zero.
-
-This adapts frozen IcyDB `6d421e3`'s `icydb-schema/src/atom/mod.rs` finite
-wrappers, its owned `persisted_row/codec/scalar` payloads, and the ordering/domain
-regressions in `db/index/key/tests/ordered_semantics.rs` and
-`db/numeric/tests.rs`. The existing M0 finite-order probe is also retained as
-independent evidence. IcyDB's numeric conversion engine, Serde/Wire paths and
-SQL float literal machinery are omitted; their finite-domain failure cases still
-apply. Strict refusal of persisted negative zero is an explicit tightening from
-IcyDB's normalizing decoder. New tags 18/19 bind these semantics; schemas without
-floats keep their identities. This adds two small scalar types and extends shared
-codec/key traversal, with no new dependency, durable metadata or numeric engine.
-Native/Wasm witnesses cover independently framed schema/row bytes, extreme and
-subnormal ordering, malformed payloads, zero no-ops/unique refusals, final-state
-swaps, complete-message rollback and unchanged upgrade/reopen. Ordered grouping/DISTINCT use the shared component semantics.
-
-U256 fields use `value(item(prim="U256"))`, optionally with `opt`; the public
-Rust type is the IC DB-owned `ic_db::U256` wrapping ethnum 1.5.3. The owned
-row codec preserves IcyDB's exact 32-byte big-endian U256 payload, rather than
-applying native-width integers' little-endian row convention. Ordered keys use
-the same fixed-width bytes; index operands must be U256, without implicit Nat128
-coercion. Lists, scalar sets and map keys/values preserve the full domain through
-the existing shared codec. Tag 17 binds this type into the compiled contract;
-contracts without U256 keep their identities. Supplied U256 primary keys and exact references are now admitted.
-
-This adapts frozen IcyDB `6d421e3`'s
-`icydb-core/src/db/data/persisted_row/codec/scalar/{mod,tests}.rs` payload and
-malformed-width regressions, plus the high-bit/maximum cases from
-`icydb-schema/src/u256/tests.rs`. It uses IcyDB's underlying integer supplier. The IC DB wrapper delegates
-Serde to ethnum and describes that same hex text to Wire; the database codec
-and aggregate engine retain their own representations. There is one new product dependency, no new product crate, durable
-state or executor. The later scalar-sum slice above adds explicit U256 aggregate
-semantics; Rust integer methods alone were not aggregate qualification.
-Native/Wasm qualification covers literal bytes and independently framed schema
-hashes, ordering across 128 bits and the highest bit, optional uniqueness swaps,
-row byte exhaustion, malformed keys, preparation refusals, late message traps
-and unchanged reopen/upgrade. Shared stored inspection also checks U256 map keys
-before a deletion, so unindexed malformed data cannot bypass preparation.
-
-Principal fields use `value(item(prim="Principal"))`, optionally with `opt`.
-The Rust value is the re-exported `ic_platform_types::Principal`, not another
-database wrapper. Adapt the bounded raw-identity rule in IcyDB's owned scalar
-decoder and its [principal admission regressions](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-schema/src/atom/tests.rs).
-The row carries a u32 little-endian length followed by at most 29 significant
-bytes; no principal text, checksum string, Serde or Wire encoding is persisted.
-That bound belongs to this durable contract even if the supplier later expands
-its API. Management-canister (empty), anonymous (`[4]`) and other admitted opaque
-identities are values, with application authorization policy outside the database.
-`None` differs from `Some(management_canister())`; zero bytes are significant,
-not removable padding. Decode and key inspection use the same admission rule,
-with only a small stack identity copy and no heap field allocation.
-Canonical identity ownership adds Platform Types as a direct dependency, including
-its text-support dependencies, but no transport, facade wrapper or general value
-layer. Secondary indexes and primary keys are now admitted as described below;
-general predicates remain separate work.
-
-Secondary keys adapt IcyDB's
-[ordered scalar rules](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/index/key/ordered/semantics.rs)
-and [Principal ordering regressions](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/index/key/tests/ordered_semantics.rs):
-unsigned integers use exact-width big-endian bytes; signed integers flip the
-leading sign bit; Principal compares length before significant bytes, matching
-Platform Types. One shared component encoder serves generated typed keys,
-stored-row inspection and lookup operands. The schema supplies component types;
-no mixed-type tags, general Value engine, SQL coercion or new storage collection
-is needed. `IndexValue` is the small exact key-operand boundary, not a second
-public query frontend. For example, `index_prefix::<E>("owner", &[owner.into()], 10)`
-looks up a Principal-leading index; an integer field requires its exact Rust
-width and signedness. Incorrect operand types refuse with `InvalidOperand`.
-Direct prefix lookups require nonempty prefixes and 1–32 results. The fluent
-builder supplies bounded queries and index continuation, including Blob indexes.
-
-Optional components use an explicit presence byte: `00` for absence, `01`
-followed by the scalar payload for presence. Ordinary indexes retain every row
-and sort absence first; empty text, zero, false and an empty Principal remain
-present values. `IndexValue::Absent` selects absence in such an index. Optional
-unique declarations require `unique, present_only`: every optional component
-must be present for the row to participate. Absence in a lookup against that
-index refuses rather than implying it enumerates missing values. This narrow
-compiled membership policy adapts IcyDB's
-[complete nullable-unique guard regressions](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/schema/snapshot/tests.rs),
-without importing SQL predicates, a predicate compiler or runtime catalogs.
-The option is refused on non-unique indexes and indexes with no optional fields.
-A reference's designated reverse index must retain all rows. Omitting a unique
-entry never bypasses row decoding, target-existence checks or restricted deletion.
-One shared encoder decides membership for generated and stored-row keys;
-temporary row information records an omitted entry as `None`. There is no durable
-membership registry, overlay or second commit path. Native and Wasm witnesses
-cover duplicates, compound completeness, present-to-absent release/acquire,
-unique exchanges, incompatible reopen and full-backing rollback. The console
-projects the compiled policy in an explicit Membership column.
-
-Text indexes adapt IcyDB's
-[terminated byte encoding](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/index/key/ordered/segments.rs).
-Embedded zero is escaped as `00 FF`; `00 00` terminates the component. Empty
-text, a string and its longer prefix-sharing neighbor, and adjacent compound
-fields cannot alias. Ordering is exact UTF-8 byte order, with no normalization,
-case folding or locale rules. Bool uses `00/01`, false before true, without
-numeric coercion. Text operands are borrowed `IndexValue::Text(&str)`; lookup
-admission enforces the field's UTF-8 byte bound before encoding. Stored-key
-inspection also borrows text from the row buffer. The former eight-byte component
-allocation assumption is removed; no separate text index executor is introduced.
-`index_prefix::<E>("published,title", &[false.into(), "a".into()], 10)` matches complete leading
-fields: it excludes `"aa"` and `"a\0"`. Fluent `StartsWith` has separate admitted
-semantics and range construction, described in section 9. Tests compare Unicode/empty/NUL tuple order with Rust
-strings, check uniqueness and corruption refusal, and qualify the full row-size
-escaping boundary natively. Wasm additionally checks a `(published, title)`
-index's bounds, updates, complete backing rollback and unchanged upgrade.
-
-Native witnesses compare every integer width's extrema and duplicate ordering
-against Rust values, compare Principal lengths 0–29 against its canonical owner,
-and exercise compound boundaries, unique swaps/release-acquire, stale entries,
-restricted deletion and reopen. The Wasm host now uses a unique Principal owner
-index and a compound `(entry_id, score)` signed index, with full-backing rollback,
-final-state uniqueness and unchanged-upgrade checks. Key codec 1 is extended only
-for previously refused index declarations: existing Nat64 bytes and fingerprints
-are unchanged. Adding an index still changes that entity's contract and cannot
-silently reopen existing data.
-
-Narrow integers use their actual Rust types (`u8/u16/u32`, `i8/i16/i32`) and exact
-1/2/4-byte little-endian payloads, adapting IcyDB's owned scalar routines and
-width/extrema regression cases. Unlike IcyDB's widened runtime value path, typed
-construction here already enforces representability; the database never truncates
-an i64/u64 into a smaller field. Optional values keep their separate presence tag.
-The new type tags preserve existing codec-v3 contracts. Narrow secondary and primary keys
-are now admitted with exact references. The later scalar-sum slice above supports
-these exact integers with explicitly selected result widening.
-
-Blob fields use `value(item(prim="Blob", max_bytes=1024))`, optionally with
-`opt`. They expose `ic_db::Blob`, an alias for `Vec<u8>` encoded directly by the
-database-owned scalar codec, with no transport dependency. Bounds are 0–4096 bytes, with
-zero admitting only empty payloads and the whole-row envelope still applying.
-Text also permits an empty-only zero-byte bound; there is no type-specific
-minimum-length rule hidden in `max_bytes`.
-The frozen IcyDB
-[accepted-field regression](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/data/structural_field/accepted/tests.rs)
-informed empty/zero-bound/over-limit cases; its
-[blob framing regression](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/value/hash/tests.rs)
-also motivates explicit boundaries. These cases are requalified here with native
-and Wasm codecs; no IcyDB value engine is copied.
-Blob ordering extends the existing terminated-byte Text encoder to raw bytes,
-retaining UTF-8 validation only for Text. Frozen IcyDB `6d421e3` explicitly rejects
-Blob keys in
-[`db/index/key/ordered/mod.rs`](https://github.com/dragginzgame/icydb-legacy/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/index/key/ordered/mod.rs).
-This is an explicit capability addition, not legacy index parity. Shared traversal,
-group reducers, mutation preparation and job ownership remain unchanged; no
-Blob-specific executor, persistent catalog or extra collection is introduced.
-
-Typed reads decode once, then verify the physical key/index against that value.
-Batch construction encodes once and extracts keys directly from the admitted typed
-value. Stored old rows now use one concrete metadata-driven key inspector at
-mutation and reference boundaries, replacing a generated decoder callback per
-entity. It scans canonical fields once, retaining only selected scalar key values
-and borrowed text in a bounded stack array for primary/index construction. Unselected fields still
-pass the same primitive, presence, length and UTF-8 checks as owned decoding;
-the complete row must be consumed. Text/blob payloads borrow the supplier's row
-buffer rather than allocating owned field values. The supplier still returns an
-owned row buffer, and UTF-8 validation still examines text bytes: this is not a
-zero-copy storage or constant-time field-access claim. Row bytes and fingerprints
-are unchanged. The subsequent M2 slice reuses this reader for predicates and typed
-record projection; borrowed public query results remain unimplemented.
-Index membership verification is shared by indexed reads and reverse-reference
-checks. No general decoded-value cache or public prepared transaction is
-introduced. Typed read loops remain generic. The controlled entity-growth probe
-in section 10 measures equivalent scalar entities; heterogeneous types and broad
-query shapes still need composition evidence before expanding these loops.
-
-The native record tests and Wasm host qualify scalar boundaries, incompatible
-admission, final-state batches, indexed reads, rollback and reopen. They do not
-establish comparative performance by themselves; section 10 records the separate
-one-entity scalar comparison. Scalar routines and failure cases are adapted
-from IcyDB; surrounding storage and mutation machinery follows IC DB's simpler
-contract. The CLI uses
-compiled metadata and `ic-host-text` tables, with storage identities in `db status`;
-terminal rendering and test endpoints stay outside the product crates.
-
-Supplied primary keys use `Entity::Key` (signed/unsigned 8–128-bit integers, U256,
-Ulid, Principal, Account or Subaccount); `get`, `delete` and entity-page continuation retain that exact Rust type.
-The sealed typed boundary converts to a small concrete key enum for shared
-batch/reference execution. A local macro emits only identical typed conversions; it
-adds neither a per-entity executor nor a general runtime value representation.
-The compiled primary field selects the framing of row keys, index owner values and
-nonunique index suffixes. Primary and secondary key encoding share the existing
-ordered scalar encoder: signed integers bias the sign bit, unsigned integers use
-big-endian bytes, and ULIDs retain their exact atom bytes. Payload widths are
-1/2/4/8/16/32 bytes for fixed-width keys; Principal uses a length byte and 0–29
-significant bytes. Account appends its tagged subaccount to that owner
-frame. Standalone Subaccount keys contain just the tagged subaccount. When scalar primary keys were introduced,
-each newly admitted type received its own identity. No width or signedness conversion is implicit in arguments or references.
-
-This retains IcyDB `6d421e3`'s entity-aware key validation and the corruption
-regressions in `db/data/key/tests.rs` and `db/commit/prepare/tests/mod.rs`:
-truncated/trailing keys, wrong row identity and inconsistent index ownership refuse
-before mutation. Its broader structural/composite key taxonomy and raw-key caches
-are not imported for these bounded scalar types. IcyDB’s structural primary-key
-integer decoders enforce declared ranges before returning Int64/Nat64 components;
-IC DB retains each exact field width instead of adding that normalization layer.
-Native vectors cover every integer width, signed extrema and U256’s high half,
-with exact row/index owner framing and malformed-owner refusal. Native/Wasm
-witnesses cover ULID’s 64/80-bit boundaries, signed/unsigned zero and MAX, typed
-pages ending at MAX, unique swaps, mixed-key cycles and unchanged upgrade/rollback.
-No schema attribute is removed or added. Other identity/composite primary keys,
-nested references and generated identities remain work.
-
-Principal primary keys additionally retain the length-first encoding and
-missing/oversized/truncated-length regressions from IcyDB `6d421e3`'s
-`db/key_taxonomy/{mod,tests}.rs`. This extends our existing Principal index codec;
-it does not copy the structural taxonomy or add a persistent representation.
-Reference extraction consumes one framed component instead of assuming fixed width.
-Empty management-principal identity remains distinct from optional absence.
-Native/Wasm witnesses cover pages, lookup, full-width identities, cyclic references,
-unique exchanges, no-ops, refusal/late-trap rollback and unchanged upgrades;
-literal native vectors additionally reject malformed and wrong index owners.
-
-Account/Subaccount primary keys extend that same typed boundary. Default-account
-aliases (`None` and `Some([0; 32])` subaccounts) remain one identity for lookup,
-duplicate insert/batch-target checks, references, no-ops and page continuation.
-Decoding canonical zero returns `None`, as in the existing row codec. This retains
-IcyDB `6d421e3`'s key-taxonomy malformed Account/Subaccount regressions and
-`icydb-schema/src/account/tests.rs` default-identity guarantees. IC DB keeps its
-already-selected owner/effective-subaccount layout instead of importing IcyDB's
-packed Account representation. Native byte/corruption cases and a Wasm mixed-key
-reference cycle qualify the result, including full-width identities, unique swaps,
-whole-message rollback and unchanged upgrades. No durable state, dependency or
-executor is added; the bounded shared key enum gains the two admitted types.
-
-Required or optional supported integer/Ulid/Principal/Account/Subaccount fields accept `references(entity = "Entry")` alongside
-their `value(...)` declaration. The target must be in the admitted schema and its
-primary-key type must match exactly; the
-selected ordinary index belongs to the dependent entity and must lead with this
-field. Target existence and restricted deletion are validated against prepared
-final rows and index changes. Parents and dependents may be inserted together in
-either order; explicit dependent deletion/repointing may accompany parent deletion.
-Cycles and self references are valid when their final targets exist. No recursive
-cascade or implicit requirement that a parent have children is introduced.
-Optional absence has no target; present zero still references the ordinary typed
-integer zero or all-zero ULID.
-An optional scalar reference must use an unfiltered reverse index. Its presence byte is part of the existing component encoding; reverse
-checks use the present-target prefix and never interpret absent entries as edges.
-Unlinking, repointing or deleting all surviving dependants may accompany target
-deletion in the same batch. Every reference is checked independently, even when
-another reference on the row is absent. Nested references and other primary-key
-types remain unimplemented here.
-
-This retains the absence/target-existence distinction in frozen IcyDB's
-[relationship projection](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/relation/reverse_index/mod.rs)
-and [nullable relationship regressions](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/schema/application/tests/collection_relations.rs).
-The scalar implementation is adapted to the existing compiled metadata and
-ordinary indexes; it does not import IcyDB's broader collection/nested projection
-or accepted-relation catalogs. Native cases cover absent/zero, independent
-references, final-state cycles and unlinking 31 dependants, literal index bytes,
-corruption refusal and incompatible optionality. The Wasm witness covers absence,
-zero/max targets, no-op revisions, refused deletion, late-message rollback and
-unchanged upgrade. No new namespace, stored representation, dependency or
-attribute is added; old admitted contracts retain their identities. Newly optional
-reference declarations change the fingerprint and cannot silently reopen required
-reference data.
-
-Each reverse lookup skips only old index entries removed by explicit batch
-commands, then refuses on the first surviving dependent. At most 33 candidates
-are examined per reverse range under the 32-command bound; malformed accessed
-entries refuse. New references to deleted targets fail the target-existence check.
-These checks add preparation work and compiled metadata, but no durable namespace,
-second row representation, allocator or relationship executor. They reuse the
-ordinary indexes and message rollback boundary. Native witnesses include cycles
-and a 31-dependent deletion batch; Wasm witnesses cover refusals, paired changes,
-reopen and backing-write traps while a dependent changes target.
-
-The initial format uses one host-granted Storage B-tree allocation with logical
-manifest, revision, row and index namespaces. This keeps concrete byte-oriented
-execution shared, without a database allocator or specialization per query.
-It is an initial layout, not a supplier-specific optimization or an operational
-migration/reclamation claim. The host owns the allocation key and fresh database
-incarnation; opening refuses missing authority or an incompatible fingerprint.
-The product maintenance gate and copy manifests described in section 4 now close
-ordinary admission during supported transformations. This remains an experimental
-format: arbitrary historical upgrades and live deployment are not authorized.
-
-The compiled schema v1 hash domain is followed by four little-endian `u32`
-versions (row codec=1, key codec=1, semantics=2, supplier contract=1),
-entity count, then entities ordered by logical name. Each contains its
-length-prefixed name, field count, sorted field names and type tags, primary-key
-name, index count, then indexes ordered by logical name (name, flags byte, ordered
-field names). Index flags use bit 0 for unique and bit 1 for present-only membership.
-Counts/name lengths are `u32` little-endian; names are exact UTF-8. SHA-256 uses
-domain `ic-db:store-v1:compiled-schema:v1\0`. Generated physical handles are derived, not separately
-serialized into the canonical contract. Supplier contract 1 is qualified here
-against Storage 0.74.1. The retired numbered schema used explicit entity/index IDs and excluded
-entity display names. In the retired format family, row codecs 1, 2 and 3 used Wire, provisional owned varints and fixed-width scalars respectively. Store-v1 row codec 1 retains those fixed-width scalar bytes under the new hash domain. Earlier numbered manifests refuse intact
-before row decoding, including those already using row codec 3. No implicit
-migration or historical fallback decoder is provided; data is not recreated.
-Field tags are Nat64=`1`, Bool=`2`, Text=`3`, Int64=`4`, Nat128=`5`, Int128=`6`, Blob=`7`;
-Nat8/16/32=`8/9/10`, Int8/16/32=`11/12/13`, Principal=`14`, U256=`17`,
-Float32/Float64=`18/19`, Subaccount/Account=`28/27`, Ulid=`22`, Date=`23`,
-Timestamp=`24`, Duration=`25`, and Decimal=`26` (followed by its u32 scale).
-Lists use tag `16`, followed by four little-endian u32 bounds (declared maximum
-items, row depth 32, structured values 256, total collection items 256), then the item
-type tag and payload. The item is required and has no reference flag. Including
-these limits in each list descriptor binds scalar-only lists as well as named
-lists to their traversal contract; contracts without lists remain unchanged.
-Optional fields set bit `0x80`. Named types use tag `15` and their length-prefixed
-logical name. If any named definitions are reachable, append `ic-db:named-types\0`,
-u32 depth/node limits (32/256), a u32 definition count and definitions ordered by
-name. Each begins with kind byte (1=enum, 2=record, 3=set, 4=map), name and u32 member count.
-Sets have one item definition: member count 1, declared maximum count (u32),
-shared collection-item bound 256 (u32), then the required scalar item tag/payload.
-The existing named suffix binds their depth/node limits. Adding set definitions
-does not change contracts that have no sets.
-Maps have member count 2, declared maximum count (u32), shared collection-item
-bound 256 (u32), the required scalar key tag/payload, then the value's type
-tag/optionality/payload. Existing contracts without maps remain unchanged.
-Record members encode name, type tag/optionality and type payload. Enum members
-encode name, strict payload-presence byte and, if present, the payload's type tag,
-optionality and type payload. Counts/name lengths remain little-endian u32.
-Scalar-only schemas omit this section. All pre-cut fingerprints refuse intact.
-Text and Blob append their `u32` little-endian maximum byte length. These new tags
-extend the grammar without altering unused type definitions. The codec version
-change independently changes every schema fingerprint and integer row encoding.
-References set tag bit `0x40` and append length-prefixed target entity name and
-reverse-index name after the type payload. Adding new tags preserves contracts
-that do not use them; changed codec semantics require a declared version change.
-Independent golden fingerprints remain in the
-[native record tests](../../crates/ic-db/tests/records.rs) and
-[Wasm fixture tests](../../qualification/ic-db-m0-rollback-driver/tests/records.rs),
-rather than a second fixture-identity ledger here. CLI sessions create fresh data;
-changes to these examples are not migrations of an existing deployment.
-
-The naming change retains IcyDB's automatic/explicit naming ergonomics and its
-lesson that distinct definitions must not be conflated (frozen `6d421e3`,
-`icydb-schema/src/naming` and `icydb-model/tests/index_names.rs`). It does not copy
-IcyDB's expression/predicate-aware slug-and-digest labels: the present scalar index
-surface needs ordered field tuples and optional names. Known handle collisions,
-source renames preserving explicit names, ambiguous reverse paths, and old-format
-refusal have focused regression witnesses. Broader future index forms must extend
-this contract deliberately, rather than silently changing derived names.
-
-Manifest key `[0]` stores `ICMF0001`, fingerprint and 16-byte nonzero incarnation.
-Entity-metadata/row/index keys start with tags 1/2/3, then the big-endian generated entity handle; rows add
-the exact ordered primary-key bytes (declared-width integer, 16-byte ULID or
-length-framed Principal/Account or tagged Subaccount). Index keys
-add the generated index handle and declared components.
-Integers occupy their exact width in big-endian order, with signed values' leading
-sign bit flipped. Principal occupies one length byte followed by 0–29 raw bytes.
-Bool occupies one strict 0/1 byte; Text escapes zero as `00 FF` and ends with
-`00 00`. These component frames concatenate unambiguously. A complete physical
-index key is capped at **512 bytes**, counting the namespace, components and
-primary-key suffix where present. Query prefixes reserve the minimum valid
-completion for unknown components and owner identity; per-field bounds apply
-independently. Nonunique indexes append the primary key. Index values are the exact encoded primary
-key; entity metadata is little-endian `u64` revision followed by `u64` row count.
-
-Account remains the largest supported scalar primary-key encoding: one owner
-length byte, 0–29 owner bytes and a 1- or 33-byte subaccount suffix (2–63 total).
-This is not the largest stored value: Text, Blob and structured values have their
-own declared bounds within the 4096-byte row envelope. Account's row-field codec
-uses a four-byte owner length instead, giving 5–66 bytes before optional framing.
-
-| Primary-key type | Encoded identity bytes | Complete row-key bytes |
-| --- | ---: | ---: |
-| Nat64 / Int64 | 8 | 13 |
-| Ulid / Nat128 / Int128 | 16 | 21 |
-| U256 | 32 | 37 |
-| Subaccount | 1 or 33 | 6 or 38 |
-| Principal | 1–30 | 6–35 |
-| Account | 2–63 | 7–68 |
-
-Row keys add a one-byte tag and four-byte entity handle. Secondary keys start
-with nine namespace bytes; actual component bytes and any nonunique primary-key
-suffix consume the shared 512-byte limit. Four required Account components and
-an Account owner suffix therefore need at most 324 bytes. Text/Blob escaping and
-compound components, not Account alone, motivate the independent complete-key cap.
-The shared map's variable-length `StoreKey` advertises 512 bytes for all key kinds;
-encoded keys are not padded to 512 bytes. Supplier allocation overhead
-is a separate measurement, not implied by these encoded lengths. Frozen IcyDB
-`6d421e3` derives its scalar primary-key maximum from Account and its composite
-maximum from four such components (`db/key_taxonomy/mod.rs`); its complete
-secondary-index cap is independently 512 bytes too. IC DB does not import that
-composite primary-key representation or reserve its maximum in every row key.
-
-Row values are database-encoded fields in
-canonical field-name order, without a per-row schema catalog or checksum claim.
-Integers use exactly 1/2/4/8/16 little-endian bytes for their declared 8/16/32/64/128-bit
-width; signed values use two's complement. Booleans and optional presence use
-strict 0/1 bytes; an absent optional field carries no payload. Text and Blob carry
-a four-byte little-endian u32 byte length followed by raw bytes; Text requires
-valid UTF-8. Principal uses the same u32 length framing with an intrinsic 29-byte
-bound. Lengths must fit field and remaining-row bounds before copying.
-Invalid tags, truncated fields/lengths and trailing bytes are refused. There is
-one current encoding, with no adaptive format or transport serializer fallback.
-Literal row/index vectors and the independent fingerprint accompany the generated
-codec tests. Admission does not imply a full scan for corruption; accessed rows
-and index entries are checked, while supplier corruption can trap.
-
-**Complete-key budget — adopted in semantics version 2.** Frozen IcyDB
-`6d421e3` retains the deliberate 0.277 reduction from 16,668 to 512 bytes,
-introduced in `04bc27e56`. Its [decision record](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/docs/design/0.277-ic-wire-trial/0.277-status.md)
-rejects configurable limits, hashing and per-index policies. IC DB retains that
-boundedness decision independently of SQL, without claiming 512 is a measured
-optimum. Non-indexed values, row bounds and grouping/DISTINCT limits are separate.
-
-The existing commit preparation admits complete after-image keys before no-op
-shortcuts and retains those buffers for publication. Sparse omission precedes key
-admission. A small bounded key type on the same map makes the supplier check
-stored lengths before reading key payloads. No executor, map, journal, allocator
-or configurable resource framework is added. New overlong keys return a limit
-refusal before mutation; malformed supplier keys can trap without repair.
-The canonical contract's semantics version changes from 1 to 2; supported row and
-component encodings are unchanged. Old contracts refuse intact, without a fallback
-reader, automatic migration, reset or authorization to discard their data.
-
-IcyDB's [boundary tests](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/index/key/codec/tests/mod.rs)
-and [assembly/membership tests](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/index/key/build/assembly_tests.rs)
-inform the independent [native cases](../../crates/ic-db/tests/key_bounds.rs):
-512 accepted/513 refused, escaping, combined fields, wider primary keys, sparse
-omission, unchanged backing on refusal, no-op admission and successful retries.
-Storage 0.80 checks persisted key and value bounds at map open. The native mismatch test checks byte preservation on refusal.
-The Wasm maximum-batch witness audits every row/index byte independently, with
-512-byte keys, full 4 KiB rows, rollback, upgrade, no-ops and deletion.
-
-Do not carry over the historical B-tree page-sizing explanation. Locked Storage
-0.74.1 uses fixed 128-byte AVL nodes and separate payload blocks. At the current mutation cap, 512 mutations with eight declared indexes and 512-byte keys can produce up to 2 MiB of new declared-index keys; this excludes
-old keys, temporary copies, values and allocator overhead. It is not a peak-memory
-or instruction measurement. Requalify suppliers without optimizing the product
-around current size classes.
-
-A store admits up to 256 entities. Schema copy persists their zero-based positions in one byte (0 through 255). The [single-store width measurements](../../qualification/measurements.md#single-store-width-on-pocketic)
-cover game schemas with many small entities. From 128 to 256 entities, creation instructions more than doubled while post-upgrade open rose by less than 1%.
-Each validation pass checks the store's metadata before its first page.
-
-Current bounds: 256 entities/store, 32 fields/entity, 64 UTF-8 bytes/name, eight indexes/
-entity and four components/index; 512 mutations/batch, 128 KiB total encoded new-row
-payload, 16 KiB/row by default (explicit entity limit up to 128 KiB), 512 bytes/complete index key, and 1–32 rows/page. The flat scalar codec checks the input row
-bound and field lengths before allocating owned values; total variable payload
-cannot exceed the row envelope. Nested traversal additionally shares depth,
-structured-value and collection-item bounds. Nat64-only records are smaller than that envelope; these are
-structural limits, not proof that every supplier growth path fits an IC message.
-The low-level index-prefix method returns only a bounded first result collection;
-fluent query continuation follows the separate §5 contract. Native tests and the Wasm host
-prove final-state refusals, index maintenance, unchanged reopen and late-message
-rollback. The separate `make m1-commit-failures` host now traps after every observed
-backing write in a three-row replacement with dependent repointing and refuses an actual growth request
-during a 32-row insert batch. Complete backing, indexes and revisions roll back;
-retry and unchanged-upgrade reopen succeed. The feature lives only in qualification,
-with no product hooks, durable fault state or new allocator. Counts and reproduction
-details live in the qualification README; they are supplier-version-specific,
-not optimization targets. The same host now exhausts the real IC instruction meter
-after the first backing write inside that replacement. PocketIC must report
-`CanisterInstructionLimitExceeded`, with complete raw backing, revisions, indexes
-and reference mapping unchanged; the subsequent successful replacement proves
-retry remains usable. A fixed 4 KiB scratch loop belongs solely to the
-qualification host, not the product's execution path. This preserves the invariant
-tested by IcyDB's
-[synthetic instruction-budget regressions](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/resource/instruction_tests.rs),
-but uses an actual IC limit rejection rather than importing its budget trackers,
-diagnostic framework or mutation-job state. These results prove rollback at the
-selected boundary, not that all structurally admitted batches finish within the
-instruction envelope. The separate `make m1-write-envelope` now exercises a
-32-row/128 KiB batch with eight four-field indexes, 512-byte keys and unindexed padding.
-Independent raw-byte expectations cover all 32 rows and 256 index entries; no
-product budget tracker or mutation executor is added. The
-[qualification contract](../../qualification/measurements.md#maximum-write-envelope)
-records the measured costs and limits of this selected shape. Tree size, richer
-constraints/types, allocator history and peak heap need their own evidence. Section 10
-records the first matched scalar costs. The separately selected
-[high-fan-out comparison](../../qualification/measurements.md#matched-high-fan-out-writes)
-uses 48-byte Text values because frozen IcyDB rejects the original large keys
-under its 512-byte index-key bound. Before host reuse and operation-specific
-revision admission, the shared 32-row/eight-index workload measured
-76,139,333 insert and 149,570,696 replacement instructions for IC DB; IcyDB
-uses 461,923,130 and 1,190,386,058 including explicit journal settling. Immediate
-IcyDB calls alone use 184,260,093 and 528,829,971. Both fixtures include empty
-unindexed padding after the maximum-row probe was adapted to bounded keys.
-Both engines pass logical row and relevant index-membership checks. The report records differing
-host populations, codecs, measurement boundaries and artifacts; no product or
-frozen-engine code is changed for this comparison. These results do not imply
-completion of M1 or a universal performance ratio.
+The M1–M5 table above tracks open delivery boundaries. See the [runtime guide](../guides/runtime.md) for application behavior and [qualification commands](../../qualification/README.md) for current checks.
 
 Qualification follows the mechanism that becomes real:
 
@@ -5170,7 +2768,7 @@ For retained aggregates, report peak instructions and attributable cycles per up
 as well as the total cost to finish or invalidate the job. Label handler-only measurements
 and report unavailable cycle charges explicitly.
 
-The [0.22.3 application and growth measurements](../../qualification/measurements.md#application-workload-and-wasm-growth-on-storage-078)
+The [0.22.3 application and growth measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#application-workload-and-wasm-growth-on-storage-078)
 qualify one three-entity lifecycle on Storage 0.78.0. In the controlled fluent
 fixture, seven additional typed entities add 4,015 uncompressed Wasm bytes each
 on average. Seven additional shapes on one entity add 1,309 bytes in total.
@@ -5181,14 +2779,14 @@ The [IcyDB comparison matrix](https://github.com/dragginzgame/ic-db/blob/v0.42.5
 was the historical cross-product summary of recorded matched costs, structural differences
 and gaps. The detailed receipts below and in qualification own their evidence.
 
-The [matched first-page fluent probe](../../qualification/measurements.md#matched-fluent-first-pages-018)
+The [matched first-page fluent probe](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#matched-fluent-first-pages-018)
 checked six indexed/residual query cases on both typed APIs over 32 rows,
 before and after upgrade. IC DB uses 64.8–73.7% fewer instructions for those
 successful cases. Legacy public-lane scan/sort refusals and differing limit/cursor
 contracts are recorded separately; no broad fluent parity or successful-sort
 speedup follows. The probe reuses the scalar hosts/oracle without product changes.
 
-The 0.19 [grouped comparison](../../qualification/measurements.md#matched-grouped-aggregates-019)
+The 0.19 [grouped comparison](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#matched-grouped-aggregates-019)
 adds count/sum/min/max over required Nat64 categories to those same hosts. All 32
 cases agree with independent results before/after upgrade and preserve backing.
 Four-group queries use 74.0–76.0% fewer IC DB instructions. Legacy integer sums
@@ -5197,7 +2795,7 @@ were refused by the frozen public lane, so both final queries use explicit group
 keys. No product mechanism or frozen code is copied or changed. Rich types,
 averages, retained jobs, resource ceilings and contention remain unmatched.
 
-The broader 0.19 [query matrix](../../qualification/measurements.md#broad-query-matrix-019)
+The broader 0.19 [query matrix](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#broad-query-matrix-019)
 now checks 195 cases across balanced/skewed 32/128/511-row populations before and
 after upgrade: 4,680 checked executions, 1,908 successful matched pairs and 432
 separately reported legacy sort refusals. The original small-fixture gains do not
@@ -5211,7 +2809,7 @@ needs its own semantic and mixed-selectivity evidence. This benchmark introduces
 no counter, optimizer framework, codec or product behavior change. It retains
 negative results and does not treat unsupported requests as performance wins.
 
-The subsequent [access-path control](../../qualification/measurements.md#aggregate-access-path-control-019)
+The subsequent [access-path control](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#aggregate-access-path-control-019)
 confirms that selecting an index unconditionally would regress dense grouping:
 at 511 rows, explicit indexed grouping is about 7× cheaper for missing categories
 but 4.1–4.2× more expensive for the whole input. Even a populated quarter of the
@@ -5219,7 +2817,7 @@ fixture is cheaper through the primary scan. Keep the current default and explic
 selection; do not introduce a supplier-specific crossover constant or infer a
 new optimizer framework from the selective-case loss alone.
 
-The [maintained-prefix candidate](../../qualification/measurements.md#maintained-prefix-count-candidate-019)
+The [maintained-prefix candidate](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#maintained-prefix-count-candidate-019)
 is isolated from the product engine. It tests exact stable first-component counters
 with signed net batch deltas and explicit metadata lookup, retaining row-validating
 counting. The selected 512-row count drops from 7.80M to 0.67M instructions, at
@@ -5232,7 +2830,7 @@ bounded publication-validation policy; the current probe only validates counter
 record shape and independently checks selected rebuilt results. No public API,
 format change, automatic planner policy or runtime DDL is adopted by this probe.
 
-The [exact-count scaling probe](../../qualification/measurements.md#exact-count-scaling-019)
+The [exact-count scaling probe](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#exact-count-scaling-019)
 records a counterexample to blanket performance claims. IC DB scans and legacy
 reads maintained cardinality: by 128 rows legacy is cheaper for populated entity
 and category counts in this fixture. At 512 rows, IC DB's whole-entity synchronous
@@ -5246,7 +2844,7 @@ atomic updates, format admission and maintenance; this original scan probe chang
 no product mechanism. The preceding grouped receipt now explicitly
 records IC DB's default primary scan versus legacy's selected index.
 
-The [count decomposition](../../qualification/measurements.md#count-cost-decomposition-019)
+The [count decomposition](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#count-cost-decomposition-019)
 separates opening from real query execution and fixed-fixture raw supplier
 controls. With 512 rows/129 category matches, indexed work is 7.38M instructions;
 raw index traversal is 1.08M and adding owner-row fetches raises it to 5.58M.
@@ -5255,7 +2853,7 @@ Today `count_validated()` requests that guarantee explicitly. Ordinary `count()`
 can count a fully covered index range without fetching owners. The figures above
 measure the earlier implementation.
 
-The isolated [entity-count candidate](../../qualification/measurements.md#maintained-entity-count-candidate-019)
+The isolated [entity-count candidate](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#maintained-entity-count-candidate-019)
 adds eight bytes to the existing revision record, with final batch deltas and no
 extra metadata key/write or WAL. At 512 rows its metadata count costs 574,791
 instructions versus legacy's 1,413,832; the host adds 1,159 Wasm bytes and sampled
@@ -5268,7 +2866,7 @@ cut; earlier formats refuse intact. The adopted physical format versions all
 live/frozen/copy records instead of changing the schema fingerprint. Prefix
 counts require their own bounded storage/write-fan-out decision;
 the addition does not resolve that measured gap. The
-[adopted receipt](../../qualification/measurements.md#maintained-count-adoption-019)
+[adopted receipt](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#maintained-count-adoption-019)
 records the final +967 Wasm bytes and about 0.11% sampled write-journey overhead,
 plus product fault and maintenance checks; candidate figures above remain historical.
 
@@ -5276,7 +2874,7 @@ The figures below are an evidence history, tied to their recorded source,
 supplier graph and reachable workload. Successive runs do not form a benchmark
 of the entire current engine. Preserve those identities and limitations; current
 delivery status belongs in section 9. The
-[2026-11-16 scalar refresh](../../qualification/measurements.md#scalar-comparison-refresh-018)
+[2026-11-16 scalar refresh](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#scalar-comparison-refresh-018)
 reruns the existing matched workload against current IC DB and frozen IcyDB;
 earlier receipts below remain historical rather than being silently replaced.
 
@@ -5361,504 +2959,6 @@ or attribute was removed by this measurement. The following matched comparison
 runs those values and operations through IC DB. This IcyDB-only baseline does
 not measure broader schema, entity/query growth, aggregate or host workloads.
 
-### First matched scalar comparison
-
-The retired `make m1-records-comparison` ran that same workload against a one-entity
-qualification host using the actual IC DB product and a freshly rebuilt frozen
-IcyDB host. Both use Storage 0.74.1, Runtime 0.22.3, Types 0.20.3, Wire 0.22.1,
-Testkit 0.104.0/PocketIC 16.1.0, Rust 1.100.0/LLVM 23.1.5 and the same release
-profile above. SQL remains disabled. One shared tuple oracle checks all operations
-and rows/indexes after unchanged upgrade; it does not use either engine's codec
-to construct expected results. The five query/update exports are checked in both
-artifacts. IC DB's host has one additional init export for explicit fresh creation.
-
-Measured on 2026-11-14, with no product optimization introduced for this experiment:
-
-| Observation | IC DB | Frozen IcyDB, refreshed suppliers |
-| --- | ---: | ---: |
-| Complete uncompressed Wasm, bytes | 166,621 | 3,085,668 |
-| Code-section payload, bytes | 146,986 | 2,977,061 |
-| Primary-key hit, instructions | 483,962 | 1,098,830 |
-| Primary-key miss, instructions | 489,410 | 1,072,993 |
-| Eight-row category listing, instructions | 773,657 | 3,083,167 |
-| Read/modify/replace call, instructions | 831,463 | 2,932,678 |
-| Read/modify/replace call, cycles | 7,845,420 | 10,027,138 |
-| Replacement settling, instructions / cycles | 0 / 0 | 4,089,572 / 11,169,432 |
-| Complete replacement journey, instructions | 831,463 | 7,022,250 |
-| Complete replacement journey, cycles | 7,845,420 | 21,196,570 |
-| Individual insert range, instructions | 613,640–758,137 | 1,908,427–2,338,737 |
-| Individual insert range, cycles | 7,602,078–7,748,620 | 8,977,172–9,409,669 |
-
-All 32 insert positions are lower for IC DB in both measures before settling;
-the driver retains every sample and IcyDB's separate settling costs. The initial
-scalar ceilings in section 9 pass for this delivered slice. Complete Wasm is
-94.6% smaller; complete replacement uses 88.2% fewer measured instructions and
-63.0% fewer cycles under the recorded settling policy. The immediate replacement
-call alone uses 21.8% fewer cycles. Query cycle estimates are not inferred.
-
-These are bounded workload observations, not full-product savings. This measured
-IC DB host uses a direct index-prefix read, not a fluent planner; IcyDB uses its fluent
-filter/order/limit API. IcyDB also retains broader runtime and durable obligations.
-The result therefore combines simpler mechanisms with the current implementation
-gap; it does not quantify the final retained grouping, DISTINCT, rich-type,
-resumable aggregation or maintenance engine. SQL removal cannot explain the
-difference because SQL is disabled on both sides. Larger datasets, index fan-out,
-entity/query growth and Canic composition remain to be measured.
-
-IC DB includes runtime construction, schema fingerprinting/admission and result
-mapping inside each measured call. Initial creation is in its init hook; the
-driver separately records installation cycles, avoiding a claim that its first
-open call measures all setup. No setup cache or hidden precomputation is used.
-Raw allocated stable memory at completion is 1,703,936 versus 20,578,304 bytes;
-this includes supplier reservations and differing durable collections, not just
-live rows. It is not a storage-density guarantee or a supplier-optimization target.
-
-Artifact SHA-256 values are
-`5d5a9be58bcf9614c84239055dfafce9a2787b372d28522f38f56f0f12a15382`
-(IC DB) and `ed285ceb2b66837c2096d2c114bf9c7f57322076867ef99333f8a397d69875b8`
-(IcyDB). The qualification lockfile SHA-256 is
-`6fd54d6ae3239dac6e085cc0c7a50e12ceea00ed6b1c6ccca95f906c525bde5e`.
-IC DB source is `14a2810bd7fd59343259d8573305e9d928896946` plus the captured local
-qualification additions; tracked diffs and per-file hashes identify local changes,
-including untracked fixture files.
-Reproduction and evidence locations are in the
-[qualification instructions](../../qualification/measurements.md#matched-scalar-records).
-This adds one private measurement host and shares the existing baseline driver;
-no product crate, runtime dependency, stored representation or engine path changes.
-
-After the Principal type extension on the same date, the scalar host is 167,031
-Wasm bytes (+410) and 147,404 code-section bytes (+418). Hit/miss/listing and every
-insert increase by six measured instructions; read/modify/replace increases by
-ten, to 831,473 instructions and 7,845,430 cycles. It still satisfies the original
-scalar comparison ceilings. IcyDB's artifact and measurements are unchanged.
-This records the small cost of an additional shared type branch and canonical
-identity dependency; it is not a principal-query performance claim or a general
-monomorphization-growth proof. The new IC DB artifact SHA-256 is
-`d49f06ee47dc9d66d509b34b330dc8b114c42c6712703777e4989a332f141f18`, with
-qualification lockfile SHA-256
-`38c1b9f34e422e3c0fb52afbd0ae3fd569fc7fa162bb0b0ffd24fce44569c597`.
-The pre-extension local evidence is retained under
-`qualification/target/evidence/records-comparison-before-principal/`.
-
-After typed secondary indexes, the same scalar host is 170,651 Wasm bytes
-(+3,620) and 150,856 code-section bytes (+3,452). Hit/miss cost 484,006/489,454
-instructions (+38 each); listing costs 779,948 (+6,285, about 0.8%).
-Complete read/modify/replace costs 833,534 instructions and 7,847,491 cycles
-(+2,061 each; about 0.25% more instructions). This records the added type
-admission and component-framing work, with no supplier-specific optimization.
-All measured scalar operations still satisfy the frozen-IcyDB comparison ceilings;
-its artifact/results and both engines' physical allocation are unchanged.
-This is not a measurement of Principal workloads or broad fluent-query parity.
-The IC DB artifact SHA-256 is
-`4d85f081ccf8b403a5ad2d24b5d5ff2cd6e71b43433ed531444f4fe9548f0d69`;
-the qualification lockfile is unchanged. The preceding Principal evidence is in
-`qualification/target/evidence/records-comparison-before-typed-indexes/`.
-
-After bounded Text/Bool indexes, the scalar host is 171,684 Wasm bytes (+1,033)
-and 151,888 code-section bytes (+1,032). Hit/miss costs are unchanged; listing
-costs 780,555 instructions (+607), and complete read/modify/replace costs 834,511
-instructions and 7,848,468 cycles (+977 each). This includes removing the stored
-key inspector's old eight-byte allocation assumption. The frozen-IcyDB ceilings
-still hold for every measured scalar operation; its artifact and measurements
-are unchanged. Text-heavy workloads, maximal fan-out and general fluent queries
-remain outside this comparison. IC DB artifact SHA-256:
-`b3198db40a0e63d9f9c82ddb61e7cb1bcdd06e47274cca83f1522b568a2e8d8c`.
-The qualification lockfile remains unchanged. The preceding typed-index evidence
-is in `qualification/target/evidence/records-comparison-before-text-indexes/`.
-
-After optional membership, the scalar host is 172,539 Wasm bytes (+855) and
-152,670 code-section bytes (+782). Hit/miss cost 484,640/490,088 instructions
-(+634 each), listing costs 780,730 (+175), and complete read/modify/replace costs
-835,747 instructions and 7,849,704 cycles (+1,236 each). Every measured scalar
-operation remains below its frozen-IcyDB comparison ceiling; the IcyDB artifact
-and measurements are unchanged. This does not measure optional-heavy workloads.
-IC DB artifact SHA-256:
-`a3bbcadcf5a4d537d2c951fff6be197c3c489f8e82ab6c1f5b3b75882c53eb78`.
-The qualification lockfile is unchanged. Prior text-index evidence is preserved
-in `qualification/target/evidence/records-comparison-before-optional-indexes/`.
-
-With named records, payload enums, lists, sets, maps, U256, finite floats,
-Account/Subaccount, ULID, Date, Timestamp, Duration, Decimal and supplied integer/ULID/Principal/Account/Subaccount
-primary keys, literal defaults, managed-time admission
-and the 512-byte complete-key cap, operation-specific revision admission and
-unit-enum indexes/collections and shared query field inspection, the scalar host
-is 224,548 Wasm bytes and 203,915 code-section bytes. Hit/miss cost
-471,728/477,249 instructions; direct listing costs 771,661. Complete
-read/modify/replace costs 828,622 instructions and 7,842,397 cycles. Fluent execution
-is unreachable in this scalar host; these numbers measure shared-path overhead.
-
-Unit-enum support adds 1,140 total/1,211 code bytes to the preceding scalar host.
-Hit/miss add 19 instructions each, listing 339 (0.044%) and read/modify/replace
-84 (0.010%). Keep this small shared-path cost for the retained enum-index
-capability; do not introduce a separate scalar executor to recover it. This
-explicit implementation tradeoff does not establish performance for enum-heavy
-workloads. The preceding scalar evidence is retained under
-`records-comparison-before-enum-indexes`; frozen IcyDB is unchanged.
-
-Extending unit enums to set elements/map keys adds another 703 total/701 code
-bytes. All sampled scalar query/write instruction counts and execution cycles
-are unchanged. This measures shared-code cost, not an enum-collection workload;
-the focused native/Wasm probes establish that workload's correctness. Previous
-evidence is under `records-comparison-before-enum-collections`.
-
-Sharing prefix admission and borrowed field inspection with fluent queries adds
-504 total/465 code bytes to that host. Hit/miss and inserts add 12 instructions,
-direct indexed listing removes 346, and read/modify/replace adds 126 (about 0.015%).
-The bounded view is filled in place; the first attempt's unnecessary array copy
-was removed after measurement. Retain the shared semantic owner at this small
-incremental cost; all matched workloads remain below the frozen-IcyDB acceptance
-ceilings. This is not a fluent-planner or projection comparison. The preceding
-run is under `records-comparison-before-fluent-queries`.
-
-Adding selective output ranges to that shared inspector adds 14 total/code bytes
-to the scalar host; hit/miss/listing each lose one instruction and read/modify/write
-adds 25 instructions/cycles (about 0.003%). Retain this measured small cost for one
-validation owner. No write representation or durable state changes. The normal
-qualification fixture grows from 673,422/631,149 total/code bytes to 683,293/640,555,
-including two new probe endpoints and output codecs; this is not isolated executor
-or per-query-shape growth. Its same-source 1024-byte blob witness returns ID-only
-output in 8 encoded bytes instead of 1,037, with 74,464 versus 74,795 instructions
-for full materialization. Both executions start after opening the same database;
-storage fetch and whole-row validation remain included. This narrow result does
-not establish projection savings across type families or against IcyDB.
-
-Both hosts now use direct Platform guard/decode/encode hooks with the same bounded
-Wire transport. Relative to the preceding Wire Endpoint run, IC DB loses
-1,115 total/728 code bytes; hit/miss and read/modify/replace each lose 51 measured
-instructions, while listing adds 28. Frozen IcyDB loses 1,179 total/770 code bytes;
-its hit/miss add 68 instructions each, listing adds 823 and complete
-read/modify/replace adds 1,865. These small code-generation and transport effects
-are harness migration costs, not database optimizations. Both runs use
-Runtime/macros/guard 0.22.4, Types 0.20.4 and Testkit 0.105.0; the native Testkit
-edge selects Platform 0.33.3. No supplier version was refreshed by this migration.
-Common-path performance acceptance remains an explicit M1 decision.
-
-Frozen IcyDB now measures 3,083,054 Wasm bytes and 2,974,858 code-section bytes,
-hit/miss 1,099,006/1,073,169 instructions, and listing 3,083,748. Its complete
-read/modify/replace includes 2,932,321 operation plus 4,091,031 settling
-instructions (7,023,352 total), and 10,026,728 plus 11,170,845 cycles
-(21,197,573 total). Every measured IC DB scalar operation remains below the
-matched ceiling. Physical allocation is unchanged for both hosts. This measures
-shared-code overhead on the existing scalar workload, not richer-primary-key
-workloads, Decimal-heavy queries, time parsing/arithmetic, nested/collection
-workloads or full fluent parity. The normal product graph has no constructor or
-Wire dependency; ethnum and ulid have no enabled features. ULID adds the value/text
-dependency and its declared Wasm web-time graph, without reachable browser imports
-or RNG. Evidence records source diffs, features and exact results under
-records-comparison; the preceding run is retained locally under
-records-comparison-before-explicit-generation. The first 0.6 run, with the shared
-transport in its own qualification crate, preserves both hosts' total/code bytes,
-instructions, cycles and physical allocation exactly. Explicit ULID generation
-is not exercised by this scalar workload; its costs are not inferred here.
-The subsequent literal-default slice adds 2,432 total/2,379 code bytes to IC DB,
-203 instructions to each lookup/listing and 281 to read/modify/replace (under
-0.05% for each). This is measured schema-admission/shared metadata overhead, not
-the cost of exercising defaulted inserts: the benchmark entity declares none.
-The added code supports default validation and identity while unused typed input
-builders remain outside this workload. Frozen IcyDB's artifact and measurements
-are unchanged; both hosts retain their physical allocation. The previous run is
-preserved under records-comparison-before-defaults. The current native Testkit
-driver lock selects Platform 0.33.4; the Wasm supplier versions remain as above.
-Requalification with Toko Tooling 0.43.2, Testkit 0.106.0, Host Artifacts/FS/Process
-0.79.0 and Host Text 0.76.0 reproduces both artifacts and every measured scalar
-cost exactly. The preceding run remains under records-comparison-before-tooling-0432.
-These host-library updates do not enter the deployed benchmark graphs.
-The final lock selection also advances Runtime/macros/guard to 0.22.5. Rebuilding
-that patch keeps IC DB's code-section size and query/write instructions/cycles
-unchanged; total Wasm is one byte smaller and installation uses 2,000 fewer cycles.
-IcyDB gains 276 total/271 code bytes; hit/miss add eight instructions each and
-complete read/modify/replace adds 41 instructions/cycles. Listing and physical
-allocation remain unchanged. These are dependency-build effects, not database
-optimizations; the previous exact run is under records-comparison-before-runtime-0225.
-Managed-time policy adds 3,853 total/3,743 code bytes. On this unchanged scalar
-workload, hit/miss add 200 instructions each, listing adds 272 and complete
-read/modify/replace adds 540 instructions/cycles; insert adds 530 instructions.
-Each query/write instruction increase is below 0.1%, and both hosts retain their
-physical allocation. This measures shared policy/metadata overhead on an entity
-without managed fields, not the cost of managed replacements themselves. The
-frozen IcyDB artifact and execution measurements are unchanged. This run selects
-native Platform 0.33.5 under Testkit; deployed suppliers remain unchanged. Prior
-evidence is retained under records-comparison-before-managed-times.
-The Principal-key run adds 1,216 total/1,105 code bytes relative to that managed-time
-run. Hit/miss lose 22 instructions each; listing adds 994 (about 0.13%) and complete
-read/modify/replace adds 198 instructions (about 0.02%). Physical allocation stays
-unchanged. This run also preserves the concurrently refreshed qualification lock's
-Wire 0.22.2 transport dependency; the artifact/cost delta is not isolated to the key
-extension. Both benchmark hosts use that same transport. Product crates still do
-not depend on Wire. Earlier evidence is under records-comparison-before-principal-keys.
-Account/Subaccount keys add 1,223 total/1,172 code bytes, with unchanged lookup
-costs. Listing adds 64 instructions, inserts 128 and read/modify/replace 174;
-each query/write increase is below 0.03%. Both allocations and frozen IcyDB's
-artifact/results are unchanged. This measures shared key-representation overhead,
-not an Account-key workload or general monomorphization growth. The preceding run
-is retained under records-comparison-before-account-keys.
-The earlier Wire Endpoint comparison remains under
-records-comparison-before-endpoint-hooks. Earlier increment details remain with
-their evidence. Current artifact SHA-256 values:
-IC DB `091b9f0f02c298036443c8b383b8e64fe83342de2bf719187296fb48506c4c54`;
-IcyDB `94425d3624bca6dadba67084bb129f9f454c5d5688a7c5dd3c78a4dc65a0ff00`.
-The optional envelope-fixture addition leaves scalar sizes and all measured
-instructions/cycles unchanged; IcyDB's artifact hash changes with the host source
-layout. The envelope feature is disabled in this scalar evidence.
-The complete-key cap adds 1,890 total/1,659 code bytes. Hit/miss add 504/536
-instructions (about 0.10/0.11%), listing adds 3,339 (0.43%), and the complete
-read/modify/replace adds 1,940 (0.23%); insertion deltas remain below 0.3%.
-This is the measured cost of the selected complete-key admission and bounded
-supplier-read checks. The simpler contract is retained with that explicit cost;
-no supplier-specific optimization offsets it. IcyDB's scalar artifact, costs and
-both hosts' allocations are unchanged. Prior evidence is preserved under
-records-comparison-before-key-bounds and envelope-comparison-before-key-bounds.
-Operation-specific revision validation adds a net 2,578 total/2,553 code bytes
-for bounded per-batch preparation, while hit/miss/listing each lose 17,344
-instructions and read/modify/replace loses 17,688. Every sampled insert also
-improves. The scalar host keeps fresh runtime/schema construction so this isolates
-the product change from host reuse. IcyDB and allocation sizes are unchanged;
-the preceding comparison remains under records-comparison-before-demand-revisions.
-The envelope rerun also adds an empty unindexed Blob on both sides, so its
-difference from the earlier run is not attributed solely to the key cap.
-
-Measure total uncompressed Wasm bytes and code-section bytes, IC cycles and
-instruction counts for insert/update/delete, indexed lookup, selected scan/page,
-reopen and maintenance. Include normal/rejected/interrupted cases where relevant.
-Measure the complete application read-modify-write journey, including a possible
-application read followed by the database's validation/index-maintenance read.
-Do not hide that cost by measuring only batch application or introduce transaction
-closures/prepared-write handles without evidence of a required contract change.
-Measure live row/index bytes, temporary source-plus-target bytes, allocator
-overhead/reusable free space and physical stable-memory allocation before/after
-cleanup and a second migration. The
-[stable-memory API](https://docs.internetcomputer.org/references/ic-interface-spec/canister-interface/#stable-memory)
-offers size/grow/read/write, not shrink; logical cleanup must not be counted as
-physical allocation reduction. Supplier reuse of freed capacity needs evidence.
-Wall-clock/native timings are not database performance proof.
-
-Use section 8's four composition builds to measure growth beyond two entities.
-Monomorphization is an explicit size budget: compare identical workloads/build
-settings while adding entities, query shapes, result-mapping closures and Canic endpoints.
-Report total uncompressed Wasm and code-section deltas plus IC instructions/cycles;
-source LOC, generic elegance and native timings cannot establish absence of bloat.
-Include generated codec/field glue and application mapping, not just the shared core.
-The current budget is 8 KiB (8,192 raw Wasm bytes) per added reachable entity.
-For each matched workload, subtract the 8-entity build from the 32-entity build
-and divide by 24. The earlier 2 KB objective and 4 KB comparison threshold
-describe historical investigations below. While the measured slopes fit, prioritize
-query and write costs. Continue reporting whole-host size and operation reachability.
-`make m1-entity-growth` now selects the first controlled 1/8/32-entity probe with
-one endpoint and the same typed scalar operations. Its
-[qualification contract](../../qualification/measurements.md#controlled-entity-growth)
-records independent row/index isolation and upgrade checks, complete Wasm/code
-bytes, and separate opening/operation instruction intervals. This applies the
-measurement lesson from IcyDB's
-[0.260 composition investigation](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/docs/design/0.260-runtime-footprint/w1-reconciliation.md);
-the older toolchain and Canic composition do not supply a matched numerical
-baseline. No product cache, alternate executor or durable representation is added.
-The current fresh-host run measures 220,953 / 261,066 / 398,506 total Wasm bytes
-and 200,243 / 239,900 / 376,151 code bytes: about 5.7 KB per additional equivalent
-entity. At 32 entities, opening spends 304,904 instructions in host bootstrap,
-5,340 acquiring the lease, 543,034 constructing the schema and 106,711 opening
-the collection plus validating the manifest. Revision validation now belongs to
-explicit revision reads and the touched entities in batch preparation.
-IcyDB's
-[accepted runtime root](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/crates/icydb-core/src/db/session/accepted_schema/mod.rs)
-already separates reusable runtime facts from current durable authority. Adapt
-that distinction without importing its registry-scoped root cache, runtime DDL
-publication or reconciliation. Retaining host/runtime and immutable Schema reduces
-warm opening to 112,606–112,661 instructions, with manifest validation on every
-open. It adds about 1.4 KB Wasm to the matched host; complete read-observation
-calls save about 75–78% instructions and 10% cycles. Relative to the earlier
-all-revision checks with host reuse, warm opening drops from about 755k to 113k.
-This deliberately defers unrelated revision-corruption discovery; it neither
-caches revision values nor tunes supplier internals. Generated assembly and the
-local M1 host now reuse setup, while the scalar benchmark retains its fresh-host
-recipe. Cold upgrade initialization, late traps, retries and cold queries followed
-by updates pass; query performance, heterogeneous growth and Canic
-integration remain separate qualification. Setup after upgrade is still charged.
-Runtime datasets include sparse residual matches, duplicate secondary keys,
-maximum records, rejected writes and high index fan-out, not only average rows.
-
-The 0.18 `make m2-query-growth` witness now varies fluent call sites, application
-mapping closures and entity count within that existing host. One endpoint and
-transport remain fixed, and independent tuple results prove every selected path
-is reachable, including after upgrade. On Rust 1.100.0 with the current lock and
-qualification release profile, the first fluent query adds 37,608 total / 35,466
-code bytes. Seven additional shapes add 1,197 / 1,168 bytes; eight post-fetch map
-branches add 1,793 / 1,793. Seven more equivalent entities with those query shapes
-add 54,386 / 53,987 bytes, including codecs, metadata and fixture dispatch.
-The same first query's work interval measures 124,071 / 124,610 / 124,620
-instructions in the one-shape / eight-shape / mapped subjects. These are
-first-use and incremental reachability costs, not isolated ownership totals or
-matched IcyDB savings. The small shape/map deltas support that boundary but do
-not close the entity-size gap. A same-build eight-entity direct control adds
-36,136 total / 35,675 code bytes over its one-entity control: approximately
-5,162 bytes per entity before fluent queries. Fluent reachability adds another
-18,250 total bytes to the seven-entity slope, approximately 2,607 per entity.
-That initial measurement led to the shared-boundary reduction below. A symbol-
-preserving diagnostic helped select typed wrappers and inlining for investigation,
-but differs in code bytes from the measured release artifact and does not establish
-a removable-byte total.
-Full results, complete-call cycles, cold
-opening costs, artifact identity and scope are in the
-[fluent composition evidence](../../qualification/measurements.md#controlled-fluent-composition).
-Heterogeneous types, projected/aggregate outputs and Canic endpoint growth remain
-separate work; no blanket monomorphisation or application performance claim follows.
-
-The retained reduction moves fluent predicate/clause/index/order construction onto
-the existing concrete `Request`; typed builders forward their operands. One private
-row-fetch boundary owns schema admission, planning, execution and request cleanup
-for both `fetch` and `select_as`. Only final result decoding remains entity/result
-generic. Measured no-inline boundaries prevent re-expanding these loops per entity;
-no public dynamic frontend, callback executor, prepared handle, additional request
-representation or durable state is introduced. Operand conversion timing, limits,
-clause order and cursor/job identities are preserved.
-
-This applies IcyDB `6d421e3`'s
-[concrete prepared-read lesson](https://github.com/dragginzgame/icydb/blob/6d421e3601a3d71e42af23ea5fe6b168cb6ef2ac/docs/design/archive/0.250-generated-entity-specialization-reduction/0.250-landing-slice-4-receipt.md)
-without importing its binding/catalog reconciliation or public prepared facade.
-With the same workload, the eight-entity artifact shrinks by 3,961 total / 3,948
-code bytes. The one-entity eight-shape artifact grows by 509 / 517 bytes; the
-seven-added-entity slope falls from 54,386 to 49,916 bytes, or 7,769 to 7,131 bytes
-per entity. All sampled warm fluent operation instructions/cycles improve; direct
-controls are byte-identical. The current first-query work costs are 123,652 /
-124,063 / 155,848 instructions for one-shape / eight-shape / eight-entity builds.
-The [fluent-boundary result table](../../qualification/measurements.md#shared-fluent-boundaries-018)
-records artifacts, fixed-cost tradeoffs and validation. An additional `get` boundary
-was rejected because it saved only about 42 bytes per entity while increasing the
-one-entity read cost. Direct paths remain unchanged. The 2 KB objective / 4 KB
-working ceiling remained unmet, motivating the direct-traversal reduction below.
-
-The next retained reduction shares primary/index traversal steps and index-prefix
-admission across entities, resolving the admitted key type once per operation.
-Typed decoding and physical-key/index consistency checks remain at the terminal;
-traversal still handles one row at a time. No callback executor, extra page buffer,
-cache, supplier layout assumption or durable representation is introduced.
-The same workload's combined slope falls from 7,131 to 6,312 bytes per added
-entity; direct paths fall from 5,162 to 4,326. The eight-entity fluent artifact
-loses another 4,989 raw / 4,992 code bytes; the one-entity eight-shape build adds
-741 / 738 bytes. Sampled warm direct calls improve by 356–465 instructions and
-cycles. Fluent/mapping costs move by at most two instructions/cycles, including
-one two-unit increase; that small tradeoff is retained with the size reduction.
-Buffered pages and higher-cost traversal candidates were discarded. The
-[direct-traversal evidence](../../qualification/measurements.md#shared-direct-traversal-018)
-owns the exact table, qualification and limitations. The original 7,769-byte slope
-is now 18.8% lower, but the combined result still exceeds the 4 KB ceiling.
-
-Keeping the existing typed page-conversion loop out of caller inlining reduces
-the combined slope again, from 6,312 to 5,791 bytes per entity (25.5% below the
-initial result). Direct growth stays 4,326. The eight-entity fluent build loses
-3,642 raw / 3,643 code bytes; the one-entity eight-shape build adds 10 / 9 bytes.
-Retain the explicit read-cost tradeoff: 18 extra instructions/cycles per sampled
-multi-shape fluent call, or 201 in the single-shape build. Direct reads and newly
-measured insert/read-then-replace costs are unchanged. No codec, page semantics,
-maintenance source decoder, schema attribute or durable representation changes.
-Generated-decoder, key-extraction and batch-append outlining probes saved no bytes
-and were removed, applying IcyDB's 0.251 lesson that apparent duplication is not
-necessarily repeated machine code. Consuming the raw page during decoding also
-measured worse and was discarded. The
-[typed conversion evidence](../../qualification/measurements.md#shared-typed-page-conversion-018)
-owns the table and scoped qualification. The 4 KB ceiling remains unmet.
-Further request-default and shared batch-admission probes saved only 82 and 36
-bytes per entity respectively while increasing selected read/insert costs; both
-were discarded. Do not retain additional hints or move validation for those small
-gains. That stage retained the measured 5,791-byte result.
-
-The deeper 0.18 investigation identifies typed operation/conversion boundaries
-as a concrete source of remaining specialization. Symbol-bearing builds match
-the measured executable sections exactly: most growth belongs to operation
-wrappers containing inlined database work, not separate per-entity planners or
-commits. Eight typed `fetch` bodies differ only by an embedded schema address.
-A private metadata-as-data prototype merges them and measures 5,394 bytes per
-entity, but increases selected query and write-journey instruction counts.
-A separate streaming primary-page boundary measures 5,503 bytes without changing
-the API or storing a second page. Neither prototype is retained, and their gains
-are not additive. A matched mixed-integer-width control adds another 609 bytes
-per entity over its uniform control; the original slope is not a general schema
-cost. The [deeper qualification evidence](../../qualification/measurements.md#deeper-specialization-investigation-018)
-owns attribution, tradeoffs and exact scope.
-
-Address these boundaries before multiplying typed operations or generated Canic
-endpoints: keep entity metadata and shared execution concrete, with typed codecs
-and output construction at small boundaries. Do not defer the problem on the
-assumption that the compiler will eventually remove it. The prototypes show
-that internal refactoring remains possible without changing authoring or durable
-contracts; they do not prove the 4 KB ceiling achievable. The next reduction must
-preserve complete read/write journeys and pass both uniform and mixed-layout
-controls, with explicit instruction tradeoffs. No replacement codec, universal
-value representation, public dynamic frontend or supplier-specific layout follows
-from this evidence. Reuse IcyDB's operation-boundary lesson, not its accumulated
-binding frameworks. That investigation added no product responsibility or state.
-
-The subsequent retained reduction makes admission return the existing validated
-entity descriptor and uses it at typed exact-read, primary-page and index-prefix
-boundaries. Passing executable constants into helpers alone did not suffice:
-compiler constant propagation specialized them again. Using the descriptor
-returned by admission shares the three typed read bodies for the uniform fixture
-without a context object, cache, buffer, callback or stored-format change.
-The eight-entity artifact falls by 9,984 raw / 9,988 code bytes, with a fixed
-491 / 489-byte increase for one entity with eight fluent shapes. Combined growth
-is now 4,294 raw bytes per entity; direct growth is 2,789. Retain the measured
-tradeoff of up to 98 extra work instructions on first inserts and 44 on a
-two-call read/replace journey; sampled direct/fluent reads use fewer instructions,
-but standalone direct-read total cycles increase. The 4 KB combined ceiling is
-still unmet. The [admitted-descriptor evidence](../../qualification/measurements.md#admitted-descriptors-at-typed-read-boundaries-018)
-owns exact costs, mixed-layout controls and qualification. All earlier query
-context/ownership experiments are removed; the public fluent builder and codecs
-are unchanged by this increment.
-
-The next retained boundary separates projection decoding by result type, without
-specializing that loop for each source entity. A matched common-record projection
-fixture falls from 5,140 to 4,610 raw bytes per added entity; its eight-entity
-artifact loses 3,688 raw / 3,686 code bytes. Sampled eight-entity projected calls
-improve, while one-entity calls add 20–203 instructions/cycles. Public revision
-reads also reuse the admitted entity ID, removing a redundant membership lookup:
-sampled reads save 27 instructions/cycles, for 35 extra raw/code bytes in the
-eight-entity build. Ordinary entity-page growth is therefore about 4,298 bytes,
-not a new improvement on 4,294. The [projection/revision evidence](../../qualification/measurements.md#projection-decoding-and-admitted-revision-reads-018)
-owns scope and costs. A more aggressive entity-fetch admission split was rejected
-for increased request-handling costs. No authoring, codec, stored representation
-or public builder contract changes; the combined ceiling remains unmet.
-
-After the expanded ordering/selection/DISTINCT work, the unchanged composition
-fixture measures 273,862 raw / 250,065 code bytes for one entity with eight shapes
-and 303,960 / 279,751 for eight entities. The one-entity build adds 2,225 module /
-2,027 code bytes, with essentially unchanged 4.30 KB raw growth per entity. Direction admission
-now avoids unnecessary equality proofs for already agreeing directions. This
-recovers most of an observed ordinary-read regression, with 125–161 additional
-sampled instructions/cycles retained for the broader contract relative to the
-earlier baseline; the eight-row sorted case saves 1,777–1,818. Direct reads and
-write journeys remain unchanged in these samples. The
-[expanded-sort measurement](../../qualification/measurements.md#expanded-sorting-costs-and-direction-admission-018)
-records exact total/code bytes, costs and limitations. No new proof object, cache
-or persisted representation is added; this does not resolve the entity-growth ceiling.
-
-The performance objective is improved efficiency relative to comparable IcyDB,
-not a fresh arbitrary size-versus-speed preference. Reuse relevant existing
-IcyDB investigations when their inputs and semantics match; do not repeat settled
-optimization work. Report Wasm and instruction/cycle tradeoffs separately rather
-than treating one smaller metric as proof that every workload improved.
-Accepted 2026-11-14: common read/write regressions need an explicit tradeoff
-decision; a smaller module alone does not pass the comparison. No arbitrary
-regression percentage is selected before matched measurements exist.
-Set numeric acceptance budgets from that baseline before implementing the
-measured replacement; numbers remain unmeasured here, not zero. Count API
-concepts, authoritative/derived representations, durable fields/phases, runtime
-transformations, generated implementations and dependencies. Report non-test and
-test LOC separately when comparing implementations; include code moved into
-suppliers, adapters or consumer workarounds (filtering, sorting, retries and
-integrity checks) rather than claiming a local deletion as a system reduction.
-
-The [in-place IcyDB comparison](https://github.com/dragginzgame/ic-db/blob/v0.42.5/qualification/README.md#what-could-be-simplified-in-icydb-itself) identifies SQL retirement and narrower actor generation as targeted alternatives. Replacing legacy journal publication or accepted-schema authority would also change recovery and reopen. These coupled changes motivate the independent experiment. Adoption still depends on comparable workload costs, including work moved into applications and Canic. No modified legacy build has been timed.
-
-Reuse IcyDB as a differential oracle only for intentionally preserved behavior.
-Use independent expected outcomes or a deliberately bounded SQLite oracle where
-semantics match; do not make old behavior correct merely because both paths agree.
-Retain corruption, invalid-input, uniqueness, cursor and failure-window tests.
-Do not port thousands of private fixture builders just to keep old test names.
-
-The scaffold CI covers Linux x86-64 and Apple Silicon macOS when run remotely.
-Remote host CI and database qualification have not passed yet. Local scaffold
-checks establish tooling/compiler wiring only; section 12 records the narrower
-passing M0 Wasm probe separately.
-
 ## 11. Hard cuts, adoption and open decisions
 
 New persisted formats and public APIs are permitted design candidates. They do
@@ -5879,7 +2979,7 @@ and supplier responsibilities are included.
 
 Canic owns remote inspection, target selection and credentials through
 `canic db inspect`. IC DB qualifies its database behavior behind the mounted
-application handlers. The [mixed-history fixture](../../qualification/measurements.md#mixed-history-qualification-019)
+application handlers. The [mixed-history fixture](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#mixed-history-qualification-019)
 exercises authorization, queries, writes and upgrade recovery on PocketIC.
 
 The accepted broad query/type scope remains intact. Nested references/indexes,
@@ -5941,7 +3041,7 @@ Read-only investigation on 2026-11-13:
   checkout as obsolete and deleted it. Its schema proposal and consumer-specific
   milestone gates have been removed. GitHub metadata confirms the authorized
   tier-2 source is private `dragginzgame/toko`, default branch `development`.
-  The [ordered listing probe](../../qualification/measurements.md#ordered-listing-beyond-one-calls-scan-budget)
+  The [ordered listing probe](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#ordered-listing-beyond-one-calls-scan-budget)
   records a subsequent pinned review of one marketplace ordering. Future
   compatibility findings must record the inspected revision; repository access
   alone does not validate the withdrawn local observations.
@@ -5952,48 +3052,14 @@ redundant engines or a defensible whole-subsystem deletion count. This design
 therefore challenges the required breadth and representation/state ownership;
 it does not promise savings from renaming crates or repeating completed cleanups.
 
-The current tooling baseline is Toko Tooling 0.45.0. Qualification selects
-IC Storage 0.78.0, PocketIC 16.1.0 through Testkit 0.110.0, Platform Runtime 0.23.17
-and Wire 0.24.3, with exact resolution in its own lockfile. The product selects
-Platform Types 0.21.2. Wire Endpoint and its
-macro package have been removed in favor of Platform's generic hooks. Versions
-are probe inputs, not a product compatibility promise. Earlier M0 runs used the
-versions recorded with their evidence; product codec carryover from IcyDB is
-identified in the corresponding implementation sections above.
-Fixture callers use Wire's root-level APIs with explicit payload or framed
-request/response encoding; method identities and bounds stay unchanged. The
-frozen IcyDB comparison alone retains transitive Wire 0.22.4. No Wire type crosses
-that boundary or enters the product's codecs. Qualification package directories
-now match their existing Cargo package names, without changing package identities.
-Host Artifacts selects 0.80.3 and Host Text selects 0.77.2. The old native
-Testkit/Platform facade and Host FS/Process graph have been removed. The CLI and
-probes use their retained APIs. The tooling installer updates the qualification
-release-lock planner; no product release or publication is part of adoption.
-Runtime/macros/guard 0.23.12 removes the old CDK interface. Qualification hosts
-explicitly select guards, bounded codecs, trapping error/panic policy and lifecycle
-hooks. The local harness stops each canister before upgrade and restarts it after
-success or refusal. Platform owns the executor; no compatibility executor or
-database endpoint layer is introduced. Storage and frozen IcyDB still select
-Runtime 0.22.5 for raw IC imports. These are supplier-owned boundaries, not a
-second old executor. Old Types 0.20.4 remains only in the frozen IcyDB graph.
-The [adoption receipt](../../qualification/measurements.md#platform-adoption-019)
-records cross-runtime identity persistence and focused rollback/maintenance checks;
-the schema contract, owned durable codec and stored format are unchanged.
-The [0.23.13 refresh](../../qualification/measurements.md#platform-patch-refresh-019)
-adds unused raw memory/cycle APIs without changing the existing executor/identity
-source. Storage remains the allocation/collection owner. The subsequent harness
-migration follows IC Tooling's qualified external-session recipe: the driver
-requires an explicit endpoint, uses the original async client and attempts deletion
-explicitly. `make m0-setup` prepares the released 0.106.0 server launcher as an
-external bootstrap, never as a driver library. Make probes and standalone `db`
-delegate server ownership to that launcher without implicit downloads. No new
-runtime wrapper, pool or server manager is added. Missing/malformed endpoints,
-rollback, CLI startup and observed deletion qualify this narrower boundary; see
-the [receipt](../../qualification/measurements.md#external-simulator-ownership-019).
-Shared fixture declarations now live in a private qualification schema crate,
-preserving two-stage collection with ordinary host/target Cargo dependencies.
-Directory modules and ordinary test modules replace the remaining source-path
-overrides without changing product module paths, schema names or stored bytes.
+Use the [product lockfile](../../Cargo.lock), [qualification lockfile](../../qualification/Cargo.lock)
+and [tooling receipt](../../.toko-tooling.snapshot) for current selections.
+Earlier supplier measurements retain the versions and workloads used in those runs.
+The [Platform adoption receipt](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#platform-adoption-019)
+covers identity persistence and rollback across the tested upgrade. The
+[simulator ownership receipt](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#external-simulator-ownership-019)
+covers explicit server selection, CLI startup and attempted instance deletion.
+Use the [qualification guide](../../qualification/README.md) for setup today.
 
 ### Historical M0 mechanism evidence (2026-11-14)
 

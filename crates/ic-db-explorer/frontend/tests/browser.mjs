@@ -89,7 +89,7 @@ try {
   assert.equal(firstChild.rows[0].title, "First document");
   const after = Buffer.from(firstChild.next).toString("hex");
   const secondChild = await (
-    await page.request.get(docs + "?take=1&entry_id=1&after=" + after)
+    await page.request.get(docs + "?take=1&entry_id=1&after=" + after.toUpperCase())
   ).json();
   assert.equal(secondChild.rows[0].title, "Field report 1");
   assert.equal(
@@ -99,10 +99,11 @@ try {
     422,
   );
   assert.equal((await page.request.get(docs + "?take=33")).status(), 422);
-  assert.equal(
-    (await page.request.get(docs + "?take=2&after=xx")).status(),
-    400,
-  );
+  for (const invalid of ["", "xx", "+1", "00".repeat(1024)]) {
+    const response = await page.request.get(docs, { params: { take: 2, after: invalid } });
+    assert.equal(response.status(), 400);
+    assert.equal(await response.text(), "Invalid cursor");
+  }
   assert.equal(
     (
       await page.request.get(

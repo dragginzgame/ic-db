@@ -55,8 +55,7 @@ this session only. Interactive input accepts one command at a time; piped stdin
 continues to accept multiple command lines.
 
 `Entry` is the default entity. Copy the returned hexadecimal cursor into `--after`
-with the same entity, filters, order and projection. The old `--after ID` syntax
-is retired. Limits may change: `--limit` bounds returned rows (1–32), `--work`
+with the same entity, filters, order and projection. You can change page limits between calls. `--limit` bounds returned rows (1–32) and `--work`
 bounds examined candidates (1–512). IC DB applies its output bound automatically. An empty page can still have a next cursor. A sorted page that cannot continue returns an error when there are more matches than fit. Use `--top N` for an intentional ranked subset or an index-backed order to follow pages. `--order-by` uses a complete
 ordered path or the bounded complete sort above; `--desc` reverses the whole order.
 Each field accepts `:asc` or `:desc`; omitted directions and the implicit primary
@@ -95,5 +94,3 @@ appear once and references retain their target names. Inside the console, use
 record shape, work counts and continuation cursor. Terminal layout belongs to
 the CLI, not the runtime.
 For an installed application that exposes Canic inspection, use `canic db inspect --help`.
-The installed fixture lives under the prefix's `share/ic-db/m1`; PocketIC still
-uses this checkout's explicitly prepared `.tools/testkit-server` server.

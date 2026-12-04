@@ -289,8 +289,7 @@ To browse installed data, the consumer supplies its existing database handle, a 
 guard, a trusted exposure policy, optional tighter limits, and a host page with a
 signed transport and the matching compiled store catalog. The host chooses its agent
 and canister. The [Explorer integration guide](../../crates/ic-db-explorer/README.md#data-view-and-host-transport)
-describes the callback and local fixture adapter. The separate opt-in remote browse
-mount is tracked in [Canic #166](https://github.com/dragginzgame/canic/issues/166).
+describes the callback and local fixture adapter. Canic provides the opt-in `mount_db_browse!` endpoint. [Canic mount implementation](https://github.com/dragginzgame/canic/blob/339291c9566a4d7d859a27b486578018710b7945/crates/canic/src/db/browse/mount.rs)
 
 
 ### Inspect application types with IC Wire

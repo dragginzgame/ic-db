@@ -1,5 +1,17 @@
 # IC DB changelog
 
+## [0.53.1] - Unreleased
+
+### 🔄 Changed
+
+- Bounded count pages reuse the planner’s decision about when index keys can answer the query. Retained group paging and DISTINCT checkpoint validation keep their existing formats.
+- The CLI library exposes its bounded hexadecimal decoder for fixture clients. Metrics initialization takes ownership of the supplied recorder on first attachment and preserves its counters on reattachment.
+
+### 🎯 Qualification
+
+- Both workspaces now use Toko Tooling 0.47.6 and its reviewed baseline for issue assignment and documentation upkeep.
+- The release locks select IC Storage 0.80.10 and Canic 0.302.1 for the applicable workloads. The next dependency-maintenance pass will review Canic 0.303.0, the IC Build metadata tool (0.84.1 to 0.87.8), and the separately installed Testkit server launcher (0.111.0 to 0.111.1).
+
 ## [0.53.0] - 2026-12-03
 
 ### ⚠️ Breaking

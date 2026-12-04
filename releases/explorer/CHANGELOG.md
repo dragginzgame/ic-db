@@ -1,5 +1,12 @@
 # IC DB Explorer changelog
 
+## [0.7.6] - Unreleased
+
+### 🐛 Fixed
+
+- Schema and Data links resolve weak references against the selected canister’s exposed stores, including when the source and target share an entity name.
+- Hosted Explorer renders the supplied schema immediately. Local fixture routes now reject malformed hexadecimal cursor text and cursors over the database limit before querying the fixture.
+
 ## [0.7.5] - 2026-12-03
 
 ### 🔄 Changed

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { Entity, Field, Page, Schema } from "./api/types";
 import { BrowseData } from "./components/BrowseData";
-import {fixtureRead, type ExplorerHost} from "./api/browse";
+import { fixtureRead, type ExplorerHost, type TargetStore } from "./api/browse";
 import { Pane } from "./components/Pane";
 import { TableList } from "./components/TableList";
 import "./index.css";
@@ -28,11 +28,11 @@ function displayCell(value: string, type?: string) {
 function Fields({
   fields,
   primary,
-  store,
+  targetStore,
 }: {
   fields: Field[];
   primary?: string[];
-  store: string;
+  targetStore: TargetStore;
 }) {
   return (
     <table>
@@ -61,7 +61,7 @@ function Fields({
                   {(primary?.includes(field.name) || field.info) && " · "}
                   {field.reference.member && `${field.reference.member} → `}
                   <EntityLink
-                    store={referenceStore(store, field.reference.weak_store)}
+                    store={targetStore(field.reference.weak_store, field.reference.target_entity)}
                     entity={field.reference.target_entity}
                   >
                     {referenceLabel(field.reference)}
@@ -77,7 +77,12 @@ function Fields({
   );
 }
 
-function EntityTables({ entity, store, lookup }: { entity: Entity; store: string; lookup: string | null }) {
+function EntityTables({ entity, store, lookup, targetStore }: {
+  entity: Entity;
+  store: string;
+  lookup: string | null;
+  targetStore: TargetStore;
+}) {
   const fields =
     store !== "RpgStore"
       ? []
@@ -137,7 +142,7 @@ function EntityTables({ entity, store, lookup }: { entity: Entity; store: string
     if (ref && !ref.member && !field.type.startsWith("List") && cell !== "—" &&
         ((store === "RecordsStore" && ref.target_entity === "Entry") ||
          (store === "RpgStore" && ref.weak_store))) {
-      return <EntityLink store={referenceStore(store, ref.weak_store)} entity={ref.target_entity} lookup={cell}>
+      return <EntityLink store={targetStore(ref.weak_store, ref.target_entity)} entity={ref.target_entity} lookup={cell}>
         {ref.target_entity} {cell}
       </EntityLink>;
     }
@@ -301,7 +306,7 @@ function EntityTables({ entity, store, lookup }: { entity: Entity; store: string
         <h2>Schema</h2>
         <div className="scroll">
           <Fields
-            store={store}
+            targetStore={targetStore}
             fields={orderedFields}
             primary={entity.primary_key}
           />
@@ -309,12 +314,6 @@ function EntityTables({ entity, store, lookup }: { entity: Entity; store: string
       </section>
     </>
   );
-}
-
-// Compiled catalogs identify a store as canister-label/stable-key.
-function referenceStore(store: string, weakStore: string | null) {
-  const slash = store.indexOf("/");
-  return weakStore && slash >= 0 ? store.slice(0, slash + 1) + weakStore : store;
 }
 
 function referenceLabel(ref: NonNullable<Field["reference"]>) {
@@ -350,187 +349,192 @@ function schemaRelations(entities: Entity[]) {
   ]);
 }
 
-function StoreView({
-  store,
-  selected, canister, catalog, readPage, exposedStores,
-}: {
-  exposedStores?:ExplorerHost["canisters"][number]["stores"]; canister?:string; catalog?:Schema; readPage?:ExplorerHost["readPage"];
-  store: string;
-  selected: string | null;
-}) {
+function FixtureStoreView({ store, selected }: { store: string; selected: string | null }) {
   const [schema, setSchema] = useState<Schema | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
-    if(catalog){setSchema(catalog);return;}
-    read<Schema>(
-      `/api/schema?store=${encodeURIComponent(store)}`,
-      controller.signal,
-    )
-      .then((data) => {
-        setSchema(data);
-      })
+    read<Schema>(`/api/schema?store=${encodeURIComponent(store)}`, controller.signal)
+      .then(setSchema)
       .catch((e) => {
         if (!controller.signal.aborted) setError(e.message);
       });
     return () => controller.abort();
-  }, [store,catalog]);
+  }, [store]);
+
+  if (error) return <p role="alert">{error}</p>;
+  if (!schema) return <p role="status">Reading schema…</p>;
+  return <StoreView store={store} selected={selected} schema={schema} />;
+}
+
+function StoreView({
+  store, selected, schema, canister, readPage, exposedStores,
+}: {
+  store: string;
+  selected: string | null;
+  schema: Schema;
+  canister?: string;
+  readPage?: ExplorerHost["readPage"];
+  exposedStores?: ExplorerHost["canisters"][number]["stores"];
+}) {
   const entity = selected === null
-    ? schema?.entities.find((item) => item.name === "Entry") ?? schema?.entities[0]
-    : schema?.entities.find((item) => item.name === selected);
-  const allRelations = useMemo(() => schemaRelations(schema?.entities ?? []), [schema]);
+    ? schema.entities.find((item) => item.name === "Entry") ?? schema.entities[0]
+    : schema.entities.find((item) => item.name === selected);
+  function targetStore(weak: string | null, target: string): string | null {
+    if (exposedStores) {
+      const key = weak ?? store;
+      const destination = exposedStores.find((entry) => entry.key === key);
+      return destination?.schema.entities.some((entity) => entity.name === target) ? key : null;
+    }
+    if (!weak) return store;
+    // Compiled catalogs qualify stable keys with their canister label.
+    const slash = store.indexOf("/");
+    if (slash >= 0) return store.slice(0, slash + 1) + weak;
+    // The local fixture exposes display names for its two stable allocations.
+    if (weak === "m1.rpg.v1") return "RpgStore";
+    if (weak === "m1.records.v1") return "RecordsStore";
+    return null;
+  }
+  const allRelations = useMemo(() => schemaRelations(schema.entities), [schema]);
   const relationGroups = [
     { title: "Relations", rows: allRelations.filter((ref) => ref.source === entity?.name) },
     { title: "Referenced by", rows: allRelations.filter((ref) =>
       ref.source !== entity?.name && ref.targetEntity === entity?.name &&
-      referenceStore(store, ref.weakStore) === store
+      targetStore(ref.weakStore, ref.targetEntity) === store
     ) },
   ];
   const selection = useSelection();
   const lookup = selection.get("lookup");
   const data = selection.get("view")==="data";
-  const browse = readPage ?? (schema?.schema_only ? undefined : fixtureRead);
+  const browse = readPage ?? (schema.schema_only ? undefined : fixtureRead);
   function view(data:boolean){
     const url=selectionUrl(store,entity?.name);
     if(data)url.searchParams.set("view","data");else url.searchParams.delete("view");
     navigate(url);
   }
   return (
-    <>
-      {error ? (
-        <p role="alert">{error}</p>
-      ) : !schema ? (
-        <p role="status">Reading schema…</p>
-      ) : (
-        <main>
-          <aside>
-            <Pane title="Entities">
-              <TableList
-                entities={schema.entities}
-                selected={entity?.name ?? ""}
-                onSelect={(name) => navigate(selectionUrl(store, name))}
+    <main>
+      <aside>
+        <Pane title="Entities">
+          <TableList
+            entities={schema.entities}
+            selected={entity?.name ?? ""}
+            onSelect={(name) => navigate(selectionUrl(store, name))}
+          />
+        </Pane>
+      </aside>
+      <article>
+        {entity ? (
+          <>
+            <h1>{entity.name}</h1>
+            {browse && <nav aria-label="Entity view"><button aria-pressed={!data} onClick={()=>view(false)}>{(exposedStores || schema.schema_only)?"Schema":"Overview"}</button> <button aria-pressed={data} onClick={()=>view(true)}>Data</button></nav>}
+            {data && browse ? <BrowseData key={JSON.stringify([canister,store,entity.name,lookup])} canister={canister??"fixture"} store={store} entity={entity} lookup={lookup} readPage={browse}
+                fingerprint={schema.schema_fingerprint??cursorHex(schema.status?.schema??[])}
+                targetStore={targetStore}/>
+             : (exposedStores || schema.schema_only) ? (
+              <section aria-label="Schema">
+                <h2>Schema</h2>
+                <div className="scroll">
+                  <Fields
+                    targetStore={targetStore}
+                    fields={entity.fields}
+                    primary={entity.primary_key}
+                  />
+                </div>
+              </section>
+            ) : store === "RecordsStore" &&
+              selected === "Entry" &&
+              lookup !== null ? (
+              <RelatedRecords
+                key={lookup}
+                relation={{ kind: "Entry", id: lookup }}
+                close={() => navigate(selectionUrl(store, entity.name))}
               />
-            </Pane>
-          </aside>
-          <article>
-            {entity ? (
-              <>
-                <h1>{entity.name}</h1>
-                {browse && <nav aria-label="Entity view"><button aria-pressed={!data} onClick={()=>view(false)}>{(catalog||schema.schema_only)?"Schema":"Overview"}</button> <button aria-pressed={data} onClick={()=>view(true)}>Data</button></nav>}
-                {data && browse ? <BrowseData key={JSON.stringify([canister,store,entity.name,lookup])} canister={canister??"fixture"} store={store} entity={entity} lookup={lookup} readPage={browse}
-                    fingerprint={schema.schema_fingerprint??cursorHex(schema.status?.schema??[])}
-                    targetStore={(weak,target)=>{
-                      if(exposedStores){
-                        const key=weak??store;
-                        return exposedStores.find(s=>s.key===key)?.schema.entities.some(e=>e.name===target)?key:null;
-                      }
-                      return !weak?store:weak==="m1.rpg.v1"?"RpgStore":weak==="m1.records.v1"?"RecordsStore":null;
-                    }}/>
-                 : (catalog || schema.schema_only) ? (
-                  <section aria-label="Schema">
-                    <h2>Schema</h2>
-                    <div className="scroll">
-                      <Fields
-                        store={store}
-                        fields={entity.fields}
-                        primary={entity.primary_key}
-                      />
-                    </div>
-                  </section>
-                ) : store === "RecordsStore" &&
-                  selected === "Entry" &&
-                  lookup !== null ? (
-                  <RelatedRecords
-                    key={lookup}
-                    relation={{ kind: "Entry", id: lookup }}
-                    close={() => navigate(selectionUrl(store, entity.name))}
-                  />
-                ) : (
-                  <EntityTables
-                    key={JSON.stringify([entity.name, lookup])}
-                    lookup={lookup}
-                    store={store}
-                    entity={entity}
-                  />
-                )}
-
-                {relationGroups.map(({ title, rows }) => rows.length > 0 && (
-                  <section key={title} aria-label={title}>
-                    <h2>{title}</h2>
-                    <div className="scroll">
-                      <table>
-                        <thead>
-                          <tr>
-                            <th>Referencing field</th>
-                            <th>Target key</th>
-                            <th>Lookup index</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {rows.map((ref) => (
-                            <tr key={ref.source + "." + ref.field}>
-                              <td>
-                                {ref.source === entity.name ? (
-                                  ref.source + "." + ref.field
-                                ) : (
-                                  <EntityLink store={store} entity={ref.source}>
-                                    {ref.source}.{ref.field}
-                                  </EntityLink>
-                                )}
-                              </td>
-                              <td>
-                                <EntityLink
-                                  store={referenceStore(store, ref.weakStore)}
-                                  entity={ref.targetEntity}
-                                >
-                                  {ref.target}
-                                </EntityLink>
-                              </td>
-                              <td>{ref.index ?? `Weak · ${ref.weakStore}`}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </section>
-                ))}
-                {entity.indexes.length > 0 && (
-                  <section>
-                    <h2>Indexes</h2>
-                    <ul>
-                      {entity.indexes.map((index) => (
-                        <li key={index.name}>
-                          <code>{index.name}</code> · {index.fields.join(", ")}
-                          {index.unique && " · unique"}
-                          {index.present_only && " · present only"}
-                          {index.filter && ` · ${index.filter[0]} = ${index.filter[1]}`}
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                )}
-              </>
             ) : (
-              selected === null ? <p>No entities in this schema.</p> :
-                <p role="alert">Entity “{selected}” was not found in this store.</p>
+              <EntityTables
+                targetStore={targetStore}
+                key={JSON.stringify([entity.name, lookup])}
+                lookup={lookup}
+                store={store}
+                entity={entity}
+              />
             )}
-            {schema.types.length > 0 && (
-              <details>
-                <summary>Named types ({schema.types.length})</summary>
-                {schema.types.map((type) => (
-                  <section key={type.name}>
-                    <h3>
-                      {type.name} · {type.kind}
-                    </h3>
-                    <Fields store={store} fields={type.members} />
-                  </section>
-                ))}
-              </details>
+
+            {relationGroups.map(({ title, rows }) => rows.length > 0 && (
+              <section key={title} aria-label={title}>
+                <h2>{title}</h2>
+                <div className="scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Referencing field</th>
+                        <th>Target key</th>
+                        <th>Lookup index</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((ref) => (
+                        <tr key={ref.source + "." + ref.field}>
+                          <td>
+                            {ref.source === entity.name ? (
+                              ref.source + "." + ref.field
+                            ) : (
+                              <EntityLink store={store} entity={ref.source}>
+                                {ref.source}.{ref.field}
+                              </EntityLink>
+                            )}
+                          </td>
+                          <td>
+                            <EntityLink
+                              store={targetStore(ref.weakStore, ref.targetEntity)}
+                              entity={ref.targetEntity}
+                            >
+                              {ref.target}
+                            </EntityLink>
+                          </td>
+                          <td>{ref.index ?? `Weak · ${ref.weakStore}`}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            ))}
+            {entity.indexes.length > 0 && (
+              <section>
+                <h2>Indexes</h2>
+                <ul>
+                  {entity.indexes.map((index) => (
+                    <li key={index.name}>
+                      <code>{index.name}</code> · {index.fields.join(", ")}
+                      {index.unique && " · unique"}
+                      {index.present_only && " · present only"}
+                      {index.filter && ` · ${index.filter[0]} = ${index.filter[1]}`}
+                    </li>
+                  ))}
+                </ul>
+              </section>
             )}
-          </article>
-        </main>
-      )}
-    </>
+          </>
+        ) : (
+          selected === null ? <p>No entities in this schema.</p> :
+            <p role="alert">Entity “{selected}” was not found in this store.</p>
+        )}
+        {schema.types.length > 0 && (
+          <details>
+            <summary>Named types ({schema.types.length})</summary>
+            {schema.types.map((type) => (
+              <section key={type.name}>
+                <h3>
+                  {type.name} · {type.kind}
+                </h3>
+                <Fields targetStore={targetStore} fields={type.members} />
+              </section>
+            ))}
+          </details>
+        )}
+      </article>
+    </main>
   );
 }
 
@@ -545,7 +549,7 @@ function HostedApp({host}:{host:ExplorerHost}){
   }
   return <><header><h1>IC DB Explorer</h1><label>Canister <select value={canister?.id??""} onChange={e=>select(e.target.value)}>{host.canisters.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</select></label>
     {canister&&<label>Store <select value={store?.key??""} onChange={e=>select(canister.id,e.target.value)}>{canister.stores.map(s=><option key={s.key}>{s.key}</option>)}</select></label>}</header>
-    {canister && store?<StoreView key={JSON.stringify([canister.id,store.key])} canister={canister.id} store={store.key} catalog={store.schema} exposedStores={canister.stores} selected={selection.get("entity")} readPage={host.readPage}/>:<p>No exposed stores.</p>}</>;
+    {canister && store?<StoreView key={JSON.stringify([canister.id,store.key])} canister={canister.id} store={store.key} schema={store.schema} exposedStores={canister.stores} selected={selection.get("entity")} readPage={host.readPage}/>:<p>No exposed stores.</p>}</>;
 }
 function App() {
   const [stores, setStores] = useState<string[]>([]);
@@ -586,7 +590,7 @@ function App() {
       {error ? (
         <p role="alert">{error}</p>
       ) : store ? (
-        <StoreView
+        <FixtureStoreView
           key={store}
           store={store}
           selected={selection.get("entity")}

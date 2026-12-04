@@ -83,17 +83,9 @@ struct PageRequest {
 fn decode_cursor(after: Option<&str>) -> Result<Option<Vec<u8>>, Failure> {
     after
         .map(|hex| {
-            if hex.is_empty() || hex.len() % 2 != 0 || !hex.is_ascii() || hex.len() > MAX_BYTES * 2
-            {
-                return Err((StatusCode::BAD_REQUEST, "Invalid cursor".into()));
-            }
-            (0..hex.len())
-                .step_by(2)
-                .map(|i| {
-                    u8::from_str_radix(&hex[i..i + 2], 16)
-                        .map_err(|_| (StatusCode::BAD_REQUEST, "Invalid cursor".into()))
-                })
-                .collect::<Result<Vec<_>, _>>()
+            ic_db_cli::decode_hex(hex, ic_db::QueryCursor::MAX_ENCODED_BYTES)
+                .filter(|bytes| !bytes.is_empty())
+                .ok_or_else(|| (StatusCode::BAD_REQUEST, "Invalid cursor".into()))
         })
         .transpose()
 }

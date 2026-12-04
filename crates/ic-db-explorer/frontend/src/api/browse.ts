@@ -22,6 +22,8 @@ export interface BrowsePage {
   rows: BrowseCell[][];
   next: number[] | null;
 }
+export type TargetStore = (weak: string | null, entity: string) => string | null;
+
 export interface ExplorerHost {
   canisters: {
     id: string;

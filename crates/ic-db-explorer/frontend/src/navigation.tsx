@@ -34,11 +34,12 @@ export function EntityLink({
   children,
   lookup,
 }: {
-  store: string;
+  store: string | null;
   entity: string;
   children: ReactNode;
   lookup?: string;
 }) {
+  if (store === null) return <>{children}</>;
   const url = selectionUrl(store, entity, lookup);
   return (
     <a

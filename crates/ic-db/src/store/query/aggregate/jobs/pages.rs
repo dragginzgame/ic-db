@@ -73,7 +73,7 @@ impl GroupCursor {
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::store::query::aggregate) struct PageRequest<'a> {
+pub(super) struct PageRequest<'a> {
     pub size: usize,
     pub after: Option<&'a GroupCursor>,
 }

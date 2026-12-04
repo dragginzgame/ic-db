@@ -109,18 +109,10 @@ struct GroupPredicate<T> {
 pub(super) struct GroupRequest<'a> {
     predicates: Vec<GroupPredicate<IndexValue<'a>>>,
     order: Option<GroupOrder>,
-    page: Option<jobs::pages::PageRequest<'a>>,
 }
 impl GroupRequest<'_> {
-    fn admit_start_page(&self) -> Result<(), Error> {
-        if self.page.is_some() {
-            return Err(Error::InvalidQuery);
-        }
-        Ok(())
-    }
-
     pub(super) fn is_empty(&self) -> bool {
-        self.predicates.is_empty() && self.order.is_none() && self.page.is_none()
+        self.predicates.is_empty() && self.order.is_none()
     }
 
     fn admit(
@@ -129,12 +121,6 @@ impl GroupRequest<'_> {
         reducer: &Reducer,
         summary_sum: Option<ValueSchema>,
     ) -> Result<Selection, Error> {
-        if self
-            .page
-            .is_some_and(|page| !(1..=MAX_GROUPS).contains(&page.size))
-        {
-            return Err(Error::Limit);
-        }
         let field = match reducer {
             Reducer::Keys(_) => {
                 let order = self.order.unwrap_or_default();
@@ -614,13 +600,16 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
                 projection,
                 PlanOutput::ImmediateCount,
             )?;
-            super::order::select_filtered_path(
+            let path = super::order::select_filtered_path(
                 E::SCHEMA,
                 &self.request,
                 &plan,
                 Some(MemberProbe::CountWithRows),
-            )?
-            .apply_index(E::SCHEMA, &mut plan);
+            )?;
+            plan.row_output = super::RowOutput::CountPage {
+                covered: path.keys_cover_predicates,
+            };
+            path.apply_index(E::SCHEMA, &mut plan);
             plan.bind_cursor(
                 E::SCHEMA,
                 &self.request,
@@ -986,7 +975,6 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         summary_sum: Option<ValueSchema>,
         decode: fn(&[u8], Completed) -> Result<T, Error>,
     ) -> Result<Aggregate<Vec<T>>, Error> {
-        self.request.groups.admit_start_page()?;
         let mut groups = self
             .request
             .admit_groups(E::SCHEMA, plan, initial, summary_sum)?;

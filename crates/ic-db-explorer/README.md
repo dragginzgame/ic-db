@@ -16,11 +16,11 @@ From the application's Cargo workspace, run `db explorer -p my-schema`. From the
 
 Select an entity to give it a URL you can reopen while the local server is running. In its schema, select a reference such as `Entry.id` to open the target entity. The **Relations** table lists references declared by the selected entity. **Referenced by** lists references from other entities below it. Each row shows the referencing field, target key and lookup index. Select a linked entity to follow the relation in either direction. In the seeded records fixture, selecting an Entry in a Document row opens that record by primary key. Browser Back and Forward retrace entity and store selections.
 
-The one-time integration belongs to the schema owner. Add `ic-db-explorer` as a **dev-dependency** with `default-features = false` and put the following host example in `examples/db-explorer.rs`. Install the command with `cargo install ic-db-cli --version 0.44.0 --locked`. The schema launcher uses IC DB 0.44 and is available with this dev-dependency.
+The one-time integration belongs to the schema owner. Add `ic-db-explorer` as a **dev-dependency** with `default-features = false` and put the following host example in `examples/db-explorer.rs`. For a schema using IC DB 0.53, install the matching CLI with `cargo install ic-db-cli --version 0.53.0 --locked`. Explorer 0.7.5 accepts the same IC DB 0.53 schema types.
 
 ```toml
 [dev-dependencies]
-ic-db-explorer = { version = "0.2.0", default-features = false }
+ic-db-explorer = { version = "0.7.5", default-features = false }
 ```
 
 ```rust
@@ -71,14 +71,16 @@ by the schema. Optional absence and truncation have distinct tags. Return a
 different fingerprint and Explorer requires a refreshed catalog before
 showing rows. A host can enforce smaller page limits.
 
-On the canister, pass the existing database handle, caller guard and exposure
-policy to the application-owned integration. [Canic #166](https://github.com/dragginzgame/canic/issues/166)
-tracks the signed remote adapter. The browser callback is independent of its
-Wire encoding. The compiled-schema launcher continues to work without a transport.
+On an installed Canic application, the opt-in `mount_db_browse!` macro exposes
+`canic_db_browse`. Supply the session accessor, caller guard and field exposure
+policy. The host supplies the signed client behind `readPage`.
+[Canic browse mount](https://github.com/dragginzgame/canic/blob/339291c9566a4d7d859a27b486578018710b7945/crates/canic/src/db/browse/mount.rs)
+
+The compiled-schema launcher continues to work without a transport.
 
 ## Standalone crate
 
-Version 0.1.0 includes the compiled browser UI and seeded fixture Wasm. To run the installed binary, supply a running PocketIC server through `IC_TESTKIT_POCKET_IC_URL`. Use `ic-db-explorer` to open your browser or `ic-db-explorer serve` for a headless session. The local desktop launcher requires the checkout.
+The published Explorer crate includes the compiled browser UI and seeded fixture Wasm. To run the installed binary, supply a running PocketIC server through `IC_TESTKIT_POCKET_IC_URL`. Use `ic-db-explorer` to open your browser or `ic-db-explorer serve` for a headless session. The local desktop launcher requires the checkout.
 
 The Explorer release group owns the browser package. Before releasing changed UI or fixture code, run `make explorer-bundle` and review the refreshed assets under `bundle/`. Run `make explorer-package-check` on the committed source to verify the crate archive with registry dependencies. The normal checkout launcher builds fresh development assets.
 

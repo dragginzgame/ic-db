@@ -87,10 +87,11 @@ const AMOUNT: &str = ic_db::field_path!(Product::PRICE, Price::AMOUNT);
 let page = db.query::<Product>().gt(AMOUNT, minimum).order_asc(AMOUNT).limit(10).fetch()?;
 ```
 
-An absent price or amount matches `filter_absent(AMOUNT)`. This first version
-supports literal comparisons and bounded sorting one record deep. Both kinds of absence
-sort together before present amounts in ascending order. The primary key breaks ties.
-A nonunique single-field index may select a scalar member of a record, for example `index(field = "price.amount")`. Both the record and its member may be optional. Offers missing either the price or the amount sort together before present amounts in ascending order, with the primary key breaking ties.
+An absent price or amount matches `filter_absent(AMOUNT)`. Literal comparisons
+and bounded sorting support direct scalar members one record deep. A nonunique
+single-field index can select the same member with `index(field = "price.amount")`.
+The record and its member may both be optional. Missing values sort together
+before present amounts in ascending order, with the primary key breaking ties.
 Primitive-backed `#[newtype]` members use the underlying scalar order. Unit
 enums use canonical variant-name order and require an operand of the declared
 enum type. Text uses UTF-8 byte order and Blob
@@ -427,7 +428,7 @@ A range defined entirely by primary-key equality or inequalities (`<`, `<=`,
 `>`, `>=`) counts physical row keys within the same budget. Other filters use
 row execution. Metadata and key-only counts trust stored
 counts and keys. Use `.count_validated()` for diagnostics that check each visited
-row and its selected index entry. [Measured count paths](../../qualification/measurements.md#prefix-count-paths-0234)
+row and its selected index entry. [Measured count paths](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#prefix-count-paths-0234)
 
 Use `.keys()?` to page through primary keys in an indexed order. It returns
 the entity’s key type, including a generated composite key. A covered traversal
@@ -792,7 +793,7 @@ per-row rounding or persisted job state is introduced.
 
 Secondary indexes support Nat/Int8/16/32/64/128, U256, Ulid, Date, Timestamp, Duration, Decimal,
 finite Float32/Float64, Account/Subaccount,
-Principal, Bool, bounded Text and unit-enum fields, including
+Principal, Bool, bounded Text, bounded Blob and unit-enum fields, including
 optional values, compound keys and uniqueness. Optional unique indexes explicitly
 require `present_only`; ordinary indexes retain absent values. Primary keys support supplied signed/unsigned 8–128-bit integers, U256, Ulid, Principal, Account and Subaccount;
 references must match the target’s exact key type.

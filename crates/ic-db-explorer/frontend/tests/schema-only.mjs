@@ -86,6 +86,55 @@ try {
       404,
     );
   }
+  // Hosted catalogs use bare store keys. Both stores declare an entity named User.
+  const stores = await Promise.all(["probe.audit.v1", "probe.account.v1"].map(async (key) => {
+    const url = new URL("api/schema", base);
+    url.searchParams.set("store", "Hub/" + key);
+    return { key, schema: await (await page.request.get(url.href)).json() };
+  }));
+  await page.addInitScript((stores) => {
+    // Capture the first hosted render, before a later render can replace a loading message.
+    const firstRender = new MutationObserver(() => {
+      const root = document.getElementById("root");
+      if (root?.firstElementChild) {
+        window.firstHostedEntity = root.querySelector("article h1")?.textContent;
+        firstRender.disconnect();
+      }
+    });
+    firstRender.observe(document, { childList: true, subtree: true });
+    window.icDbExplorer = {
+      canisters: [
+        { id: "both", label: "Both stores", stores },
+        { id: "audit", label: "Audit only", stores: stores.slice(0, 1) },
+      ],
+      async readPage(_, { store, key }) {
+        const source = store === "probe.audit.v1";
+        return {
+          fingerprint: stores.find((entry) => entry.key === store).schema.schema_fingerprint,
+          columns: source ? ["id", "user_id"] : ["id"],
+          rows: [source ? [{ Scalar: "1" }, { Scalar: "42" }] : [{ Scalar: key[0] }]],
+          next: null,
+        };
+      },
+    };
+  }, stores);
+  const hostedStore = page.getByRole("combobox", { name: /^Store/ });
+  const hosted = new URL(base);
+  hosted.search = new URLSearchParams({ canister: "both", store: "probe.audit.v1", entity: "User" });
+  await page.goto(hosted.href);
+  await weak.waitFor();
+  assert.equal(await page.evaluate(() => window.firstHostedEntity), "User");
+  await weak.getByRole("link", { name: "User.id", exact: true }).click();
+  assert.equal(await hostedStore.inputValue(), "probe.account.v1");
+  await page.goBack();
+  await page.getByRole("button", { name: "Data", exact: true }).click();
+  await page.getByRole("link", { name: "User 42", exact: true }).click();
+  await page.getByRole("cell", { name: "42", exact: true }).waitFor();
+  assert.equal(await hostedStore.inputValue(), "probe.account.v1");
+  hosted.searchParams.set("canister", "audit");
+  await page.goto(hosted.href);
+  await weak.getByText("User.id", { exact: false }).waitFor();
+  assert.equal(await weak.getByRole("link").count(), 0);
   console.log(
     "Verified three compiled store schemas, store selection, and metadata-only routes.",
   );

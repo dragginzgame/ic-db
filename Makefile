@@ -94,7 +94,7 @@ doc:
 	RUSTDOCFLAGS="-D warnings" cargo doc --locked -p ic-db -p ic-db-macros --features ic-db/build,ic-db/test-support,ic-db/explain --no-deps
 
 docs-check:
-	perl vendor/toko-tooling/scripts/ci/check-documentation-links.pl --root . README.md AGENTS.md CHANGELOG.md releases/history.md docs/design/ic-db-system-design.md qualification/README.md qualification/measurements.md docs/guides docs/operations releases/db/CHANGELOG.md releases/explorer/CHANGELOG.md
+	perl vendor/toko-tooling/scripts/ci/check-documentation-links.pl --root . README.md AGENTS.md CHANGELOG.md releases/history.md docs/design/ic-db-system-design.md qualification/README.md qualification/measurements.md qualification/experiments/schema-owner/README.md crates/ic-db-explorer/README.md docs/guides docs/operations releases/db/CHANGELOG.md releases/explorer/CHANGELOG.md
 
 .PHONY: schema-build-check
 schema-build-check:

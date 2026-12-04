@@ -1353,7 +1353,7 @@ impl Projection<'_> {
     fn admit(self, entity: &EntitySchema) -> Result<RowOutput, Error> {
         match self {
             Self::Keys => Ok(RowOutput::Keys),
-            Self::CountPage => Ok(RowOutput::CountPage),
+            Self::CountPage => Ok(RowOutput::CountPage { covered: false }),
             Self::Record(record) => admit_projection(entity, record).map(RowOutput::Projected),
             Self::Browse(mask) => Ok(RowOutput::Browse(mask)),
             Self::Columns(columns) => {
@@ -1747,7 +1747,7 @@ fn copy_projection(bytes: &[u8], spans: &[FieldSpan], mask: u32, size: usize) ->
 #[derive(Clone, Copy)]
 enum RowOutput {
     Keys,
-    CountPage,
+    CountPage { covered: bool },
     Entity,
     Projected(u32),
     Browse(u32),
@@ -1756,7 +1756,7 @@ enum RowOutput {
 impl RowOutput {
     fn mask(self) -> Option<u32> {
         match self {
-            Self::Entity | Self::Keys | Self::CountPage => None,
+            Self::Entity | Self::Keys | Self::CountPage { .. } => None,
             Self::Projected(mask) | Self::Browse(mask) => Some(mask),
         }
     }
@@ -1779,7 +1779,7 @@ impl RowOutput {
         };
         Ok(match self {
             Self::Entity | Self::Keys => fits(bytes.len())?.then_some(bytes),
-            Self::CountPage => return Err(Error::InvalidQuery),
+            Self::CountPage { .. } => return Err(Error::InvalidQuery),
             Self::Projected(mask) => {
                 let size = projection_size(spans, mask);
                 fits(size)?.then(|| copy_projection(&bytes, spans, mask, size))
@@ -1937,8 +1937,10 @@ impl<'a> Plan<'a> {
                 plan.sort = sort;
             }
         }
-        if matches!(plan.row_output, RowOutput::Keys | RowOutput::CountPage)
-            && (request.distinct || plan.sort.is_some())
+        if matches!(
+            plan.row_output,
+            RowOutput::Keys | RowOutput::CountPage { .. }
+        ) && (request.distinct || plan.sort.is_some())
         {
             return Err(Error::InvalidQuery);
         }
@@ -2132,8 +2134,11 @@ fn execute_inner<M: Memory>(
         return Ok(page);
     };
     let terminal = range::terminal_key(&bounds, plan.descending);
-    let covered = matches!(plan.row_output, RowOutput::Keys | RowOutput::CountPage)
-        && order::page_covers_predicates(entity, request, plan);
+    let covered = match plan.row_output {
+        RowOutput::CountPage { covered } => covered,
+        RowOutput::Keys => order::page_covers_predicates(entity, request, plan),
+        _ => false,
+    };
     let mut scan = if !plan.union.is_empty() {
         Scan::Merged(union::Merge::new(map, plan, &bounds)?)
     } else {
@@ -2348,7 +2353,8 @@ fn execute_inner<M: Memory>(
                 || match &output {
                     ScanOutput::Rows => false,
                     ScanOutput::Aggregate(_) => {
-                        input_bytes.is_none() && !matches!(plan.row_output, RowOutput::CountPage)
+                        input_bytes.is_none()
+                            && !matches!(plan.row_output, RowOutput::CountPage { .. })
                     }
                     ScanOutput::Distinct(_) | ScanOutput::Sorted(_) => true,
                 }
@@ -2360,7 +2366,7 @@ fn execute_inner<M: Memory>(
             // A retained job can finish on a full chunk. Probe the iterator
             // without fetching another row or index owner. A later advance
             // resumes after the last processed key and visits the probed entry.
-            if (input_bytes.is_some() || matches!(plan.row_output, RowOutput::CountPage))
+            if (input_bytes.is_some() || matches!(plan.row_output, RowOutput::CountPage { .. }))
                 && scan.next(entity.id, &mut union_keys)?.is_none()
             {
                 break;

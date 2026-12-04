@@ -23,4 +23,4 @@ Run these commands from the repository root. The private qualification workspace
 
 The native comparison runs without a simulator. Prepare PocketIC once with `make m0-setup` before running installed workloads. The query matrix checks independently calculated results and records handler instructions in `queries.csv`. SQLite is the external database reference. Use installed instruction and cycle measurements to assess IC execution costs.
 
-Earlier measurements document the configuration and revision used for each run. [Measurement archive](measurements.md) · [Write envelope](measurements.md#maximum-write-envelope) · [Entity growth](measurements.md#controlled-entity-growth) · [Query composition](measurements.md#controlled-fluent-composition)
+[Workloads and measured limits](measurements.md) · [Write envelope](measurements.md#maximum-write-envelope) · [Entity growth](measurements.md#controlled-entity-growth) · [Query composition](measurements.md#controlled-fluent-composition)

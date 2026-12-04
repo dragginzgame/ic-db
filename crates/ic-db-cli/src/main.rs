@@ -13,7 +13,7 @@ use ic_db_cli::host::instance;
 use ic_db_cli::{
     ComparisonFilter, EntityFilters, EntityView, FieldRange, FieldView, FilterComparison,
     FixtureGroupOrder, GroupBounds, IndexView, PayloadFilters, QueryOptions, QueryRequest,
-    RetainedSelection, RowFilters, Status, TypeMemberView, TypeView, lowercase_hex,
+    RetainedSelection, RowFilters, Status, TypeMemberView, TypeView, decode_hex, lowercase_hex,
 };
 use ic_host_text::{bordered_table, escape};
 use ic_testkit::pocket_ic;
@@ -553,7 +553,7 @@ fn parse_blob(text: &str) -> Result<BlobArg, String> {
     let digits = text
         .strip_prefix("0x")
         .ok_or("Blob literals require a 0x prefix")?;
-    hex_bytes(digits, 1024)
+    decode_hex(digits, 1024)
         .map(BlobArg)
         .ok_or_else(|| "expected 0x followed by 0–1024 complete hexadecimal byte pairs".into())
 }
@@ -561,29 +561,10 @@ fn parse_blob(text: &str) -> Result<BlobArg, String> {
 #[derive(Clone, Debug)]
 struct CursorArg(Vec<u8>);
 fn parse_cursor(text: &str) -> Result<CursorArg, String> {
-    let bytes = hex_bytes(text, ic_db::QueryCursor::MAX_ENCODED_BYTES)
+    let bytes = decode_hex(text, ic_db::QueryCursor::MAX_ENCODED_BYTES)
         .ok_or("expected a hexadecimal query cursor")?;
     ic_db::QueryCursor::from_bytes(&bytes).map_err(|error| error.to_string())?;
     Ok(CursorArg(bytes))
-}
-
-fn hex_bytes(digits: &str, max_bytes: usize) -> Option<Vec<u8>> {
-    fn nibble(byte: u8) -> Option<u8> {
-        match byte {
-            b'0'..=b'9' => Some(byte - b'0'),
-            b'a'..=b'f' => Some(byte - b'a' + 10),
-            b'A'..=b'F' => Some(byte - b'A' + 10),
-            _ => None,
-        }
-    }
-    let (pairs, trailing) = digits.as_bytes().as_chunks::<2>();
-    if !trailing.is_empty() || pairs.len() > max_bytes {
-        return None;
-    }
-    pairs
-        .iter()
-        .map(|&[hi, lo]| Some(nibble(hi)? << 4 | nibble(lo)?))
-        .collect()
 }
 
 fn print_schema_json(

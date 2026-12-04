@@ -59,6 +59,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         handle: &JobHandle,
         point: ResumePoint,
         job: GroupJob<'_>,
+        page: Option<pages::PageRequest<'_>>,
         decode: fn(&[u8], Completed) -> Result<T, Error>,
     ) -> Result<JobStep<GroupPage<T>>, Error> {
         let GroupJob {
@@ -67,7 +68,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
             binding,
         } = job;
         let mut record = jobs.load(handle)?;
-        let page = self.request.groups.page.or_else(|| {
+        let page = page.or_else(|| {
             matches!(groups.initial, Reducer::Keys(_)).then_some(pages::PageRequest {
                 size: super::super::MAX_GROUPS,
                 after: None,

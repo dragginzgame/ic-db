@@ -579,7 +579,7 @@ pub(crate) fn read_unit_ordinal(
 }
 
 // Consume exactly one self-delimiting component at the key integrity boundary.
-pub(crate) fn consume(bytes: &mut &[u8], field: FieldType) -> Result<(), Error> {
+fn consume(bytes: &mut &[u8], field: FieldType) -> Result<(), Error> {
     let rule = field.newtype_rule();
     let field = operand_type(field);
     if let FieldType::Named(link) = field {

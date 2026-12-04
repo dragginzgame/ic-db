@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { BrowseCell, BrowsePage, ExplorerHost } from "../api/browse";
+import type { BrowseCell, BrowsePage, ExplorerHost, TargetStore } from "../api/browse";
 import type { Entity } from "../api/types";
 import { EntityLink } from "../navigation";
 
@@ -61,7 +61,7 @@ export function BrowseData({
   lookup: string | null;
   readPage: ExplorerHost["readPage"];
   fingerprint: string;
-  targetStore: (weak: string | null, entity: string) => string | null;
+  targetStore: TargetStore;
 }) {
   const [history, setHistory] = useState<(number[] | null)[]>([null]);
   const [page, setPage] = useState<BrowsePage | null>(null);
@@ -102,12 +102,10 @@ export function BrowseData({
     label: string,
     weak: string | null = null,
   ) {
-    const destination = targetStore(weak, target);
-    if (!destination) return label;
     return (
       <EntityLink
         key={JSON.stringify([target, key])}
-        store={destination}
+        store={targetStore(weak, target)}
         entity={target}
         lookup={JSON.stringify(key)}
       >
