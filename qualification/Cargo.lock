@@ -1083,7 +1083,7 @@ dependencies = [
 
 [[package]]
 name = "ic-db-explorer"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "axum",
  "clap",
