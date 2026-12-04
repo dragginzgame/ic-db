@@ -43,6 +43,7 @@ rustyline = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, optional = true }
 shlex = { workspace = true, optional = true }
+strum.workspace = true
 tokio = { workspace = true, features = ["time"], optional = true }
 
 [dev-dependencies]

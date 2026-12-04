@@ -75,9 +75,8 @@ pub(super) struct Field {
     pub managed: Option<Management>,
     pub default: Option<super::insert::Literal>,
     pub name: String,
-    pub kind: Kind,
-    pub optional: bool,
-    pub many: Option<u32>,
+    pub ident: syn::Ident,
+    pub value: ParsedValue,
     pub reference: Option<Reference>,
 }
 pub(super) struct Reference {
@@ -116,26 +115,6 @@ impl Management {
     }
 }
 impl Field {
-    pub(super) fn nested(name: &str, kind: Kind, optional: bool, many: Option<u32>) -> Self {
-        Self {
-            name: name.into(),
-            kind,
-            optional,
-            many,
-            reference: None,
-            default: None,
-            managed: None,
-        }
-    }
-
-    pub(super) fn resolve_self(&mut self, ident: &syn::Ident) {
-        if let Kind::Named(path, _) = &mut self.kind
-            && path.is_ident("Self")
-        {
-            *path = syn::parse_quote!(#ident);
-        }
-    }
-
     pub fn parse_all(meta: &Meta) -> syn::Result<Vec<Self>> {
         meta_items(meta)?.iter().map(Self::parse).collect()
     }
@@ -171,15 +150,13 @@ impl Field {
             }
         }
         let name = name.ok_or_else(|| syn::Error::new_spanned(meta, "field requires name"))?;
-        let ParsedValue {
-            kind,
-            optional,
-            max_items: many,
-        } = value.ok_or_else(|| syn::Error::new_spanned(meta, "field requires value"))?;
+        let value = value.ok_or_else(|| syn::Error::new_spanned(meta, "field requires value"))?;
         if managed.is_some()
-            && (!matches!(kind, Kind::Scalar(Scalar::Timestamp) | Kind::Named(..))
-                || optional
-                || many.is_some()
+            && (!matches!(
+                value.kind,
+                Kind::Scalar(Scalar::Timestamp) | Kind::Named(..)
+            ) || value.optional
+                || value.max_items.is_some()
                 || default.is_some()
                 || reference.is_some())
         {
@@ -189,15 +166,16 @@ impl Field {
             ));
         }
         if let Some(member_ref) = reference.as_ref().filter(|r| r.member.is_some()) {
-            if (many.is_some() && matches!(member_ref.kind, ReferenceKind::Strong { .. }))
-                || !matches!(kind, Kind::Named(_, false))
+            if (value.max_items.is_some()
+                && matches!(member_ref.kind, ReferenceKind::Strong { .. }))
+                || !matches!(value.kind, Kind::Named(_, false))
             {
                 return Err(syn::Error::new_spanned(
                     meta,
                     "member reference requires one directly embedded named record",
                 ));
             }
-        } else if reference.is_some() && !kind.primary_key() {
+        } else if reference.is_some() && !value.kind.primary_key() {
             return Err(syn::Error::new_spanned(
                 meta,
                 "references currently require an integer, U256, Ulid, Principal, Account or Subaccount",
@@ -208,90 +186,13 @@ impl Field {
             managed,
             default: default
                 .as_ref()
-                .map(|meta| super::insert::Literal::parse(meta, &kind, many))
+                .map(|meta| super::insert::Literal::parse(meta, &value.kind, value.max_items))
                 .transpose()?,
+            ident: syn::parse_str(&name)?,
             name,
-            kind,
-            optional,
-            many,
+            value,
             reference,
         })
-    }
-
-    pub fn required_key(&self, composite: bool) -> bool {
-        (self.kind.primary_key()
-            || (composite
-                && matches!(
-                    self.kind,
-                    Kind::Named(_, false) | Kind::Scalar(Scalar::Timestamp)
-                )))
-            && !self.optional
-            && self.many.is_none()
-    }
-
-    pub fn index_value(&self, ident: &syn::Ident) -> TokenStream {
-        self.index_operand(ident, self.optional)
-    }
-
-    pub fn index_operand(&self, ident: &syn::Ident, optional: bool) -> TokenStream {
-        if optional {
-            let value = match self.kind {
-                Kind::Named(_, true) | Kind::Text(_) | Kind::Blob(_) => {
-                    quote!(row.#ident.as_deref())
-                }
-                Kind::Named(_, false) => quote!(row.#ident.as_ref()),
-                _ => quote!(row.#ident),
-            };
-            return quote!(#value.map(::ic_db::IndexValue::from).unwrap_or(::ic_db::IndexValue::Absent));
-        }
-        let value = match self.kind {
-            Kind::Named(_, true) => quote!(row.#ident.as_ref()),
-            Kind::Named(_, false) => quote!(&row.#ident),
-            Kind::Text(_) => quote!(row.#ident.as_str()),
-            Kind::Blob(_) => quote!(row.#ident.as_slice()),
-            _ => quote!(row.#ident),
-        };
-        quote!(::ic_db::IndexValue::from(#value))
-    }
-
-    pub fn rust_type(&self) -> TokenStream {
-        let base = self.item_type();
-        let base = if self.many.is_some() {
-            quote!(::std::vec::Vec<#base>)
-        } else {
-            base
-        };
-
-        if self.optional {
-            quote!(::std::option::Option<#base>)
-        } else {
-            base
-        }
-    }
-
-    pub fn item_type(&self) -> TokenStream {
-        match &self.kind {
-            Kind::Named(path, indirect) => {
-                if *indirect {
-                    quote!(::std::boxed::Box<#path>)
-                } else {
-                    quote!(#path)
-                }
-            }
-            Kind::Scalar(scalar) => {
-                let name = scalar.ident();
-                quote!(::ic_db::#name)
-            }
-            Kind::Integer(integer) => {
-                let name = quote::format_ident!("{}", integer.rust);
-                quote!(#name)
-            }
-            Kind::Decimal(_) => quote!(::ic_db::Decimal),
-            Kind::Bool => quote!(bool),
-            Kind::Principal => quote!(::ic_db::Principal),
-            Kind::Text(_) => quote!(::std::string::String),
-            Kind::Blob(_) => quote!(::ic_db::Blob),
-        }
     }
 
     pub fn description(&self) -> TokenStream {
@@ -304,8 +205,8 @@ impl Field {
             },
         );
         let name = &self.name;
-        let optional = self.optional;
-        let value = self.type_description();
+        let optional = self.value.optional;
+        let value = self.value.type_description();
         let default = self.default.as_ref().map_or_else(
             || quote!(None),
             |value| {
@@ -359,6 +260,106 @@ impl Field {
 
         quote!(::ic_db::FieldSchema { name:#name, value:#value, optional:#optional, reference:#reference, weak_reference:#weak, default:#default, managed:#managed })
     }
+}
+
+pub(super) struct ParsedValue {
+    pub kind: Kind,
+    pub optional: bool,
+    pub max_items: Option<u32>,
+}
+
+impl ParsedValue {
+    pub(super) fn required(kind: Kind) -> Self {
+        Self {
+            kind,
+            optional: false,
+            max_items: None,
+        }
+    }
+
+    pub(super) fn resolve_self(&mut self, ident: &syn::Ident) {
+        if let Kind::Named(path, _) = &mut self.kind
+            && path.is_ident("Self")
+        {
+            *path = syn::parse_quote!(#ident);
+        }
+    }
+
+    pub fn required_key(&self, composite: bool) -> bool {
+        (self.kind.primary_key()
+            || (composite
+                && matches!(
+                    self.kind,
+                    Kind::Named(_, false) | Kind::Scalar(Scalar::Timestamp)
+                )))
+            && !self.optional
+            && self.max_items.is_none()
+    }
+
+    pub fn index_value(&self, ident: &syn::Ident) -> TokenStream {
+        self.index_operand(ident, self.optional)
+    }
+
+    pub fn index_operand(&self, ident: &syn::Ident, optional: bool) -> TokenStream {
+        if optional {
+            let value = match self.kind {
+                Kind::Named(_, true) | Kind::Text(_) | Kind::Blob(_) => {
+                    quote!(row.#ident.as_deref())
+                }
+                Kind::Named(_, false) => quote!(row.#ident.as_ref()),
+                _ => quote!(row.#ident),
+            };
+            return quote!(#value.map(::ic_db::IndexValue::from).unwrap_or(::ic_db::IndexValue::Absent));
+        }
+        let value = match self.kind {
+            Kind::Named(_, true) => quote!(row.#ident.as_ref()),
+            Kind::Named(_, false) => quote!(&row.#ident),
+            Kind::Text(_) => quote!(row.#ident.as_str()),
+            Kind::Blob(_) => quote!(row.#ident.as_slice()),
+            _ => quote!(row.#ident),
+        };
+        quote!(::ic_db::IndexValue::from(#value))
+    }
+
+    pub fn rust_type(&self) -> TokenStream {
+        let base = self.item_type();
+        let base = if self.max_items.is_some() {
+            quote!(::std::vec::Vec<#base>)
+        } else {
+            base
+        };
+
+        if self.optional {
+            quote!(::std::option::Option<#base>)
+        } else {
+            base
+        }
+    }
+
+    pub fn item_type(&self) -> TokenStream {
+        match &self.kind {
+            Kind::Named(path, indirect) => {
+                if *indirect {
+                    quote!(::std::boxed::Box<#path>)
+                } else {
+                    quote!(#path)
+                }
+            }
+            Kind::Scalar(scalar) => {
+                let name = scalar.ident();
+                quote!(::ic_db::#name)
+            }
+            Kind::Integer(integer) => {
+                let name = quote::format_ident!("{}", integer.rust);
+                quote!(#name)
+            }
+            Kind::Decimal(_) => quote!(::ic_db::Decimal),
+            Kind::Bool => quote!(bool),
+            Kind::Principal => quote!(::ic_db::Principal),
+            Kind::Text(_) => quote!(::std::string::String),
+            Kind::Blob(_) => quote!(::ic_db::Blob),
+        }
+    }
 
     pub fn type_description(&self) -> TokenStream {
         let item = match &self.kind {
@@ -380,7 +381,7 @@ impl Field {
             Kind::Blob(max_bytes) => quote!(::ic_db::FieldType::Blob {max_bytes:#max_bytes}),
         };
 
-        if let Some(max) = self.many {
+        if let Some(max) = self.max_items {
             quote!(::ic_db::FieldType::List { item: &#item, max_items: #max })
         } else {
             item
@@ -388,7 +389,7 @@ impl Field {
     }
 
     pub fn validation(&self, ident: &syn::Ident) -> TokenStream {
-        if self.many.is_some() {
+        if self.max_items.is_some() {
             return quote!();
         }
         if let Kind::Decimal(scale) = self.kind {
@@ -414,7 +415,7 @@ impl Field {
 
     pub fn codec(&self, value: &TokenStream) -> (TokenStream, TokenStream) {
         let (write, read) = self.item_codec();
-        let (write, read) = if let Some(max) = self.many {
+        let (write, read) = if let Some(max) = self.max_items {
             (
                 quote!(writer.list(value, #max, |writer, value| { #write; Ok(()) })?),
                 quote!(reader.list(#max, |reader| #read)),
@@ -525,21 +526,6 @@ pub(super) fn parse_reference(part: &Meta) -> syn::Result<Reference> {
 /// ParsedValue
 /// Type, optionality and collection bound from one value declaration.
 ///
-pub(super) struct ParsedValue {
-    kind: Kind,
-    optional: bool,
-    max_items: Option<u32>,
-}
-
-impl ParsedValue {
-    pub(super) fn nested(self, name: &str, owner: &syn::Ident) -> Field {
-        let mut field = Field::nested(name, self.kind, self.optional, self.max_items);
-        field.resolve_self(owner);
-
-        field
-    }
-}
-
 pub(super) fn parse_value(meta: &Meta) -> syn::Result<ParsedValue> {
     let mut item = None;
     let mut optional = false;
@@ -695,9 +681,12 @@ impl Kind {
 }
 
 pub(super) fn codecs<'a>(
-    fields: impl Iterator<Item = (&'a Field, &'a syn::Ident)>,
+    fields: impl Iterator<Item = &'a Field>,
 ) -> (Vec<TokenStream>, Vec<TokenStream>) {
     fields
-        .map(|(field, id)| field.codec(&quote!(&self.#id)))
+        .map(|field| {
+            let id = &field.ident;
+            field.value.codec(&quote!(&self.#id))
+        })
         .unzip()
 }

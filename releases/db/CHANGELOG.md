@@ -1,5 +1,17 @@
 # IC DB changelog
 
+## [0.53.3] - Unreleased
+
+### 🔄 Changed
+
+- Secondary-index reads validate the fetched row without collecting its reverse list-reference entries. Writes and schema-copy validation continue to check those entries.
+- Paged counts bind their cursor after the planner selects the index. Ordinary reads, count pages and retained jobs now declare how they stop at a work limit.
+- The CLI and fixture use Strum 0.28.0 to derive aggregate names and migration action tags from their shared declarations.
+
+Standalone Wasm consumers of IC DB and the CLI fixture codec can resolve thiserror 2.0.21. Both repository lockfiles include PocketIC 16.1.0, which requires exactly 2.0.18 for the fixture hosts. Revisit the locked version when PocketIC relaxes that requirement.
+
+Release preparation uses the tested ic-build 0.84.1 metadata editor and ic-testkit 0.111.0 server launcher. The next host-tool maintenance pass will review ic-build 0.87.8 and ic-testkit 0.111.1.
+
 ## [0.53.2] - 2026-12-04
 
 ### 🔄 Changed

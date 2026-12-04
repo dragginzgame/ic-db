@@ -59,8 +59,7 @@ pub(super) fn probe_members<M: Memory>(
                 request,
                 plan,
                 Some(bounds),
-                Some(&mut Accumulator::Until(&mut remaining)),
-                None,
+                super::ScanTask::Reduce(&mut Accumulator::Until(&mut remaining)),
             )?;
             count += 1 - remaining;
             fetched += page.fetched;

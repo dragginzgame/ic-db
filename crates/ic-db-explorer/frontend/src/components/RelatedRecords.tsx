@@ -1,5 +1,6 @@
 import { useCursorHistory } from "../useCursorHistory";
-import { useEffect, useState } from "react";
+import { useRead } from "../useRead";
+import { useCallback } from "react";
 import { records, cursorHex } from "../api/records";
 export type Relation = { kind: "Entry" | "Documents"; id: string };
 
@@ -10,47 +11,23 @@ export function RelatedRecords({
   relation: Relation;
   close: () => void;
 }) {
-  const [result, setResult] = useState<{
-    lines: string[];
-    next: number[] | null;
-  }>();
-  const [error, setError] = useState("");
   const { kind, id } = relation;
-  const history = useCursorHistory<string>(() => {
-    setResult(undefined);
-    setError("");
-  });
+  const history = useCursorHistory<string>();
   const after = history.cursor;
-  useEffect(() => {
-    const controller = new AbortController();
-    const signal = controller.signal;
-    const request =
-      kind === "Entry"
-        ? records.entry.findUnique(id, signal).then((e) => ({
-            lines: [`Category ${e.category} · Amount ${e.amount}`],
-            next: null,
-          }))
-        : records.document
-            .findMany({
-              where: { entry_id: id },
-              after,
-              take: 2,
-              select: { title: true, score: true },
-              signal,
-            })
-            .then((p) => ({
-              lines: p.rows.map((d) => `${d.title} · Score ${d.score}`),
-              next: p.next,
-            }));
-    request
-      .then((value) => {
-        if (!signal.aborted) setResult(value);
-      })
-      .catch((e) => {
-        if (!signal.aborted) setError(e.message);
-      });
-    return () => controller.abort();
-  }, [kind, id, after]);
+  const { data: result, error } = useRead(useCallback(async (signal: AbortSignal) => {
+    if (kind === "Entry") {
+      const entry = await records.entry.findUnique(id, signal);
+      return { lines: [`Category ${entry.category} · Amount ${entry.amount}`], next: null };
+    }
+    const page = await records.document.findMany({
+      where: { entry_id: id },
+      after,
+      take: 2,
+      select: { title: true, score: true },
+      signal,
+    });
+    return { lines: page.rows.map((doc) => `${doc.title} · Score ${doc.score}`), next: page.next };
+  }, [kind, id, after]));
   const title = kind === "Entry" ? `Entry ${id}` : `Documents for Entry ${id}`;
   return (
     <section aria-label={title}>

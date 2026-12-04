@@ -2,6 +2,26 @@ use super::{Action, Command, charged_cycles, parse_console_line};
 use ic_db_cli::{PayloadFilters, fixture_codec};
 
 #[test]
+fn migration_action_tags_preserve_the_fixture_protocol() {
+    use ic_db_cli::MigrationAction::{
+        self, Cleanup, Copy, Freeze, Publish, ReadSource, ReadTarget, Seed, Unknown, Validate,
+    };
+    let known = [
+        Seed, Freeze, Copy, Validate, Publish, Cleanup, ReadTarget, ReadSource, Unknown,
+    ];
+    for (byte, action) in (0u8..).zip(known) {
+        assert_eq!(postcard::to_slice(&action, &mut [0; 1]).unwrap(), &[byte]);
+    }
+    for byte in 0..=u8::MAX {
+        let expected = known.get(usize::from(byte)).copied().unwrap_or(Unknown);
+        assert_eq!(
+            postcard::from_bytes::<MigrationAction>(&[byte]).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn ranked_query_has_its_own_limit_and_excludes_paging() {
     let Some(Action::Query(request)) =
         parse_console_line("query Entry --top 2 --distinct").unwrap()
@@ -26,7 +46,14 @@ fn ranked_query_has_its_own_limit_and_excludes_paging() {
             .unwrap();
         assert!(err.to_string().contains("top requires a row projection"));
     }
-    for selector in ["count:", "category,count:amount:extra", "category,,count"] {
+    for selector in [
+        "count:",
+        "category,count:amount:extra",
+        "category,,count",
+        "exists:field",
+        "category,exists",
+        "distinct-count",
+    ] {
         assert!(parse_console_line(&format!("query Entry --select {selector}")).is_err());
     }
     for args in ["--top 2 --limit 3", "--top 0", "--top 33"] {

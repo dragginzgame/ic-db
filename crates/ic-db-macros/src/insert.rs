@@ -127,9 +127,9 @@ impl Literal {
     }
 }
 
-pub(super) fn emit<'a>(
+pub(super) fn emit(
     item: &ItemStruct,
-    fields: impl Clone + Iterator<Item = (&'a Field, &'a syn::Ident)>,
+    fields: &[Field],
     primary: &[String],
     auto_increment: bool,
 ) -> TokenStream {
@@ -137,20 +137,21 @@ pub(super) fn emit<'a>(
     let visibility = &item.vis;
     let input = format_ident!("{}Insert", entity);
     let (ids, types): (Vec<_>, Vec<_>) = fields
-        .clone()
-        .filter(|(field, _)| {
+        .iter()
+        .filter(|field| {
             field.managed.is_none()
                 && !(auto_increment && primary == std::slice::from_ref(&field.name))
         })
-        .map(|(field, id)| (id, field.rust_type()))
+        .map(|field| (&field.ident, field.value.rust_type()))
         .unzip();
-    let resolved = fields.map(|(field, id)| {
+    let resolved = fields.iter().map(|field| {
+        let id = &field.ident;
         if auto_increment && primary == std::slice::from_ref(&field.name) {
             return quote!(#id: _identity.ok_or(::ic_db::Error::ManagedField)?.try_into().map_err(|_| ::ic_db::Error::ArithmeticOverflow)?);
         }
         if field.managed.is_some() {
             let time = quote!(_time.ok_or(::ic_db::Error::MissingOperationTime)?);
-            let value = match &field.kind {
+            let value = match &field.value.kind {
                 Kind::Named(path, false) => quote!(#path { 0: #time }),
                 Kind::Named(path, true) => quote!(::std::boxed::Box::new(#path { 0: #time })),
                 _ => time,
@@ -163,18 +164,18 @@ pub(super) fn emit<'a>(
             Some(default) => {
                 let value = default.value();
 
-                if field.optional {
+                if field.value.optional {
                     quote!(Some(#value))
                 } else {
                     value
                 }
             }
             None if primary == std::slice::from_ref(name)
-                && matches!(field.kind, Kind::Scalar(crate::field::Scalar::Ulid)) =>
+                && matches!(field.value.kind, Kind::Scalar(crate::field::Scalar::Ulid)) =>
             {
                 quote!(::ic_db::__private::insert_ulid(_time)?)
             }
-            None if field.optional => quote!(None),
+            None if field.value.optional => quote!(None),
             None => quote!(return Err(::ic_db::Error::MissingField(#name))),
         };
 

@@ -33,7 +33,7 @@ fn display_blob_extremum(result: Aggregate<Option<Optional>>) -> Page {
 
 macro_rules! immediate {
     ($name:ident, $immediate:ident for $entity:ident ($query:ident) {
-        $($shape:ident { $($variant:ident $($mode:ident)? => $text:pat => $operation:expr => $render:expr;)+ })+
+        $($shape:ident { $($variant:ident $([$bound:ident])? $($mode:ident)? => $text:pat => $operation:expr => $render:expr;)+ })+
     }) => {
         pub(super) fn $immediate(
             $query: Query<'_, $entity>,

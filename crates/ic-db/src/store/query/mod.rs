@@ -646,7 +646,7 @@ impl<'a> Request<'a> {
     }
 
     fn clauses(&self) -> impl Iterator<Item = &[Predicate<'a>]> {
-        self.predicates.split_inclusive(|p| !p.or_next)
+        clauses(&self.predicates, |p| p.or_next)
     }
 
     #[inline(never)]
@@ -777,7 +777,7 @@ pub(super) fn source_page<M: Memory>(
         PlanOutput::Rows,
     )?;
 
-    execute(map, entity, &request, &plan, None)
+    execute(map, entity, &request, &plan, ScanTask::Rows)
 }
 
 pub(crate) enum QuerySource<'a, M: Memory> {
@@ -1333,7 +1333,6 @@ pub struct RetainedQuery<'a, E, M: Memory = ic_storage::DefaultMemoryImpl> {
 #[derive(Clone, Copy)]
 enum Projection<'a> {
     Keys,
-    CountPage,
     Browse(u32),
     Record(&'a TypeSchema),
     Columns(&'a [u8]),
@@ -1343,7 +1342,6 @@ impl Projection<'_> {
     fn admit(self, entity: &EntitySchema) -> Result<RowOutput, Error> {
         match self {
             Self::Keys => Ok(RowOutput::Keys),
-            Self::CountPage => Ok(RowOutput::CountPage { covered: false }),
             Self::Record(record) => admit_projection(entity, record).map(RowOutput::Projected),
             Self::Browse(mask) => Ok(RowOutput::Browse(mask)),
             Self::Columns(columns) => {
@@ -1792,6 +1790,7 @@ enum PlanOutput {
     Rows,
     Aggregate { grouped: bool },
     ImmediateCount,
+    CountPage,
 }
 
 struct Plan<'a> {
@@ -1812,16 +1811,25 @@ struct Plan<'a> {
     sort: Option<Vec<order::SortField>>,
     descending: bool,
 }
+fn clauses<T>(terms: &[T], or_next: impl Fn(&T) -> bool) -> impl Iterator<Item = &[T]> {
+    terms.split_inclusive(move |term| !or_next(term))
+}
+
 impl<'a> Plan<'a> {
     fn clauses(&self) -> impl Iterator<Item = &[Term<'a>]> {
-        self.terms.split_inclusive(|term| !term.or_next)
+        clauses(&self.terms, |term| term.or_next)
     }
 
     fn admitted_clauses<'p, 'r>(
         &'p self,
         request: &'p Request<'r>,
     ) -> impl Iterator<Item = (&'p [Predicate<'r>], &'p [Term<'a>])> {
-        request.clauses().zip(self.clauses())
+        let mut predicates = request.predicates.as_slice();
+        self.clauses().map(move |terms| {
+            let (clause, rest) = predicates.split_at(terms.len());
+            predicates = rest;
+            (clause, terms)
+        })
     }
 
     fn use_index(&mut self, entity: &EntitySchema, path: order::IndexPath<'a>) {
@@ -1911,7 +1919,9 @@ impl<'a> Plan<'a> {
         // contradictory queries. The scanner consumes this one proven choice.
         let order_use = match output {
             PlanOutput::Rows => order::OrderUse::Rows,
-            PlanOutput::ImmediateCount | PlanOutput::Aggregate { .. } => order::OrderUse::Aggregate,
+            PlanOutput::ImmediateCount | PlanOutput::CountPage | PlanOutput::Aggregate { .. } => {
+                order::OrderUse::Aggregate
+            }
         };
         match order::select(entity, request, request.order.as_deref(), order_use)? {
             order::Path::Primary => {}
@@ -1932,11 +1942,7 @@ impl<'a> Plan<'a> {
                 plan.sort = sort;
             }
         }
-        if matches!(
-            plan.row_output,
-            RowOutput::Keys | RowOutput::CountPage { .. }
-        ) && (request.distinct || plan.sort.is_some())
-        {
+        if matches!(plan.row_output, RowOutput::Keys) && (request.distinct || plan.sort.is_some()) {
             return Err(Error::InvalidQuery);
         }
         if request.distinct {
@@ -1965,6 +1971,18 @@ impl<'a> Plan<'a> {
                 }
                 plan.fixed_components += 1;
             }
+        }
+        if matches!(output, PlanOutput::CountPage) {
+            let path = order::select_filtered_path(
+                entity,
+                request,
+                &plan,
+                Some(probe::MemberProbe::CountWithRows),
+            )?;
+            plan.row_output = RowOutput::CountPage {
+                covered: path.keys_cover_predicates,
+            };
+            path.apply_index(entity, &mut plan);
         }
         // Immediate counts and cursorless single-result reads have no continuation.
         if matches!(output, PlanOutput::ImmediateCount)
@@ -2034,7 +2052,7 @@ fn fetch_rows<'a, M: Memory>(
 ) -> Result<ReadPage<'a, M>, Error> {
     let db = source.read()?;
     let plan = Plan::for_database(&db, entity, &request, projection, PlanOutput::Rows)?;
-    let page = execute(&db.map, entity, &request, &plan, None)?;
+    let page = execute(&db.map, entity, &request, &plan, ScanTask::Rows)?;
     Ok(ReadPage { page, _read: db })
 }
 
@@ -2043,7 +2061,7 @@ fn execute<M: Memory>(
     entity: &EntitySchema,
     request: &Request<'_>,
     plan: &Plan<'_>,
-    mut aggregate: Option<aggregate::Accumulator<'_>>,
+    task: ScanTask<'_, '_>,
 ) -> Result<QueryPage<Vec<u8>>, Error> {
     execute_inner(
         map,
@@ -2051,8 +2069,7 @@ fn execute<M: Memory>(
         request,
         plan,
         range::bounds(entity, request, plan)?,
-        aggregate.as_mut(),
-        None,
+        task,
     )
 }
 
@@ -2116,6 +2133,13 @@ where
     }
 }
 
+struct ScanRow<'a> {
+    entity: &'a EntitySchema,
+    bytes: &'a [u8],
+    values: &'a [IndexValue<'a>],
+    spans: &'a [FieldSpan],
+}
+
 enum ScanOutput<'a, 'state, 'request> {
     Rows,
     Aggregate(&'a mut aggregate::Accumulator<'state>),
@@ -2132,19 +2156,11 @@ enum FullChunk {
     ProbeEnd,
 }
 
-impl ScanOutput<'_, '_, '_> {
-    fn full_chunk(&self, goal: RowGoal, count_page: bool, retained: bool) -> FullChunk {
-        if goal != RowGoal::Page {
-            return FullChunk::RequireExhaustion;
-        }
-        match self {
-            Self::Rows | Self::Aggregate(_) if count_page || retained => FullChunk::ProbeEnd,
-            Self::Rows => FullChunk::Pause,
-            Self::Aggregate(_) | Self::Distinct(_) | Self::Sorted(_) => {
-                FullChunk::RequireExhaustion
-            }
-        }
-    }
+enum ScanTask<'a, 'state> {
+    Rows,
+    Reduce(&'a mut aggregate::Accumulator<'state>),
+    CountPage(&'a mut aggregate::Accumulator<'state>),
+    Retained(&'a mut aggregate::Accumulator<'state>, &'a mut usize),
 }
 
 fn execute_inner<M: Memory>(
@@ -2153,8 +2169,7 @@ fn execute_inner<M: Memory>(
     request: &Request<'_>,
     plan: &Plan<'_>,
     bounds: Option<range::Bounds>,
-    aggregate: Option<&mut aggregate::Accumulator<'_>>,
-    mut input_bytes: Option<&mut usize>,
+    task: ScanTask<'_, '_>,
 ) -> Result<QueryPage<Vec<u8>>, Error> {
     let mut page = QueryPage {
         rows: Vec::new(),
@@ -2190,25 +2205,44 @@ fn execute_inner<M: Memory>(
     let mut union_keys = Vec::new();
     let mut distinct_rows;
     let mut sorted_rows;
-    let mut output = if let Some(accumulator) = aggregate {
-        ScanOutput::Aggregate(accumulator)
-    } else if let distinct::Strategy::Complete { key_fields } = plan.distinct {
-        distinct_rows = distinct::Collection::new(
-            plan.row_output.mask().ok_or(Error::InvalidQuery)?,
-            key_fields,
-        );
-        ScanOutput::Distinct(&mut distinct_rows)
-    } else if plan.sort.is_some() {
-        sorted_rows = sort::Collection::new(request, plan.distinct);
-        ScanOutput::Sorted(&mut sorted_rows)
-    } else {
-        ScanOutput::Rows
+    let (mut output, page_boundary, mut input_bytes) = match task {
+        ScanTask::Reduce(acc) => (
+            ScanOutput::Aggregate(acc),
+            FullChunk::RequireExhaustion,
+            None,
+        ),
+        ScanTask::CountPage(acc) => (ScanOutput::Aggregate(acc), FullChunk::ProbeEnd, None),
+        ScanTask::Retained(acc, bytes) => {
+            (ScanOutput::Aggregate(acc), FullChunk::ProbeEnd, Some(bytes))
+        }
+        ScanTask::Rows => match plan.distinct {
+            distinct::Strategy::Complete { key_fields } => {
+                distinct_rows = distinct::Collection::new(
+                    plan.row_output.mask().ok_or(Error::InvalidQuery)?,
+                    key_fields,
+                );
+                (
+                    ScanOutput::Distinct(&mut distinct_rows),
+                    FullChunk::RequireExhaustion,
+                    None,
+                )
+            }
+            _ if plan.sort.is_some() => {
+                sorted_rows = sort::Collection::new(request, plan.distinct);
+                (
+                    ScanOutput::Sorted(&mut sorted_rows),
+                    FullChunk::RequireExhaustion,
+                    None,
+                )
+            }
+            _ => (ScanOutput::Rows, FullChunk::Pause, None),
+        },
     };
-    let full_chunk = output.full_chunk(
-        request.goal,
-        matches!(plan.row_output, RowOutput::CountPage { .. }),
-        input_bytes.is_some(),
-    );
+    let full_chunk = if request.goal == RowGoal::Page {
+        page_boundary
+    } else {
+        FullChunk::RequireExhaustion
+    };
     let mut component = Vec::new();
     let mut right_component = Vec::new();
     // Only suppress a class already emitted by this traversal.
@@ -2279,9 +2313,7 @@ fn execute_inner<M: Memory>(
             *used += read_bytes;
         }
         let mut values = [IndexValue::Absent; crate::schema::MAX_FIELDS];
-        let matches = if covered {
-            true
-        } else {
+        if !covered {
             page.fetched += 1;
             entity.inspect_fields(
                 &bytes,
@@ -2294,22 +2326,23 @@ fn execute_inner<M: Memory>(
                 let info =
                     index_info.get_or_insert_with(|| crate::__private::RowInfo::new(row_key));
                 info.key = row_key;
-                entity.fill_index_info(&values, &bytes, &spans, info)?;
+                // Query ranges contain ordinary index keys. inspect_fields has
+                // already validated every list item in the owner row.
+                entity.fill_index_components(&values, &bytes, &spans, &mut info.indexes)?;
                 for key in keys {
                     validate_index_entry(entity, info, owner, key)?;
                 }
             } else if row_key != owner {
                 return Err(Error::Corrupt);
             }
-            predicate::PredicateRow {
-                entity,
-                bytes: &bytes,
-                values: &values,
-                spans: &spans,
-                span_fields: plan.span_fields,
-            }
-            .matches(&plan.terms, &mut component, &mut right_component)?
+        }
+        let row = ScanRow {
+            entity,
+            values: &values,
+            bytes: &bytes,
+            spans: &spans,
         };
+        let matches = covered || row.matches(plan, &mut component, &mut right_component)?;
         // Even DISTINCT has one result on its first match, before constructing a key.
         if matches && request.goal == RowGoal::Complete(0) {
             return Err(Error::TooManyRows);
@@ -2319,9 +2352,7 @@ fn execute_inner<M: Memory>(
         if matches {
             match &mut output {
                 ScanOutput::Aggregate(accumulator) => {
-                    if accumulator
-                        .push(entity, &values, &bytes, &spans, &mut component)?
-                        .is_break()
+                    if accumulator.push(&row, &mut component)?.is_break()
                         || request.goal == RowGoal::First
                     {
                         // The last required match proves the threshold, even at the work boundary.

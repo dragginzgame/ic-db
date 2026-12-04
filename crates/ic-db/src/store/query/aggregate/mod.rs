@@ -4,6 +4,7 @@ mod float_sum;
 pub(super) mod jobs;
 mod numeric;
 
+use super::ScanRow;
 use super::distinct::DistinctKeys;
 use super::probe::{MemberProbe, probe_members};
 use super::{
@@ -11,7 +12,6 @@ use super::{
     QueryPage, admit_ordered_fields, admit_output, admit_projection, comparison_key,
     copy_projection, decode_record, execute, projection_size,
 };
-use crate::codec::FieldSpan;
 use crate::{
     Entity, EntitySchema, Error, FieldType, IndexValue, TypeSchema, Value, ValueSchema, key,
 };
@@ -592,38 +592,15 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
                 return Err(Error::InvalidQuery);
             }
             let db = self.db.read()?;
-            let projection = Some(super::Projection::CountPage);
-            let mut plan = Plan::for_database(
-                &db,
-                E::SCHEMA,
-                &self.request,
-                projection,
-                PlanOutput::ImmediateCount,
-            )?;
-            let path = super::order::select_filtered_path(
-                E::SCHEMA,
-                &self.request,
-                &plan,
-                Some(MemberProbe::CountWithRows),
-            )?;
-            plan.row_output = super::RowOutput::CountPage {
-                covered: path.keys_cover_predicates,
-            };
-            path.apply_index(E::SCHEMA, &mut plan);
-            plan.bind_cursor(
-                E::SCHEMA,
-                &self.request,
-                db.schema.fingerprint(),
-                db.incarnation,
-                projection,
-            )?;
+            let plan =
+                Plan::for_database(&db, E::SCHEMA, &self.request, None, PlanOutput::CountPage)?;
             let mut remaining = u64::MAX;
             let page = execute(
                 &db.map,
                 E::SCHEMA,
                 &self.request,
                 &plan,
-                Some(Accumulator::Until(&mut remaining)),
+                super::ScanTask::CountPage(&mut Accumulator::Until(&mut remaining)),
             )?;
             Ok(CountPage {
                 count: u64::MAX - remaining,
@@ -957,14 +934,14 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     fn scan_aggregate(
         &self,
         plan: &Plan<'_>,
-        accumulator: Accumulator<'_>,
+        mut accumulator: Accumulator<'_>,
     ) -> Result<QueryPage<Vec<u8>>, Error> {
         execute(
             &self.db.read()?.map,
             E::SCHEMA,
             &self.request,
             plan,
-            Some(accumulator),
+            super::ScanTask::Reduce(&mut accumulator),
         )
     }
 
@@ -1157,10 +1134,7 @@ impl Accumulator<'_> {
 
     pub(super) fn push(
         &mut self,
-        entity: &EntitySchema,
-        values: &[IndexValue<'_>],
-        bytes: &[u8],
-        spans: &[FieldSpan],
+        row: &ScanRow<'_>,
         scratch: &mut Vec<u8>,
     ) -> Result<ControlFlow<()>, Error> {
         match self {
@@ -1171,10 +1145,8 @@ impl Accumulator<'_> {
                     return Ok(ControlFlow::Break(()));
                 }
             }
-            Self::Scalar(state) => {
-                state.push(entity, values, bytes, spans, scratch, MAX_STATE_BYTES)?
-            }
-            Self::Groups(state) => state.push(entity, values, bytes, spans, scratch)?,
+            Self::Scalar(state) => state.push(row, scratch, MAX_STATE_BYTES)?,
+            Self::Groups(state) => state.push(row, scratch)?,
         }
         Ok(ControlFlow::Continue(()))
     }
@@ -1266,22 +1238,19 @@ impl Reducer {
 
     fn push(
         &mut self,
-        entity: &EntitySchema,
-        values: &[IndexValue<'_>],
-        bytes: &[u8],
-        spans: &[FieldSpan],
+        row: &ScanRow<'_>,
         scratch: &mut Vec<u8>,
         allowance: usize,
     ) -> Result<(), Error> {
         match self {
             Self::Keys(_) => {}
-            Self::Numeric(state) => state.push(values)?,
+            Self::Numeric(state) => state.push(row.values)?,
             Self::Distinct {
                 mask,
                 seen,
                 key_bytes,
             } => {
-                comparison_key(entity, *mask, values, scratch)?;
+                comparison_key(row.entity, *mask, row.values, scratch)?;
                 if let Err(position) =
                     seen.binary_search_by(|key| key.as_ref().cmp(scratch.as_slice()))
                 {
@@ -1294,19 +1263,19 @@ impl Reducer {
                 }
             }
             Self::Count { presence, total } => {
-                *total += u64::from(presence.is_none_or(|i| spans[i].slice(bytes)[0] != 0));
+                *total += u64::from(presence.is_none_or(|i| row.spans[i].slice(row.bytes)[0] != 0));
             }
             Self::Extremum {
                 position,
                 kind,
                 selected,
             } => {
-                let value = values[*position];
+                let value = row.values[*position];
                 if value == IndexValue::Absent {
                     return Ok(());
                 }
                 scratch.clear();
-                value.append_component(entity.fields[*position].optional, scratch);
+                value.append_component(row.entity.fields[*position].optional, scratch);
                 if scratch.len() > MAX_COMPARISON_KEY {
                     return Err(Error::Limit);
                 }
@@ -1317,7 +1286,7 @@ impl Reducer {
                         scratch.as_slice() < old.comparison_key.as_slice()
                     }
                 }) {
-                    let output = spans[*position].slice(bytes);
+                    let output = row.spans[*position].slice(row.bytes);
                     if let Some(old) = selected
                         && old.comparison_key.len() == scratch.len()
                         && old.record_bytes.len() == output.len()
@@ -1474,25 +1443,18 @@ impl Groups {
         self.selection.order.retain_rows(finalized, limit)
     }
 
-    fn push(
-        &mut self,
-        entity: &EntitySchema,
-        values: &[IndexValue<'_>],
-        bytes: &[u8],
-        spans: &[FieldSpan],
-        scratch: &mut Vec<u8>,
-    ) -> Result<(), Error> {
-        comparison_key(entity, self.mask, values, scratch)?;
+    fn push(&mut self, row: &ScanRow<'_>, scratch: &mut Vec<u8>) -> Result<(), Error> {
+        comparison_key(row.entity, self.mask, row.values, scratch)?;
         let available = MAX_STATE_BYTES - self.state_bytes;
         if let Some((_, reducer)) = self.rows.get_mut(scratch.as_slice()) {
             let previous = reducer.retained_bytes();
-            reducer.push(entity, values, bytes, spans, scratch, available + previous)?;
+            reducer.push(row, scratch, available + previous)?;
             self.state_bytes = self.state_bytes - previous + reducer.retained_bytes();
             return Ok(());
         }
 
         let count = self.rows.len();
-        let size = projection_size(spans, self.mask);
+        let size = projection_size(row.spans, self.mask);
         let base = scratch.len() + size;
         if count == self.max_keys() || base + self.initial.retained_bytes() > available {
             return Err(Error::Limit);
@@ -1503,8 +1465,8 @@ impl Groups {
         if let Reducer::Keys(position) = &mut reducer {
             *position = count as u8;
         }
-        reducer.push(entity, values, bytes, spans, scratch, available - base)?;
-        let output = copy_projection(bytes, spans, self.mask, size);
+        reducer.push(row, scratch, available - base)?;
+        let output = copy_projection(row.bytes, row.spans, self.mask, size);
         // Map/set nodes and fixed bookkeeping are independently bounded by the
         // group and per-group distinct cardinality caps.
         let retained = key.len() + output.capacity() + reducer.retained_bytes();

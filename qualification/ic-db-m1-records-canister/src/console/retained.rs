@@ -95,7 +95,7 @@ enum Paging {
 // completed resume renders rows for the console.
 macro_rules! selectors {
     ($name:ident, $immediate:ident for $entity:ident ($query:ident) {
-        $($shape:ident { $($variant:ident $($mode:ident)? => $text:pat => $operation:expr => $render:expr;)+ })+
+        $($shape:ident { $($variant:ident $([$bound:ident])? $($mode:ident)? => $text:pat => $operation:expr => $render:expr;)+ })+
     }) => {
         #[derive(Clone, Copy)]
         enum $name { $($($variant,)+)+ }
@@ -125,13 +125,14 @@ macro_rules! selectors {
 
             fn resume<'a>(
                 self,
-                $query: RetainedQuery<'a, $entity>,
+                query: Query<'a, $entity>,
                 jobs: &mut AggregateJobs,
                 resume: &Resume<'a>,
-            ) -> Result<Response, Error> {
+            ) -> Result<Response, String> {
+                let $query = resume.query(query, self.paging())?;
                 match self {
                     $($(Self::$variant => selectors!(@resume $shape, $operation, jobs, resume).map($render),)+)+
-                }
+                }.map_err(|error| error.to_string())
             }
         }
     };
@@ -172,7 +173,7 @@ impl<'a> ConfiguredQuery<'a> {
 }
 
 // Reconstructed on every call; product admission binds these semantics to the job.
-fn configured<'a, E: Entity>(
+fn configured<'a, E: Entity + super::GroupThresholds>(
     query: Query<'a, E>,
     selection: &'a Selection,
     paging: Paging,
@@ -340,21 +341,14 @@ pub(super) fn resume_at(request: &RetainedResume, now: Timestamp) -> Result<Resp
         now,
         cursor: cursor.as_ref(),
     };
-    let result = match ConfiguredQuery::build(&db, &request.selection)? {
-        ConfiguredQuery::Entry(selector, query) => {
-            selector.resume(resume.query(query, selector.paging())?, &mut jobs, &resume)
-        }
-        ConfiguredQuery::Document(selector, query) => {
-            selector.resume(resume.query(query, selector.paging())?, &mut jobs, &resume)
-        }
-        ConfiguredQuery::DecimalRow(selector, query) => {
-            selector.resume(resume.query(query, selector.paging())?, &mut jobs, &resume)
-        }
+    match ConfiguredQuery::build(&db, &request.selection)? {
+        ConfiguredQuery::Entry(selector, query) => selector.resume(query, &mut jobs, &resume),
+        ConfiguredQuery::Document(selector, query) => selector.resume(query, &mut jobs, &resume),
+        ConfiguredQuery::DecimalRow(selector, query) => selector.resume(query, &mut jobs, &resume),
         ConfiguredQuery::BinaryObject(selector, query) => {
-            selector.resume(resume.query(query, selector.paging())?, &mut jobs, &resume)
+            selector.resume(query, &mut jobs, &resume)
         }
-    };
-    result.map_err(|e| e.to_string())
+    }
 }
 
 type RetainedQuery<'a, E> = ic_db::RetainedQuery<'a, E, crate::Backing>;

@@ -4,7 +4,7 @@ use super::Field;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use std::collections::BTreeSet;
-use syn::{Ident, ItemStruct};
+use syn::ItemStruct;
 
 #[derive(Default)]
 pub(super) struct Keys {
@@ -14,9 +14,9 @@ pub(super) struct Keys {
 }
 
 impl Keys {
-    pub fn add(&mut self, item: &ItemStruct, index: &str, components: &[(&Field, &Ident)]) {
+    pub fn add(&mut self, item: &ItemStruct, index: &str, components: &[&Field]) {
         // Equivalent named indexes share a lookup shape. Indexes arrive in logical name order.
-        let fields = components.iter().map(|(field, _)| &field.name);
+        let fields = components.iter().map(|field| &field.name);
         if !self.components.insert(fields.clone().cloned().collect()) {
             return;
         }
@@ -48,11 +48,11 @@ impl Keys {
         }
         let key = format_ident!("{name}");
         let vis = &item.vis;
-        let ids = components.iter().map(|(_, id)| id);
-        let types = components.iter().map(|(field, _)| field.item_type());
+        let ids = components.iter().map(|field| &field.ident);
+        let types = components.iter().map(|field| field.value.item_type());
         let operands = components
             .iter()
-            .map(|(field, id)| field.index_operand(id, false));
+            .map(|field| field.value.index_operand(&field.ident, false));
         let doc = format!("\n{key}\nNamed key for the unique index `{index}` on `{entity}`.\n");
         self.declarations.push(quote! {
             #[doc = #doc]

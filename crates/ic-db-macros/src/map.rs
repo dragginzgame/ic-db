@@ -2,7 +2,7 @@
 
 use super::{
     declaration,
-    field::{Field, parse_item, parse_max_items, parse_value},
+    field::{ParsedValue, parse_item, parse_max_items, parse_value},
     once, text,
 };
 use proc_macro2::TokenStream;
@@ -30,10 +30,9 @@ pub(super) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
     }
     let key = key.ok_or_else(|| fail("map requires key(...)"))?;
     let max = max.ok_or_else(|| fail("map requires max_items"))?;
-    let key = Field::nested("key", key, false, None);
-    let value = value
-        .ok_or_else(|| fail("map requires value(...)"))?
-        .nested("value", &item.ident);
+    let key = ParsedValue::required(key);
+    let mut value = value.ok_or_else(|| fail("map requires value(...)"))?;
+    value.resolve_self(&item.ident);
     let name = super::declaration_name(name, &item.ident, "map")?;
     let kt = key.rust_type();
     let vt = value.rust_type();

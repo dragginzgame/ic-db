@@ -1,6 +1,7 @@
 import { useCursorHistory } from "../useCursorHistory";
-import { useEffect, useState } from "react";
-import type { BrowseCell, BrowsePage, ExplorerHost, TargetStore } from "../api/browse";
+import { useRead } from "../useRead";
+import { useCallback } from "react";
+import type { BrowseCell, ExplorerHost, TargetStore } from "../api/browse";
 import type { Entity } from "../api/types";
 import { EntityLink } from "../navigation";
 
@@ -65,38 +66,27 @@ export function BrowseData({
   targetStore: TargetStore;
 }) {
   const history = useCursorHistory<number[]>();
-  const [page, setPage] = useState<BrowsePage | null>(null);
-  const [error, setError] = useState("");
   const after = history.cursor;
-  useEffect(() => {
-    const ctrl = new AbortController();
-    setPage(null);
-    setError("");
-    async function load() {
-      const key: unknown = lookup === null ? null : JSON.parse(lookup);
-      if (
-        key !== null &&
-        (!Array.isArray(key) ||
-          key.length !== entity.primary_key.length ||
-          !key.every((k) => typeof k === "string"))
-      )
-        throw Error("Invalid primary key");
-      const result = await readPage(
-        canister,
-        { store, entity: entity.name, after, key, rows: 16, bytes: 4096 },
-        ctrl.signal,
+  const { data: page, error } = useRead(useCallback(async (signal: AbortSignal) => {
+    const key: unknown = lookup === null ? null : JSON.parse(lookup);
+    if (
+      key !== null &&
+      (!Array.isArray(key) ||
+        key.length !== entity.primary_key.length ||
+        !key.every((k) => typeof k === "string"))
+    )
+      throw Error("Invalid primary key");
+    const result = await readPage(
+      canister,
+      { store, entity: entity.name, after, key, rows: 16, bytes: 4096 },
+      signal,
+    );
+    if (result.fingerprint !== fingerprint)
+      throw Error(
+        "The store schema has changed. Refresh its catalog before browsing.",
       );
-      if (result.fingerprint !== fingerprint)
-        throw Error(
-          "The store schema has changed. Refresh its catalog before browsing.",
-        );
-      if (!ctrl.signal.aborted) setPage(result);
-    }
-    load().catch((e) => {
-      if (!ctrl.signal.aborted) setError(String(e.message ?? e));
-    });
-    return () => ctrl.abort();
-  }, [canister, store, entity, after, lookup, readPage, fingerprint]);
+    return result;
+  }, [canister, store, entity, after, lookup, readPage, fingerprint]));
   function link(
     target: string,
     key: string[],

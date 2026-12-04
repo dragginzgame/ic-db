@@ -660,7 +660,6 @@ fn validate_page<M: Memory>(
     for (index, entry) in map.range((lower, Bound::Unbounded)).take(limit).enumerate() {
         let key = entry.key();
         if *key != manifest {
-            let bytes = entry.value();
             let id = u32::from_be_bytes(
                 key.get(1..ENTITY_PREFIX_BYTES)
                     .ok_or(Error::Corrupt)?
@@ -670,12 +669,10 @@ fn validate_page<M: Memory>(
             let entity = schema.entity_by_id(id).ok_or(Error::Corrupt)?;
 
             match key.first().copied() {
-                Some(ENTITY_STATE_TAG) if *key == entity_state_key(entity.id) => {
-                    if bytes.len() != if entity.auto_increment { 24 } else { 16 } {
-                        return Err(Error::Corrupt);
-                    }
-                }
+                // The first page decoded this exact state key while both maps were frozen.
+                Some(ENTITY_STATE_TAG) if *key == entity_state_key(entity.id) => {}
                 Some(ROW_TAG) => {
+                    let bytes = entry.value();
                     let peer_entity = peer_schema.entity_by_id(id).ok_or(Error::Corrupt)?;
                     let info = entity.inspect_row(&bytes)?;
                     let owner = info.key;
@@ -706,7 +703,7 @@ fn validate_page<M: Memory>(
                     }
                 }
                 Some(INDEX_TAG | LIST_LINK_TAG) => {
-                    validate_index_owner(map, entity, key, &bytes)?;
+                    validate_index_owner(map, entity, key, &entry.value())?;
                 }
                 _ => return Err(Error::Corrupt),
             }

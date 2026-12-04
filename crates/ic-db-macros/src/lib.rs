@@ -541,12 +541,11 @@ impl EntityDeclaration {
         for &role in timestamps.unwrap_or_default() {
             authored.push(Field {
                 managed: Some(role),
-                ..Field::nested(
-                    role.name(),
-                    field::Kind::Scalar(field::Scalar::Timestamp),
-                    false,
-                    None,
-                )
+                name: role.name().into(),
+                ident: quote::format_ident!("{}", role.name()),
+                value: field::ParsedValue::required(field::Kind::Scalar(field::Scalar::Timestamp)),
+                reference: None,
+                default: None,
             });
         }
         Ok(Self {
@@ -572,15 +571,14 @@ fn primary_key_tokens(
     item: &ItemStruct,
     primary: &[String],
     authored: &[Field],
-    field_ids: &[syn::Ident],
     auto_increment: bool,
 ) -> syn::Result<PrimaryKeyTokens> {
     let fail = |message| syn::Error::new_spanned(&item.ident, message);
     let mut scalar_key = quote!(None);
     let mut components = Vec::new();
     for component in primary {
-        let (field, id) = authored.iter().zip(field_ids)
-            .find(|(field, _)| &field.name == component && field.required_key(primary.len() > 1))
+        let field = authored.iter()
+            .find(|field| &field.name == component && field.value.required_key(primary.len() > 1))
             .ok_or_else(|| fail("primary keys require supported, required scalar fields; compound keys also accept unit enums and Timestamp"))?;
         if field.default.is_some() || field.managed.is_some() {
             return Err(fail(
@@ -589,20 +587,20 @@ fn primary_key_tokens(
         }
         if auto_increment
             && (primary.len() != 1
-                || !matches!(field.kind, field::Kind::Integer(i) if !i.signed && matches!(i.bits, 32 | 64)))
+                || !matches!(field.value.kind, field::Kind::Integer(i) if !i.signed && matches!(i.bits, 32 | 64)))
         {
             return Err(fail(
                 "auto_increment requires a primitive Nat32 or Nat64 primary key",
             ));
         }
         if primary.len() == 1 {
-            let kind = field.type_description();
+            let kind = field.value.type_description();
             scalar_key = quote!(Some((#component, #kind)));
         }
         components.push((
-            id,
-            field.rust_type(),
-            matches!(field.kind, field::Kind::Named(_, false)),
+            &field.ident,
+            field.value.rust_type(),
+            matches!(field.value.kind, field::Kind::Named(_, false)),
         ));
     }
     let (key_type, key_expr, key_declaration) = if components.len() > 1 {
@@ -686,17 +684,13 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             "invalid, duplicate or excessive fields/primary key (1..32 fields)",
         ));
     }
-    let field_ids: Vec<syn::Ident> = authored
-        .iter()
-        .map(|field| syn::parse_str(&field.name))
-        .collect::<syn::Result<_>>()?;
     let field_constants = field_constants(&authored, &item.ident)?;
     let PrimaryKeyTokens {
         key_type,
         key_expr,
         key_declaration,
         scalar_key,
-    } = primary_key_tokens(&item, &primary, &authored, &field_ids, auto_increment)?;
+    } = primary_key_tokens(&item, &primary, &authored, auto_increment)?;
     indexes.sort_by(|left, right| left.name.cmp(&right.name));
     if indexes.len() > 8
         || indexes.windows(2).any(|pair| pair[0].name == pair[1].name)
@@ -712,32 +706,33 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     let mut unique_keys = unique::Keys::default();
     let resolved = indexes
         .iter()
-        .map(|index| indexes::resolve(index, &item, &authored, &field_ids, &mut unique_keys))
+        .map(|index| indexes::resolve(index, &item, &authored, &mut unique_keys))
         .collect::<syn::Result<Vec<_>>>()?;
     let descriptions = resolved.iter().map(|index| &index.schema);
     let encoded_indexes = resolved.iter().map(|index| &index.encoded);
     let compound_targets = indexes.iter().filter_map(|index| index.reference.as_ref());
-    let named_fields = || authored.iter().zip(&field_ids);
     let lookup_keys = unique_keys.declarations;
     let name = &item.ident;
     let attrs = crate::schema_attrs(&item.attrs)?;
     let visibility = &item.vis;
-    let mut ordered: Vec<_> = named_fields().collect();
-    ordered.sort_by_key(|(field, _)| &field.name);
-    let ordered_ids: Vec<_> = ordered.iter().map(|(_, id)| id).collect();
+    let mut ordered: Vec<_> = authored.iter().collect();
+    ordered.sort_by_key(|field| &field.name);
+    let ordered_ids: Vec<_> = ordered.iter().map(|field| &field.ident).collect();
     let declaration_order = authored.iter().map(|field| {
         ordered
-            .binary_search_by_key(&&field.name, |(field, _)| &field.name)
+            .binary_search_by_key(&&field.name, |field| &field.name)
             .expect("authored field in canonical order") as u8
     });
     let columns = quote::format_ident!("__IcDb{}Columns", name);
-    let column_types = ordered.iter().map(|(field, _)| field.rust_type());
+    let column_types = ordered.iter().map(|field| field.value.rust_type());
     let column_positions = (0..ordered.len()).map(|position| position as u8);
     let (writes, reads) = field::codecs(ordered.iter().copied());
     let nested_writes: Vec<_> = ordered
         .iter()
         .zip(&writes)
-        .filter(|((f, _), _)| f.many.is_some() || matches!(f.kind, field::Kind::Named(..)))
+        .filter(|(f, _)| {
+            f.value.max_items.is_some() || matches!(f.value.kind, field::Kind::Named(..))
+        })
         .map(|(_, write)| write)
         .collect();
     let nested_validation = if nested_writes.is_empty() {
@@ -745,22 +740,20 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     } else {
         quote! { let mut writer = ::ic_db::__private::Encoder::for_entity(<Self as ::ic_db::Entity>::SCHEMA); #(#nested_writes)* }
     };
-    let authored_types: Vec<_> = authored.iter().map(Field::rust_type).collect();
-    let descriptions_fields: Vec<_> = ordered
-        .iter()
-        .map(|(field, _)| field.description())
-        .collect();
+    let field_ids = authored.iter().map(|field| &field.ident);
+    let authored_types = authored.iter().map(|field| field.value.rust_type());
+    let descriptions_fields: Vec<_> = ordered.iter().map(|field| field.description()).collect();
     let validations: Vec<_> = authored
         .iter()
-        .zip(&field_ids)
-        .map(|(field, id)| field.validation(id))
+        .map(|field| field.value.validation(&field.ident))
         .collect();
-    let insert_input = insert::emit(&item, named_fields(), &primary, auto_increment);
+    let insert_input = insert::emit(&item, &authored, &primary, auto_increment);
     let mut managed_fields = [None, None];
-    for (field, id) in authored.iter().zip(&field_ids) {
+    for field in &authored {
+        let id = &field.ident;
         if let Some(policy) = field.managed {
             let slot = usize::from(policy == field::Management::UpdatedAt);
-            let timestamp = if matches!(field.kind, field::Kind::Named(..)) {
+            let timestamp = if matches!(field.value.kind, field::Kind::Named(..)) {
                 quote!(#id.0)
             } else {
                 quote!(#id)
@@ -803,9 +796,10 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             { fn same_store<T: ::ic_db::Entity<Store = #store>>() {} let _ = same_store::<#target>; }
         })
     });
-    let list_links = named_fields().filter(|(f, _)| f.reference.as_ref().is_some_and(|r| matches!(r.kind, field::ReferenceKind::Strong { .. })) && f.many.is_some()).map(|(f, ident)| {
+    let list_links = authored.iter().filter(|f| f.reference.as_ref().is_some_and(|r| matches!(r.kind, field::ReferenceKind::Strong { .. })) && f.value.max_items.is_some()).map(|f| {
+        let ident = &f.ident;
         let logical = &f.name;
-        let items = if f.optional { quote!(row.#ident.iter().flatten()) } else { quote!(row.#ident.iter()) };
+        let items = if f.value.optional { quote!(row.#ident.iter().flatten()) } else { quote!(row.#ident.iter()) };
         quote!(links.extend(#items.map(|key| (::ic_db::__private::handle(#logical), ::ic_db::PrimaryKey::into_row_key(*key))));)
     }).collect::<Vec<_>>();
     let links = if list_links.is_empty() {

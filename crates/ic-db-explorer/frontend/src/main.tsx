@@ -1,5 +1,6 @@
 import { useCursorHistory } from "./useCursorHistory";
-import { useEffect, useMemo, useState } from "react";
+import { useRead } from "./useRead";
+import { useCallback, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { Entity, Field, Page, ResolvedSchema } from "./api/types";
 import { BrowseData } from "./components/BrowseData";
@@ -95,42 +96,23 @@ function EntityTables({ entity, store, lookup, targetStore }: {
   const [filter, setFilter] = useState<{ field: string; value: string } | null>(
     null,
   );
-  const [page, setPage] = useState<Page | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
   const documents = store === "RecordsStore" && entity.name === "Document";
   const entries = store === "RecordsStore" && entity.name === "Entry";
   const [includeEntry, setIncludeEntry] = useState(false);
   const [relation, setRelation] = useState<Relation | null>(null);
-  const history = useCursorHistory<string>(() => {
-    setError("");
-    setLoading(true);
-    setRelation(null);
-  });
+  const history = useCursorHistory<string>(() => setRelation(null));
   const cursor = history.cursor;
-  useEffect(() => {
-    const controller = new AbortController();
+  const { data: page, error } = useRead(useCallback(async (signal: AbortSignal): Promise<Page> => {
+    if (documents) return readDocumentPage(cursor, includeEntry, signal);
     const params = new URLSearchParams({
       store,
       entity: entity.name,
       ...(lookup === null ? filter : { field: entity.primary_key[0], value: lookup }),
     });
     if (cursor !== null) params.set("after", cursor);
-    const request = documents
-      ? readDocumentPage(cursor, includeEntry, controller.signal)
-      : read<{ page: Page }>(`/api/records?${params}`, controller.signal).then(({ page }) => page);
-    request
-      .then((page) => {
-        if (!controller.signal.aborted) {
-          setPage(page);
-          setLoading(false);
-        }
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) setError(e.message);
-      });
-    return () => controller.abort();
-  }, [store, entity, lookup, cursor, filter, documents, includeEntry]);
+    const { page } = await read<{ page: Page }>(`/api/records?${params}`, signal);
+    return page;
+  }, [store, entity, lookup, cursor, filter, documents, includeEntry]));
   const columnOrder = new Map(
     page?.columns.map((name, index) => [name, index]),
   );
@@ -166,7 +148,7 @@ function EntityTables({ entity, store, lookup, targetStore }: {
             </button>
             <span>Page {history.pageNumber}</span>
             <button
-              disabled={loading || Boolean(error) || !page?.next}
+              disabled={!page?.next}
               onClick={() => {
                 if (page?.next) history.next(cursorHex(page.next));
               }}
@@ -180,11 +162,7 @@ function EntityTables({ entity, store, lookup, targetStore }: {
             <input
               type="checkbox"
               checked={includeEntry}
-              onChange={(e) => {
-                setLoading(true);
-                setError("");
-                setIncludeEntry(e.target.checked);
-              }}
+              onChange={(e) => setIncludeEntry(e.target.checked)}
             />{" "}
             Include Entry
           </label>
@@ -248,7 +226,7 @@ function EntityTables({ entity, store, lookup, targetStore }: {
         )}
         {error ? (
           <p role="alert">{error}</p>
-        ) : loading || !page ? (
+        ) : !page ? (
           <p role="status">Reading records…</p>
         ) : (
           <>
@@ -349,51 +327,40 @@ function schemaRelations(entities: Entity[]) {
 }
 
 function FixtureStoreView({ store, selected }: { store: string; selected: string | null }) {
-  const [schema, setSchema] = useState<ResolvedSchema | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    const controller = new AbortController();
-    readStoreSchema(store, controller.signal)
-      .then(setSchema)
-      .catch((e) => {
-        if (!controller.signal.aborted) setError(e.message);
-      });
-    return () => controller.abort();
-  }, [store]);
-
+  const { data: schema, error } = useRead(useCallback(
+    (signal: AbortSignal) => readStoreSchema(store, signal), [store],
+  ));
   if (error) return <p role="alert">{error}</p>;
   if (!schema) return <p role="status">Reading schema…</p>;
-  return <StoreView store={store} selected={selected} schema={schema} />;
-}
-
-function StoreView({
-  store, selected, schema, canister, readPage, exposedStores,
-}: {
-  store: string;
-  selected: string | null;
-  schema: ResolvedSchema;
-  canister?: string;
-  readPage?: ExplorerHost["readPage"];
-  exposedStores?: ExplorerHost["canisters"][number]["stores"];
-}) {
-  const entity = selected === null
-    ? schema.entities.find((item) => item.name === "Entry") ?? schema.entities[0]
-    : schema.entities.find((item) => item.name === selected);
-  function targetStore(weak: string | null, target: string): string | null {
-    if (exposedStores) {
-      const key = weak ?? store;
-      const destination = exposedStores.find((entry) => entry.key === key);
-      return destination?.schema.entities.some((entity) => entity.name === target) ? key : null;
-    }
+  function targetStore(weak: string | null) {
     if (!weak) return store;
-    // Compiled catalogs qualify stable keys with their canister label.
     const slash = store.indexOf("/");
     if (slash >= 0) return store.slice(0, slash + 1) + weak;
-    // The local fixture exposes display names for its two stable allocations.
     if (weak === "m1.rpg.v1") return "RpgStore";
     if (weak === "m1.records.v1") return "RecordsStore";
     return null;
   }
+  return (
+    <StoreView store={store} selected={selected} schema={schema} canister="fixture"
+      fixtureOverview={!schema.schema_only} readPage={schema.schema_only ? undefined : fixtureRead}
+      targetStore={targetStore} />
+  );
+}
+
+function StoreView({
+  store, selected, schema, canister, readPage, fixtureOverview, targetStore,
+}: {
+  store: string;
+  selected: string | null;
+  schema: ResolvedSchema;
+  canister: string;
+  readPage?: ExplorerHost["readPage"];
+  fixtureOverview: boolean;
+  targetStore: TargetStore;
+}) {
+  const entity = selected === null
+    ? schema.entities.find((item) => item.name === "Entry") ?? schema.entities[0]
+    : schema.entities.find((item) => item.name === selected);
   const allRelations = useMemo(() => schemaRelations(schema.entities), [schema]);
   const relationGroups = [
     { title: "Relations", rows: allRelations.filter((ref) => ref.source === entity?.name) },
@@ -405,7 +372,6 @@ function StoreView({
   const selection = useSelection();
   const lookup = selection.get("lookup");
   const data = selection.get("view")==="data";
-  const browse = readPage ?? (schema.schema_only ? undefined : fixtureRead);
   function view(data:boolean){
     const url=selectionUrl(store,entity?.name);
     if(data)url.searchParams.set("view","data");else url.searchParams.delete("view");
@@ -426,11 +392,19 @@ function StoreView({
         {entity ? (
           <>
             <h1>{entity.name}</h1>
-            {browse && <nav aria-label="Entity view"><button aria-pressed={!data} onClick={()=>view(false)}>{(exposedStores || schema.schema_only)?"Schema":"Overview"}</button> <button aria-pressed={data} onClick={()=>view(true)}>Data</button></nav>}
-            {data && browse ? <BrowseData key={JSON.stringify([canister,store,entity.name,lookup])} canister={canister??"fixture"} store={store} entity={entity} lookup={lookup} readPage={browse}
-                fingerprint={schema.schema_fingerprint}
-                targetStore={targetStore}/>
-             : (exposedStores || schema.schema_only) ? (
+            {readPage && (
+              <nav aria-label="Entity view">
+                <button aria-pressed={!data} onClick={() => view(false)}>
+                  {fixtureOverview ? "Overview" : "Schema"}
+                </button>{" "}
+                <button aria-pressed={data} onClick={() => view(true)}>Data</button>
+              </nav>
+            )}
+            {data && readPage ? (
+              <BrowseData key={JSON.stringify([canister, store, entity.name, lookup])}
+                canister={canister} store={store} entity={entity} lookup={lookup}
+                readPage={readPage} fingerprint={schema.schema_fingerprint} targetStore={targetStore} />
+            ) : !fixtureOverview ? (
               <section aria-label="Schema">
                 <h2>Schema</h2>
                 <div className="scroll">
@@ -541,6 +515,10 @@ function HostedApp({host}:{host:ExplorerHost}){
   const selection=useSelection();
   const canister=host.canisters.find(c=>c.id===selection.get("canister"))??host.canisters[0];
   const store=canister?.stores.find(s=>s.key===selection.get("store"))??canister?.stores[0];
+  const targetStore: TargetStore = (weak, target) => {
+    const destination = canister?.stores.find((entry) => entry.key === (weak ?? store?.key));
+    return destination?.schema.entities.some((entity) => entity.name === target) ? destination.key : null;
+  };
   function select(id:string,key?:string){
     const url=new URL(location.href);url.searchParams.set("canister",id);
     for(const name of ["lookup","entity","store"])url.searchParams.delete(name);
@@ -548,30 +526,22 @@ function HostedApp({host}:{host:ExplorerHost}){
   }
   return <><header><h1>IC DB Explorer</h1><label>Canister <select value={canister?.id??""} onChange={e=>select(e.target.value)}>{host.canisters.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</select></label>
     {canister&&<label>Store <select value={store?.key??""} onChange={e=>select(canister.id,e.target.value)}>{canister.stores.map(s=><option key={s.key}>{s.key}</option>)}</select></label>}</header>
-    {canister && store?<StoreView key={JSON.stringify([canister.id,store.key])} canister={canister.id} store={store.key} schema={store.schema} exposedStores={canister.stores} selected={selection.get("entity")} readPage={host.readPage}/>:<p>No exposed stores.</p>}</>;
+    {canister && store?<StoreView key={JSON.stringify([canister.id,store.key])} canister={canister.id} store={store.key} schema={store.schema} fixtureOverview={false} targetStore={targetStore} selected={selection.get("entity")} readPage={host.readPage}/>:<p>No exposed stores.</p>}</>;
 }
+function readStores(signal: AbortSignal) {
+  return read<string[]>("/api/stores", signal);
+}
+
 function App() {
-  const [stores, setStores] = useState<string[]>([]);
+  const { data: stores, error } = useRead(readStores);
   const selection = useSelection();
   const requested = selection.get("store");
-  const store = requested && stores.includes(requested) ? requested : stores[0];
-  const [error, setError] = useState("");
-  useEffect(() => {
-    const controller = new AbortController();
-    read<string[]>("/api/stores", controller.signal)
-      .then((available) => {
-        setStores(available);
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) setError(e.message);
-      });
-    return () => controller.abort();
-  }, []);
+  const store = requested && stores?.includes(requested) ? requested : stores?.[0];
   return (
     <>
       <header>
         <h1>IC DB Explorer</h1>
-        {stores.length > 0 && (
+        {stores && stores.length > 0 && (
           <label>
             Store{" "}
             <select

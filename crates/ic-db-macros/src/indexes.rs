@@ -19,7 +19,7 @@ pub(super) fn resolve_references(
         let field::ReferenceKind::Strong { index: selected } = &mut reference.kind else {
             continue;
         };
-        if field.many.is_some() {
+        if field.value.max_items.is_some() {
             if selected.is_some() {
                 return Err(fail("list references maintain their own reverse index"));
             }
@@ -78,11 +78,9 @@ pub(super) fn resolve(
     index: &Index,
     item: &ItemStruct,
     fields: &[Field],
-    ids: &[Ident],
     unique_keys: &mut unique::Keys,
 ) -> syn::Result<ResolvedIndex> {
     let fail = |message: &str| syn::Error::new_spanned(&item.ident, message);
-    let named_fields = || fields.iter().zip(ids);
     let index_name = &index.name;
     let unique = index.unique;
     let present_only = index.present_only;
@@ -90,12 +88,13 @@ pub(super) fn resolve(
     let mut filter_schema = quote!(None);
     let mut membership = None;
     if let Some((field, expected)) = &index.filter {
-        let (_, ident) = named_fields()
-            .find(|(f, _)| {
+        let filter_field = fields
+            .iter()
+            .find(|f| {
                 f.name == *field
-                    && !f.optional
-                    && f.many.is_none()
-                    && matches!(f.kind, field::Kind::Bool)
+                    && !f.value.optional
+                    && f.value.max_items.is_none()
+                    && matches!(f.value.kind, field::Kind::Bool)
             })
             .ok_or_else(|| fail("index filter requires a required primitive Bool field"))?;
         if unique || names.iter().any(|name| name.contains('.')) {
@@ -103,6 +102,7 @@ pub(super) fn resolve(
                 "filtered indexes require nonunique top-level key fields",
             ));
         }
+        let ident = &filter_field.ident;
         filter_schema = quote!(Some((#field, #expected)));
         membership = Some(if *expected {
             quote!(row.#ident)
@@ -113,8 +113,9 @@ pub(super) fn resolve(
     let encoded = if let [path] = index.fields.as_slice()
         && let Some((parent, member)) = path.split_once('.')
     {
-        let (parent_field, parent) = named_fields()
-            .find(|(field, _)| field.name == parent)
+        let parent_field = fields
+            .iter()
+            .find(|field| field.name == parent)
             .ok_or_else(|| fail("unknown record-member index parent"))?;
         if index.reference.is_some() {
             return Err(fail(
@@ -126,7 +127,8 @@ pub(super) fn resolve(
                 "a record-member index requires one scalar member and cannot be unique or present-only",
             ));
         }
-        let optional = parent_field.optional;
+        let parent = &parent_field.ident;
+        let optional = parent_field.value.optional;
         let member: syn::Ident = syn::parse_str(member)?;
         let component = quote! {{
             let (member, optional) = (&parent.#member).__ic_db_member_presence();
@@ -155,8 +157,9 @@ pub(super) fn resolve(
             .fields
             .iter()
             .map(|name| {
-                named_fields()
-                    .find(|(f, _)| &f.name == name && f.many.is_none())
+                fields
+                    .iter()
+                    .find(|f| &f.name == name && f.value.max_items.is_none())
                     .ok_or_else(invalid_components)
             })
             .collect::<syn::Result<Vec<_>>>()?;
@@ -166,21 +169,22 @@ pub(super) fn resolve(
                 || present_only
                 || components
                     .iter()
-                    .any(|(field, _)| !field.required_key(true)))
+                    .any(|field| !field.value.required_key(true)))
         {
             return Err(fail(
                 "a compound reference requires an unfiltered index over two to four required key fields",
             ));
         }
-        let has_optional = components.iter().any(|(field, _)| field.optional);
+        let has_optional = components.iter().any(|field| field.value.optional);
         if present_only != (unique && has_optional) {
             return Err(fail(
                 "optional unique indexes require present_only; present_only requires uniqueness and an optional component",
             ));
         }
-        let operands = components.iter().map(|(field, ident)| {
-            let value = field.index_value(ident);
-            let optional = field.optional;
+        let operands = components.iter().map(|field| {
+            let ident = &field.ident;
+            let value = field.value.index_value(ident);
+            let optional = field.value.optional;
 
             quote!(::ic_db::__private::IndexComponent { value: #value, optional: #optional })
         });

@@ -27,7 +27,9 @@ pub(super) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
                     ));
                 }
             }
-            let payload = payload.map(|value| value.nested("payload", &item.ident));
+            if let Some(value) = &mut payload {
+                value.resolve_self(&item.ident);
+            }
             variants.push((
                 variant.ok_or_else(|| fail("variant requires name"))?,
                 payload,

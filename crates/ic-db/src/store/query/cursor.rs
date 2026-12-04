@@ -211,9 +211,9 @@ impl Plan<'_> {
                 hash.update([directions]);
             }
         }
-        match projection {
-            Some(Projection::Keys) => hash.update(b"primary-keys"),
-            Some(Projection::CountPage) => hash.update(b"count-page"),
+        match self.row_output {
+            super::RowOutput::Keys => hash.update(b"primary-keys"),
+            super::RowOutput::CountPage { .. } => hash.update(b"count-page"),
             _ => {}
         }
         // Projected shapes bind their field selection and column order.

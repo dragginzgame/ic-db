@@ -412,7 +412,8 @@ impl EntitySchema {
 
         let key = self.row_identity(&values)?;
         let mut info = RowInfo::new(key);
-        self.fill_index_info(&values, bytes, &spans, &mut info)?;
+        self.fill_index_components(&values, bytes, &spans, &mut info.indexes)?;
+        info.list_links = self.collect_list_links(bytes, &spans)?;
         Ok(info)
     }
 
@@ -502,15 +503,15 @@ impl EntitySchema {
     }
 
     // A scan retains the index buffers across owners of the same schema.
-    pub(crate) fn fill_index_info<'a>(
+    pub(crate) fn fill_index_components<'a>(
         &self,
         keys: &[IndexValue<'a>; MAX_FIELDS],
         bytes: &'a [u8],
         spans: &[FieldSpan; MAX_FIELDS],
-        info: &mut RowInfo,
+        indexes: &mut Vec<Option<Vec<u8>>>,
     ) -> Result<(), Error> {
-        info.indexes.resize_with(self.indexes.len(), || None);
-        for (encoded, index) in info.indexes.iter_mut().zip(self.indexes) {
+        indexes.resize_with(self.indexes.len(), || None);
+        for (encoded, index) in indexes.iter_mut().zip(self.indexes) {
             if let Some((flag, expected)) = index.filter {
                 let position = self.field_position(flag).ok_or(Error::Corrupt)?;
                 if keys[position] != IndexValue::Bool(expected) {
@@ -541,7 +542,15 @@ impl EntitySchema {
                 encoded,
             );
         }
-        info.list_links.clear();
+        Ok(())
+    }
+
+    fn collect_list_links(
+        &self,
+        bytes: &[u8],
+        spans: &[FieldSpan; MAX_FIELDS],
+    ) -> Result<Vec<(u32, RowKey)>, Error> {
+        let mut links = Vec::new();
         for (field, &span) in self.fields.iter().zip(spans) {
             if let (Some(reference), FieldType::List { item, max_items }) =
                 (field.reference, field.value)
@@ -553,7 +562,7 @@ impl EntitySchema {
                         return Err(Error::Corrupt);
                     }
                     for _ in 0..count {
-                        info.list_links.push((
+                        links.push((
                             reference.index.ok_or(Error::Corrupt)?,
                             RowKey::from_index(IndexValue::read(&mut reader, *item)?)?,
                         ));
@@ -562,7 +571,8 @@ impl EntitySchema {
                 reader.finish()?;
             }
         }
-        Ok(())
+
+        Ok(links)
     }
 }
 
@@ -834,71 +844,7 @@ impl Schema {
             validate_compound_references(entity, &entities)?;
         }
         types.encode(&mut bytes)?;
-        // Versioned policy trailer only for schemas that declare defaults. Existing
-        // contracts retain their bytes; the trailer is not a second durable catalog.
-        let defaults: Vec<_> = entities
-            .iter()
-            .flat_map(|entity| {
-                entity
-                    .fields
-                    .iter()
-                    .filter_map(move |field| field.default.map(|value| (entity, field, value)))
-            })
-            .collect();
-        if !defaults.is_empty() {
-            bytes.extend(b"ic-db:insert-defaults:v1\0");
-            bytes.extend((defaults.len() as u32).to_le_bytes());
-            for (entity, field, value) in defaults {
-                if entity.primary_key.contains(&field.name) {
-                    return Err(Error::InvalidSchema.into());
-                }
-                name(&mut bytes, entity.name)?;
-                name(&mut bytes, field.name)?;
-                let encoded = value.encode(field.value)?;
-                bytes.extend((encoded.len() as u32).to_le_bytes());
-                bytes.extend(encoded);
-            }
-        }
-        let mut policies = Vec::new();
-        for entity in &entities {
-            let mut seen = [false; 2];
-            for field in entity.fields {
-                if let Some(managed) = field.managed {
-                    if crate::key::operand_type(field.value) != FieldType::Timestamp
-                        || field.optional
-                        || field.default.is_some()
-                        || field.reference.is_some()
-                        || entity.primary_key.contains(&field.name)
-                        || seen[managed.slot()]
-                    {
-                        return Err(Error::InvalidSchema.into());
-                    }
-                    seen[managed.slot()] = true;
-                    policies.push((entity.name, field.name, managed));
-                }
-            }
-        }
-        if !policies.is_empty() {
-            bytes.extend(b"ic-db:managed-times:v1\0");
-            bytes.extend((policies.len() as u32).to_le_bytes());
-            for (entity, field, managed) in policies {
-                name(&mut bytes, entity)?;
-                name(&mut bytes, field)?;
-                bytes.push(managed.slot() as u8 + 1);
-            }
-        }
-        for entity in entities.iter().filter(|entity| entity.auto_increment) {
-            if entity.primary_key.len() != 1
-                || !matches!(
-                    entity.leading_key_type()?,
-                    FieldType::Nat32 | FieldType::Nat64
-                )
-            {
-                return Err(Error::InvalidSchema.into());
-            }
-            bytes.extend(b"ic-db:auto-increment:v1\0");
-            name(&mut bytes, entity.name)?;
-        }
+        encode_write_policies(&entities, &mut bytes)?;
         let mut hash = Sha256::new();
         hash.update(b"ic-db:store-v1:compiled-schema:v1\0");
         hash.update(bytes);
@@ -1005,6 +951,75 @@ impl Schema {
 
         Ok(current)
     }
+}
+
+fn encode_write_policies(entities: &[&EntitySchema], bytes: &mut Vec<u8>) -> Result<(), Error> {
+    // An absent policy contributes no bytes to the schema fingerprint.
+    let defaults: Vec<_> = entities
+        .iter()
+        .flat_map(|entity| {
+            entity
+                .fields
+                .iter()
+                .filter_map(move |field| field.default.map(|value| (entity, field, value)))
+        })
+        .collect();
+    if !defaults.is_empty() {
+        bytes.extend(b"ic-db:insert-defaults:v1\0");
+        bytes.extend((defaults.len() as u32).to_le_bytes());
+        for (entity, field, value) in defaults {
+            if entity.primary_key.contains(&field.name) {
+                return Err(Error::InvalidSchema);
+            }
+            name(bytes, entity.name)?;
+            name(bytes, field.name)?;
+            let encoded = value.encode(field.value)?;
+            bytes.extend((encoded.len() as u32).to_le_bytes());
+            bytes.extend(encoded);
+        }
+    }
+    let mut policies = Vec::new();
+    for entity in entities {
+        let mut seen = [false; 2];
+        for field in entity.fields {
+            if let Some(managed) = field.managed {
+                if crate::key::operand_type(field.value) != FieldType::Timestamp
+                    || field.optional
+                    || field.default.is_some()
+                    || field.reference.is_some()
+                    || entity.primary_key.contains(&field.name)
+                    || seen[managed.slot()]
+                {
+                    return Err(Error::InvalidSchema);
+                }
+                seen[managed.slot()] = true;
+                policies.push((entity.name, field.name, managed));
+            }
+        }
+    }
+    if !policies.is_empty() {
+        bytes.extend(b"ic-db:managed-times:v1\0");
+        bytes.extend((policies.len() as u32).to_le_bytes());
+        for (entity, field, managed) in policies {
+            name(bytes, entity)?;
+            name(bytes, field)?;
+            bytes.push(managed.slot() as u8 + 1);
+        }
+    }
+    for entity in entities.iter().filter(|entity| entity.auto_increment) {
+        if entity.primary_key.len() != 1
+            || !matches!(
+                entity.leading_key_type()?,
+                FieldType::Nat32 | FieldType::Nat64
+            )
+        {
+            return Err(Error::InvalidSchema);
+        }
+        bytes.extend(b"ic-db:auto-increment:v1\0");
+        name(bytes, entity.name)?;
+    }
+
+    Ok(())
 }
 
 pub(crate) fn name(bytes: &mut Vec<u8>, value: &str) -> Result<(), Error> {

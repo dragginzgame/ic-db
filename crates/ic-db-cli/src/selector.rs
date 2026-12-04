@@ -2,7 +2,8 @@
 use std::{fmt, str::FromStr};
 
 /// Operation requested by a fixture selector.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumString, strum::Display)]
+#[strum(serialize_all = "kebab-case")]
 pub enum Operation {
     /// Count rows or present field values.
     Count,
@@ -78,18 +79,16 @@ impl FromStr for FixtureSelect {
         let (name, field) = expr
             .split_once(':')
             .map_or((expr, None), |(n, f)| (n, Some(f)));
-        let op = match name {
-            "count" => Count,
-            "exists" if field.is_none() && group.is_none() => Exists,
-            "distinct" if field.is_some() => Distinct,
-            "distinct-count" if field.is_some() => DistinctCount,
-            "sum" if field.is_some() => Sum,
-            "avg" if field.is_some() => Avg,
-            "min" if field.is_some() => Min,
-            "max" if field.is_some() => Max,
-            "summary" if field.is_some() => Summary,
-            _ => return Err(format!("unsupported projection or aggregate '{text}'")),
+        let unsupported = || format!("unsupported projection or aggregate '{text}'");
+        let op = name.parse().map_err(|_| unsupported())?;
+        let valid = match op {
+            Count => true,
+            Exists => field.is_none() && group.is_none(),
+            _ => field.is_some(),
         };
+        if !valid {
+            return Err(unsupported());
+        }
         for part in group.into_iter().chain(field) {
             if part.is_empty() || !part.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric()) {
                 return Err(format!("invalid selector field '{part}'"));
@@ -105,7 +104,6 @@ impl FromStr for FixtureSelect {
 
 impl fmt::Display for FixtureSelect {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        use Operation::*;
         let (op, field) = match self {
             Self::Rows(fields) => return f.write_str(fields),
             Self::Scalar(op, field) => (op, field),
@@ -114,18 +112,7 @@ impl fmt::Display for FixtureSelect {
                 (op, field)
             }
         };
-        let name = match op {
-            Count => "count",
-            Exists => "exists",
-            Distinct => "distinct",
-            DistinctCount => "distinct-count",
-            Sum => "sum",
-            Avg => "avg",
-            Min => "min",
-            Max => "max",
-            Summary => "summary",
-        };
-        f.write_str(name)?;
+        write!(f, "{op}")?;
         if let Some(field) = field {
             write!(f, ":{field}")?;
         }

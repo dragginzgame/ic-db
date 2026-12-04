@@ -92,6 +92,13 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         })
     }
 
+    pub(super) fn retained_group_value<'p>(
+        &self,
+        ReductionPlan { plan, reducer }: ReductionPlan<'p>,
+    ) -> Result<GroupJob<'p>, Error> {
+        self.retained_groups(plan, reducer, None, None)
+    }
+
     pub(super) fn retained_groups<'p>(
         &self,
         plan: Plan<'p>,

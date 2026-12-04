@@ -240,7 +240,7 @@ struct Mutation {
 impl Mutation {
     fn key(&self) -> RowKey {
         match &self.kind {
-            Kind::Put(_, _, info) => info.key,
+            Kind::Put(_, row) => row.info.key,
             Kind::Delete(key) => *key,
         }
     }
@@ -266,22 +266,17 @@ impl Mutation {
         }
         if self.entity.has_managed() {
             match &mut self.kind {
-                Kind::Put(WriteMode::CopyInsert(expected), bytes, _) => {
-                    if crate::managed::values(self.entity, bytes)? != *expected {
+                Kind::Put(WriteMode::CopyInsert(expected), row) => {
+                    if crate::managed::values(self.entity, &row.bytes)? != *expected {
                         return Err(Error::ManagedField);
                     }
                 }
-                Kind::Put(mode, bytes, info) => {
-                    if crate::managed::save(
-                        self.entity,
-                        bytes,
-                        old,
-                        matches!(mode, WriteMode::Upsert),
-                        time.ok_or(Error::MissingOperationTime)?,
-                    )? {
-                        *info = self.entity.inspect_row(bytes)?;
-                    }
-                }
+                Kind::Put(mode, row) => row.save_managed(
+                    self.entity,
+                    old,
+                    matches!(mode, WriteMode::Upsert),
+                    time.ok_or(Error::MissingOperationTime)?,
+                )?,
                 Kind::Delete(_) => {}
             }
         }
@@ -307,7 +302,7 @@ impl BatchPreparation {
         db: &'a Database<M>,
         mut mutation: Mutation,
         operation_time: Option<crate::Timestamp>,
-        mode: &mut CommitMode<'_>,
+        selected: Option<&mut ReturningRow<'_>>,
         index_runs: &mut DeleteIndexRuns<'a, M>,
     ) -> Result<(), Error> {
         index_runs.begin(&mutation, self.deleted.last());
@@ -320,18 +315,17 @@ impl BatchPreparation {
         if !mutation.prepare_row(old.as_deref(), operation_time)? {
             return Ok(());
         }
-        if let Kind::Put(_, bytes, _) = &mutation.kind
-            && let CommitMode::Returning(selected) = &mut *mode
+        if let Kind::Put(_, row) = &mutation.kind
+            && let Some(selected) = selected
             && selected.entity == mutation.entity.id
-            && *selected.key == mutation.key()
+            && *selected.key == row.info.key
         {
-            (selected.decode)(bytes)?;
-            *mode = CommitMode::Ordinary;
+            (selected.decode)(&row.bytes)?;
         }
         // Admit complete after-image keys even when the row is a no-op.
         // Retain these buffers for publication instead of encoding twice.
         let mut after_indexes = match &mutation.kind {
-            Kind::Put(_, _, info) => index_entries(mutation.entity, info)?,
+            Kind::Put(_, row) => index_entries(mutation.entity, &row.info)?,
             Kind::Delete(_) => Vec::new(),
         };
         let pending = match self.entities.entry(mutation.entity.id) {
@@ -343,8 +337,8 @@ impl BatchPreparation {
             }),
         };
         pending.admit_identity(&mutation)?;
-        if let (Kind::Put(_, bytes, _), Some(old)) = (&mutation.kind, &old)
-            && bytes == old
+        if let (Kind::Put(_, row), Some(old)) = (&mutation.kind, &old)
+            && &row.bytes == old
         {
             return Ok(());
         }
@@ -368,7 +362,7 @@ impl BatchPreparation {
                 self.deleted.push((mutation.entity.id, id));
                 self.removes.insert(key);
             }
-            Kind::Put(mode, bytes, info) => {
+            Kind::Put(mode, EncodedRow { bytes, info }) => {
                 self.writes.insert(key, bytes);
                 for IndexEntry {
                     key,
@@ -400,14 +394,16 @@ enum UniqueDecision {
     AlreadyPresent,
 }
 
-enum CommitMode<'a> {
-    Ordinary,
-    Returning(ReturningRow<'a>),
-    IfAbsent {
-        entity: &'a EntitySchema,
-        prefix: &'a [u8],
-    },
+///
+/// ConflictTarget
+/// The unique index whose existing owner can skip a conditional insert.
+///
+#[derive(Clone, Copy)]
+struct ConflictTarget<'a> {
+    entity: &'a EntitySchema,
+    prefix: &'a [u8],
 }
+
 struct ReturningRow<'a> {
     entity: u32,
     key: &'a RowKey,
@@ -423,7 +419,7 @@ enum WriteMode {
 }
 
 enum Kind {
-    Put(WriteMode, Vec<u8>, RowInfo),
+    Put(WriteMode, EncodedRow),
     Delete(RowKey),
 }
 
@@ -444,6 +440,20 @@ impl EncodedRow {
             bytes,
             info: row.__row_info(),
         })
+    }
+
+    fn save_managed(
+        &mut self,
+        entity: &EntitySchema,
+        old: Option<&[u8]>,
+        upsert: bool,
+        time: crate::Timestamp,
+    ) -> Result<(), Error> {
+        if crate::managed::save(entity, &mut self.bytes, old, upsert, time)? {
+            self.info = entity.inspect_row(&self.bytes)?;
+        }
+
+        Ok(())
     }
 }
 
@@ -571,12 +581,12 @@ impl Batch {
         mode: WriteMode,
         row: Result<EncodedRow, Error>,
     ) -> Result<(), Error> {
-        let EncodedRow { bytes, info } = row?;
-        let len = bytes.len();
+        let row = row?;
+        let len = row.bytes.len();
         self.push(
             Mutation {
                 entity,
-                kind: Kind::Put(mode, bytes, info),
+                kind: Kind::Put(mode, row),
             },
             len,
         )
@@ -1065,7 +1075,8 @@ impl<M: Memory> Database<M> {
     /// Supplier failures after the first mutation trap; never catch and continue an IC commit.
     pub fn commit(&mut self, batch: Batch) -> Result<(), Error> {
         observe!(commit, {
-            self.commit_batch(batch, CommitMode::Ordinary).map(|_| ())
+            let pending = self.stage_batch(batch, None)?;
+            self.commit_staged(pending, None).map(|_| ())
         })
     }
 
@@ -1103,8 +1114,11 @@ impl<M: Memory> Database<M> {
                     Ok(())
                 },
             };
-            self.commit_batch(batch, CommitMode::Returning(selected))?;
-            Ok(row.expect("commit validated the selected row before publication"))
+            let pending = self.stage_batch(batch, Some(selected))?;
+            let row = row.ok_or(Error::Missing)?;
+            self.commit_staged(pending, None)?;
+
+            Ok(row)
         })
     }
 
@@ -1151,12 +1165,13 @@ impl<M: Memory> Database<M> {
         let row = self.stage_insert(&mut batch, input)?;
         let prefix = index_prefix(entity.id, index.id);
         let applied = observe!(commit, {
-            self.commit_batch(
-                batch,
-                CommitMode::IfAbsent {
+            let pending = self.stage_batch(batch, None)?;
+            self.commit_staged(
+                pending,
+                Some(ConflictTarget {
                     entity,
                     prefix: &prefix,
-                },
+                }),
             )
         })?;
         Ok(if applied {
@@ -1167,8 +1182,12 @@ impl<M: Memory> Database<M> {
     }
 
     // False means the single conditional insert was validated and skipped.
-    fn commit_batch(&mut self, batch: Batch, mode: CommitMode<'_>) -> Result<bool, Error> {
-        let Some(prepared) = self.prepare_batch(batch, mode)? else {
+    fn commit_staged(
+        &mut self,
+        pending: BatchPreparation,
+        conflict: Option<ConflictTarget<'_>>,
+    ) -> Result<bool, Error> {
+        let Some(prepared) = self.prepare_batch(pending, conflict)? else {
             return Ok(false);
         };
         self.apply_batch(prepared);
@@ -1184,11 +1203,11 @@ impl<M: Memory> Database<M> {
         }
     }
 
-    fn prepare_batch(
+    fn stage_batch(
         &self,
         batch: Batch,
-        mut mode: CommitMode<'_>,
-    ) -> Result<Option<PreparedBatch>, Error> {
+        mut selected: Option<ReturningRow<'_>>,
+    ) -> Result<BatchPreparation, Error> {
         let mut pending = BatchPreparation::default();
         let mut index_runs = DeleteIndexRuns {
             direction: None,
@@ -1199,11 +1218,18 @@ impl<M: Memory> Database<M> {
                 self,
                 mutation,
                 batch.operation_time,
-                &mut mode,
+                selected.as_mut(),
                 &mut index_runs,
             )?;
         }
-        drop(index_runs);
+        Ok(pending)
+    }
+
+    fn prepare_batch(
+        &self,
+        pending: BatchPreparation,
+        conflict: Option<ConflictTarget<'_>>,
+    ) -> Result<Option<PreparedBatch>, Error> {
         let BatchPreparation {
             removes,
             mut writes,
@@ -1213,10 +1239,9 @@ impl<M: Memory> Database<M> {
             deleted,
             ..
         } = pending;
-        if matches!(mode, CommitMode::Returning(_)) {
-            return Err(Error::Missing);
-        }
-        if let UniqueDecision::AlreadyPresent = self.check_unique_keys(unique, &removes, &mode)? {
+        if let UniqueDecision::AlreadyPresent =
+            self.check_unique_keys(unique, &removes, conflict)?
+        {
             // No candidate row will be published to satisfy its own references.
             self.validate_required_targets(&required, &removes, &BTreeMap::new())?;
             return Ok(None);
@@ -1235,12 +1260,12 @@ impl<M: Memory> Database<M> {
         &self,
         unique: BTreeSet<StoreKey>,
         removes: &BTreeSet<StoreKey>,
-        mode: &CommitMode<'_>,
+        conflict: Option<ConflictTarget<'_>>,
     ) -> Result<UniqueDecision, Error> {
         // Check existing owners only after all releases in this batch are known.
         let mut decision = UniqueDecision::Apply;
         for key in unique {
-            if let CommitMode::IfAbsent { entity, prefix } = mode
+            if let Some(ConflictTarget { entity, prefix }) = conflict
                 && key.starts_with(prefix)
             {
                 if let Some(encoded) = self.map.get(&key) {

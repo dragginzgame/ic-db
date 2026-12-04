@@ -438,8 +438,7 @@ fn execute_chunk<M: Memory>(
         &request,
         plan,
         super::super::range::bounds(entity, &request, plan)?,
-        Some(accumulator),
-        Some(&mut bytes),
+        super::super::ScanTask::Retained(accumulator, &mut bytes),
     )?;
     record.meta.examined += page.examined as u64;
     record.meta.input_bytes += bytes as u64;

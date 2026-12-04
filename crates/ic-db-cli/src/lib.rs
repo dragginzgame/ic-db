@@ -99,46 +99,43 @@ pub struct GroupBounds {
 }
 
 /// Actions in the fixed local migration demonstration.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, strum::FromRepr, strum::IntoStaticStr,
+)]
+#[repr(u8)]
 #[serde(from = "u8")]
 pub enum MigrationAction {
     /// Seed the source database.
-    Seed,
+    Seed = 0,
     /// Freeze ordinary source access.
-    Freeze,
+    Freeze = 1,
     /// Copy a bounded batch.
-    Copy,
+    Copy = 2,
     /// Validate the target.
-    Validate,
+    Validate = 3,
     /// Publish the validated target.
-    Publish,
+    Publish = 4,
     /// Clean up the retired source.
-    Cleanup,
+    Cleanup = 5,
     /// Read the published target.
-    ReadTarget,
+    ReadTarget = 6,
     /// Read the source.
-    ReadSource,
+    ReadSource = 7,
     /// Refuse an unknown fixture action without touching backing.
-    Unknown,
+    Unknown = 8,
 }
 
 // The fixture takes one raw byte, including invalid actions above the Postcard
 // single-byte varint range. Preserve its ordinary error reply for those callers.
 impl From<u8> for MigrationAction {
     fn from(value: u8) -> Self {
-        [
-            Self::Seed,
-            Self::Freeze,
-            Self::Copy,
-            Self::Validate,
-            Self::Publish,
-            Self::Cleanup,
-            Self::ReadTarget,
-            Self::ReadSource,
-        ]
-        .get(usize::from(value))
-        .copied()
-        .unwrap_or(Self::Unknown)
+        Self::from_repr(value).unwrap_or(Self::Unknown)
+    }
+}
+
+impl serde::Serialize for MigrationAction {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_unit_variant("MigrationAction", *self as u32, self.into())
     }
 }
 

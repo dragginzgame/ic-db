@@ -184,8 +184,32 @@ fn list_entry_validation_checks_membership_owner_suffix_and_other_index_bounds()
     assert!(matches!(db.commit(delete), Err(Error::Limit)));
     assert_eq!(*backing.borrow(), before);
     drop(db);
+    // An ordinary secondary scan still validates list framing in the fetched owner.
+    // Canonical field order places the list count immediately after the Nat64 ID.
+    let mut invalid_count = saved.clone();
+    invalid_count[8..12].copy_from_slice(&5_u32.to_le_bytes());
+    raw_map::RawMap::load(allocation()).insert(row_key.clone(), invalid_count);
+    let db = Database::open(allocation(), schema.clone()).unwrap();
+    let before = backing.borrow().clone();
+    assert!(matches!(
+        db.query::<Album>()
+            .order_by(&[Album::LABEL])
+            .select(|row| row.id)
+            .fetch(),
+        Err(Error::Corrupt)
+    ));
+    assert_eq!(*backing.borrow(), before);
+    drop(db);
     raw_map::RawMap::load(allocation()).insert(row_key, saved);
     let mut db = Database::open(allocation(), schema).unwrap();
+    let page = db
+        .query::<Album>()
+        .order_by(&[Album::LABEL])
+        .select(|row| row.id)
+        .fetch()
+        .unwrap();
+    assert_eq!(page.rows, [album.id]);
+    assert_eq!(page.fetched, 1);
     let mut delete = Batch::new();
     delete.delete::<Thumbnail>(2).unwrap();
     db.commit(delete).unwrap();

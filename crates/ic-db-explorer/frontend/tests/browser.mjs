@@ -263,6 +263,13 @@ try {
       canisters:["first","second"].map(id=>({id,label:id,stores:[{key:"m1.records.v1",schema}]})),
       async readPage(canister,req,signal){
         window.lastBrowse={canister,req};
+        if (window.delayNextPage && req.after) {
+          window.delayNextPage = false;
+          window.delayedSignal = signal;
+          return new Promise((_, reject) => {
+            window.finishDelayedRead = () => reject(new Error("stale page"));
+          });
+        }
         const response=await fetch("/api/browse",{method:"POST",headers:{"Content-Type":"application/json"},
           body:JSON.stringify({...req,store:"RecordsStore",rows:2,bytes:req.entity==="BinaryObject"?16:req.bytes}),signal});
         if(!response.ok)throw Error(await response.text());
@@ -276,6 +283,21 @@ try {
   await data.getByText("Page 2").waitFor();
   await data.locator("tbody tr").first().waitFor();
   assert.ok((await page.evaluate(()=>window.lastBrowse.req.after)).length>0);
+  await page.evaluate(() => {
+    window.delayNextPage = true;
+  });
+  await data.getByRole("button", { name: "Previous" }).click();
+  await data.locator("tbody tr").first().waitFor();
+  await data.getByRole("button", { name: "Next" }).click();
+  await page.waitForFunction(() => Boolean(window.finishDelayedRead));
+  await data.getByRole("button", { name: "Previous" }).click();
+  await data.locator("tbody tr").first().waitFor();
+  assert.equal(await page.evaluate(() => {
+    window.finishDelayedRead();
+    return window.delayedSignal.aborted;
+  }), true);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await data.getByRole("alert").count(), 0);
   await page.getByLabel("Canister").selectOption("second");
   await data.getByText("Page 1").waitFor();
   await data.locator("tbody tr").first().waitFor();

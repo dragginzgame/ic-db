@@ -1,5 +1,13 @@
 //! Each fixture aggregate names its typed operation and display mapping once.
 //! Immediate and retained callers supply their own terminal and result envelope.
+use super::{message, summary_measure};
+use crate::schema::{BinaryObject, DecimalRow, Document, Entry};
+use ic_db::{Error, SummaryMeasure};
+use ic_db_cli::selector::{
+    FixtureSelect::{self, Grouped},
+    Operation::*,
+};
+
 macro_rules! entity_selectors {
     ($emit:ident) => {
         $emit! { EntrySelector, entry for Entry(query) {
@@ -30,31 +38,31 @@ macro_rules! entity_selectors {
                     => query.distinct::<AmountOnly>() => display_amounts;
             }
             Grouped {
-                CategoryCount => Grouped("category", Count, None)
+                CategoryCount [Nat64] => Grouped("category", Count, None)
                     => query.group_count::<CategoryOnly>()
                     => |step| display_counts(step, "category", |k| k.category.to_string());
-                CategoryCountAmount => Grouped("category", Count, Some("amount"))
+                CategoryCountAmount [Nat64] => Grouped("category", Count, Some("amount"))
                     => query.group_count_field::<CategoryOnly>("amount")
                     => |step| display_counts(step, "category", |k| k.category.to_string());
-                CategoryDistinctCountAmount => Grouped("category", DistinctCount, Some("amount"))
+                CategoryDistinctCountAmount [Nat64] => Grouped("category", DistinctCount, Some("amount"))
                     => query.group_count_distinct::<CategoryOnly, AmountOnly>()
                     => |step| display_counts(step, "category", |k| k.category.to_string());
-                CategoryDistinctCountCategory => Grouped("category", DistinctCount, Some("category"))
+                CategoryDistinctCountCategory [Nat64] => Grouped("category", DistinctCount, Some("category"))
                     => query.group_count_distinct::<CategoryOnly, CategoryOnly>()
                     => |step| display_counts(step, "category", |k| k.category.to_string());
-                CategorySummaryAmount => Grouped("category", Summary, Some("amount"))
+                CategorySummaryAmount [AmountSummary] => Grouped("category", Summary, Some("amount"))
                     => query.group_summary::<CategoryOnly, TotalAmount, AverageAmount>()
                     => |step| display_summary(step, "category", super::entry_summary_row);
-                CategorySumAmount => Grouped("category", Sum, Some("amount"))
+                CategorySumAmount [Nat128] => Grouped("category", Sum, Some("amount"))
                     => query.group_sum::<CategoryOnly, TotalAmount>()
                     => |step| display_values(step, ["category", "amount"], |k| k.category.to_string(), |r| r.amount.to_string());
-                CategoryAvgAmount => Grouped("category", Avg, Some("amount"))
+                CategoryAvgAmount [Decimal] => Grouped("category", Avg, Some("amount"))
                     => query.group_avg::<CategoryOnly, AverageAmount>()
                     => |step| display_values(step, ["category", "amount"], |k| k.category.to_string(), |r| r.amount.to_string());
-                CategoryMinAmount => Grouped("category", Min, Some("amount"))
+                CategoryMinAmount [Nat64] => Grouped("category", Min, Some("amount"))
                     => query.group_min::<CategoryOnly, AmountOnly>()
                     => |step| display_values(step, ["category", "amount"], |k| k.category.to_string(), |r| r.amount.to_string());
-                CategoryMaxAmount => Grouped("category", Max, Some("amount"))
+                CategoryMaxAmount [Nat64] => Grouped("category", Max, Some("amount"))
                     => query.group_max::<CategoryOnly, AmountOnly>()
                     => |step| display_values(step, ["category", "amount"], |k| k.category.to_string(), |r| r.amount.to_string());
             }
@@ -98,49 +106,49 @@ macro_rules! entity_selectors {
                     => |step| display_optional(step, "maybe", |r| optional(r.maybe));
             }
             Grouped {
-                ZoneCountValue => Grouped("zone", Count, Some("value"))
+                ZoneCountValue [Nat64] => Grouped("zone", Count, Some("value"))
                     => query.group_count_field::<ZoneOnly>("value")
                     => |step| display_counts(step, "zone", |k| k.zone.to_string());
-                ZoneDistinctCountValue => Grouped("zone", DistinctCount, Some("value"))
+                ZoneDistinctCountValue [Nat64] => Grouped("zone", DistinctCount, Some("value"))
                     => query.group_count_distinct::<ZoneOnly, TotalDecimal>()
                     => |step| display_counts(step, "zone", |k| k.zone.to_string());
-                ZoneCountMaybe => Grouped("zone", Count, Some("maybe"))
+                ZoneCountMaybe [Nat64] => Grouped("zone", Count, Some("maybe"))
                     => query.group_count_field::<ZoneOnly>("maybe")
                     => |step| display_counts(step, "zone", |k| k.zone.to_string());
-                ZoneDistinctCountMaybe => Grouped("zone", DistinctCount, Some("maybe"))
+                ZoneDistinctCountMaybe [Nat64] => Grouped("zone", DistinctCount, Some("maybe"))
                     => query.group_count_distinct::<ZoneOnly, OptionalDecimal>()
                     => |step| display_counts(step, "zone", |k| k.zone.to_string());
-                ZoneCount => Grouped("zone", Count, None)
+                ZoneCount [Nat64] => Grouped("zone", Count, None)
                     => query.group_count::<ZoneOnly>()
                     => |step| display_counts(step, "zone", |k| k.zone.to_string());
-                ZoneMinValue => Grouped("zone", Min, Some("value"))
+                ZoneMinValue [Decimal] => Grouped("zone", Min, Some("value"))
                     => query.group_min::<ZoneOnly, TotalDecimal>()
                     => |step| display_values(step, ["zone", "value"], |k| k.zone.to_string(), |r| r.value.to_string());
-                ZoneMaxValue => Grouped("zone", Max, Some("value"))
+                ZoneMaxValue [Decimal] => Grouped("zone", Max, Some("value"))
                     => query.group_max::<ZoneOnly, TotalDecimal>()
                     => |step| display_values(step, ["zone", "value"], |k| k.zone.to_string(), |r| r.value.to_string());
-                ZoneMinMaybe => Grouped("zone", Min, Some("maybe"))
+                ZoneMinMaybe [Decimal] => Grouped("zone", Min, Some("maybe"))
                     => query.group_min::<ZoneOnly, OptionalDecimal>()
                     => |step| display_values(step, ["zone", "maybe"], |k| k.zone.to_string(), |r| optional(r.maybe));
-                ZoneMaxMaybe => Grouped("zone", Max, Some("maybe"))
+                ZoneMaxMaybe [Decimal] => Grouped("zone", Max, Some("maybe"))
                     => query.group_max::<ZoneOnly, OptionalDecimal>()
                     => |step| display_values(step, ["zone", "maybe"], |k| k.zone.to_string(), |r| optional(r.maybe));
-                ZoneSummaryValue => Grouped("zone", Summary, Some("value"))
+                ZoneSummaryValue [DecimalSummary] => Grouped("zone", Summary, Some("value"))
                     => query.group_summary::<ZoneOnly, TotalDecimal, TotalDecimal>()
                     => |step| display_summary(step, "zone", super::decimal_summary_row);
-                ZoneSummaryMaybe => Grouped("zone", Summary, Some("maybe"))
+                ZoneSummaryMaybe [DecimalSummary] => Grouped("zone", Summary, Some("maybe"))
                     => query.group_summary::<ZoneOnly, OptionalDecimal, OptionalDecimal>()
                     => |step| display_summary(step, "zone", super::optional_summary_row);
-                ZoneSumValue => Grouped("zone", Sum, Some("value"))
+                ZoneSumValue [Decimal] => Grouped("zone", Sum, Some("value"))
                     => query.group_sum::<ZoneOnly, TotalDecimal>()
                     => |step| display_values(step, ["zone", "value"], |k| k.zone.to_string(), |r| r.value.to_string());
-                ZoneAvgValue => Grouped("zone", Avg, Some("value"))
+                ZoneAvgValue [Decimal] => Grouped("zone", Avg, Some("value"))
                     => query.group_avg::<ZoneOnly, TotalDecimal>()
                     => |step| display_values(step, ["zone", "value"], |k| k.zone.to_string(), |r| r.value.to_string());
-                ZoneSumMaybe => Grouped("zone", Sum, Some("maybe"))
+                ZoneSumMaybe [Decimal] => Grouped("zone", Sum, Some("maybe"))
                     => query.group_sum::<ZoneOnly, OptionalDecimal>()
                     => |step| display_values(step, ["zone", "maybe"], |k| k.zone.to_string(), |r| optional(r.maybe));
-                ZoneAvgMaybe => Grouped("zone", Avg, Some("maybe"))
+                ZoneAvgMaybe [Decimal] => Grouped("zone", Avg, Some("maybe"))
                     => query.group_avg::<ZoneOnly, OptionalDecimal>()
                     => |step| display_values(step, ["zone", "maybe"], |k| k.zone.to_string(), |r| optional(r.maybe));
             }
@@ -176,34 +184,34 @@ macro_rules! entity_selectors {
                     => |step| display_optional(step, "score", |r| r.score.to_string());
             }
             Grouped {
-                EntryIdCount retained_only => Grouped("entry_id", Count, None)
+                EntryIdCount [Nat64] retained_only => Grouped("entry_id", Count, None)
                     => query.group_count::<EntryIdOnly>()
                     => |step| display_counts(step, "entry_id", |k| k.entry_id.to_string());
-                EntryIdCountNote retained_only => Grouped("entry_id", Count, Some("note"))
+                EntryIdCountNote [Nat64] retained_only => Grouped("entry_id", Count, Some("note"))
                     => query.group_count_field::<EntryIdOnly>("note")
                     => |step| display_counts(step, "entry_id", |k| k.entry_id.to_string());
-                EntryIdCountPriority retained_only => Grouped("entry_id", Count, Some("priority"))
+                EntryIdCountPriority [Nat64] retained_only => Grouped("entry_id", Count, Some("priority"))
                     => query.group_count_field::<EntryIdOnly>("priority")
                     => |step| display_counts(step, "entry_id", |k| k.entry_id.to_string());
-                EntryIdDistinctCountNote => Grouped("entry_id", DistinctCount, Some("note"))
+                EntryIdDistinctCountNote [Nat64] => Grouped("entry_id", DistinctCount, Some("note"))
                     => query.group_count_distinct::<EntryIdOnly, NoteOnly>()
                     => |step| display_counts(step, "entry_id", |k| k.entry_id.to_string());
-                EntryIdMinNote => Grouped("entry_id", Min, Some("note"))
+                EntryIdMinNote [Text] => Grouped("entry_id", Min, Some("note"))
                     => query.group_min::<EntryIdOnly, NoteOnly>()
                     => |step| display_values(step, ["entry_id", "note"], |k| k.entry_id.to_string(), |r| optional(r.note));
-                EntryIdMaxNote => Grouped("entry_id", Max, Some("note"))
+                EntryIdMaxNote [Text] => Grouped("entry_id", Max, Some("note"))
                     => query.group_max::<EntryIdOnly, NoteOnly>()
                     => |step| display_values(step, ["entry_id", "note"], |k| k.entry_id.to_string(), |r| optional(r.note));
-                EntryIdMinPriority => Grouped("entry_id", Min, Some("priority"))
+                EntryIdMinPriority [Nat64] => Grouped("entry_id", Min, Some("priority"))
                     => query.group_min::<EntryIdOnly, PriorityOnly>()
                     => |step| display_values(step, ["entry_id", "priority"], |k| k.entry_id.to_string(), |r| optional(r.priority));
-                EntryIdMaxPriority => Grouped("entry_id", Max, Some("priority"))
+                EntryIdMaxPriority [Nat64] => Grouped("entry_id", Max, Some("priority"))
                     => query.group_max::<EntryIdOnly, PriorityOnly>()
                     => |step| display_values(step, ["entry_id", "priority"], |k| k.entry_id.to_string(), |r| optional(r.priority));
-                EntryIdSumPriority => Grouped("entry_id", Sum, Some("priority"))
+                EntryIdSumPriority [Nat128] => Grouped("entry_id", Sum, Some("priority"))
                     => query.group_sum::<EntryIdOnly, TotalPriority>()
                     => |step| display_values(step, ["entry_id", "priority"], |k| k.entry_id.to_string(), |r| optional(r.priority));
-                EntryIdSumScore => Grouped("entry_id", Sum, Some("score"))
+                EntryIdSumScore [Int128] => Grouped("entry_id", Sum, Some("score"))
                     => query.group_sum::<EntryIdOnly, TotalScore>()
                     => |step| display_values(step, ["entry_id", "score"], |k| k.entry_id.to_string(), |r| r.score.to_string());
             }
@@ -233,16 +241,16 @@ macro_rules! entity_selectors {
                     => query.max::<Optional>() => display_blob_extremum;
             }
             Grouped {
-                PayloadCount => Grouped("payload", Count, None)
+                PayloadCount [Nat64] => Grouped("payload", Count, None)
                     => query.group_count::<Payload>()
                     => |step| display_counts(step, "payload", |k| super::hex(&k.payload));
-                PayloadCountOptional => Grouped("payload", Count, Some("optional"))
+                PayloadCountOptional [Nat64] => Grouped("payload", Count, Some("optional"))
                     => query.group_count_field::<Payload>("optional")
                     => |step| display_counts(step, "payload", |k| super::hex(&k.payload));
-                OptionalCount => Grouped("optional", Count, None)
+                OptionalCount [Nat64] => Grouped("optional", Count, None)
                     => query.group_count::<Optional>()
                     => |step| display_counts(step, "optional", |k| blob::optional_hex(k.optional));
-                OptionalCountOptional => Grouped("optional", Count, Some("optional"))
+                OptionalCountOptional [Nat64] => Grouped("optional", Count, Some("optional"))
                     => query.group_count_field::<Optional>("optional")
                     => |step| display_counts(step, "optional", |k| blob::optional_hex(k.optional));
             }
@@ -250,3 +258,85 @@ macro_rules! entity_selectors {
 
     };
 }
+
+pub(super) trait GroupThresholds {
+    fn threshold(select: &FixtureSelect) -> Threshold;
+}
+
+///
+/// Threshold
+/// Operand type accepted by a grouped fixture selector.
+///
+#[derive(Clone, Copy)]
+pub(super) enum Threshold {
+    Nat64,
+    Nat128,
+    Int128,
+    Text,
+    Decimal,
+    AmountSummary,
+    DecimalSummary,
+}
+
+impl Threshold {
+    pub(super) fn parse(
+        self,
+        value: &str,
+    ) -> Result<(Option<SummaryMeasure>, ic_db::IndexValue<'_>), String> {
+        use ic_db::IndexValue;
+
+        fn number<T: std::str::FromStr>(value: &str) -> Result<T, String> {
+            value.parse().map_err(|_| message(Error::InvalidOperand))
+        }
+
+        if value.len() > 64 {
+            return Err(message(Error::InvalidOperand));
+        }
+        let operand = match self {
+            Self::Nat64 => IndexValue::Nat64(number(value)?),
+            Self::Nat128 => IndexValue::Nat128(number(value)?),
+            Self::Int128 => IndexValue::Int128(number(value)?),
+            Self::Text => value.into(),
+            Self::Decimal => IndexValue::Decimal(number(value)?),
+            Self::AmountSummary | Self::DecimalSummary => {
+                let (name, value) = value
+                    .split_once(':')
+                    .ok_or("summary bound requires count:VALUE, sum:VALUE or avg:VALUE")?;
+                let measure = summary_measure(name)?;
+                let operand = match measure {
+                    SummaryMeasure::Count => IndexValue::Nat64(number(value)?),
+                    SummaryMeasure::Sum if matches!(self, Self::AmountSummary) => {
+                        IndexValue::Nat128(number(value)?)
+                    }
+                    SummaryMeasure::Sum | SummaryMeasure::Average => {
+                        IndexValue::Decimal(number(value)?)
+                    }
+                };
+                return Ok((Some(measure), operand));
+            }
+        };
+
+        Ok((None, operand))
+    }
+}
+
+macro_rules! group_thresholds {
+    ($selector:ident, $immediate:ident for $entity:ident ($query:ident) {
+        Scalar $scalars:tt
+        $(Distinct $distinct:tt)?
+        Grouped { $($variant:ident [$bound:ident] $($mode:ident)? => $text:pat => $operation:expr => $render:expr;)+ }
+    }) => {
+        impl GroupThresholds for $entity {
+            fn threshold(select: &FixtureSelect) -> Threshold {
+                match select.as_ref() {
+                    $($text => Threshold::$bound,)+
+                    // The fixture also accepts counts on dynamic fields. The terminal
+                    // owns admission of bounds on row and ungrouped requests.
+                    _ => Threshold::Nat64,
+                }
+            }
+        }
+    };
+}
+
+entity_selectors!(group_thresholds);

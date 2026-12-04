@@ -183,10 +183,7 @@ impl<'a, E: Entity, M: Memory> RetainedQuery<'a, E, M> {
     pub fn group_min<K: Value, R: Value>(self) -> RetainedGroups<'a, E, M, GroupValue<K, R>> {
         self.groups(
             (),
-            |q, ()| {
-                let admitted = q.group_extremum_plan::<K, R>(Extremum::Min)?;
-                q.retained_groups(admitted.plan, admitted.reducer, None, None)
-            },
+            |q, ()| q.retained_group_value(q.group_extremum_plan::<K, R>(Extremum::Min)?),
             decode_group_value,
         )
     }
@@ -195,10 +192,7 @@ impl<'a, E: Entity, M: Memory> RetainedQuery<'a, E, M> {
     pub fn group_max<K: Value, R: Value>(self) -> RetainedGroups<'a, E, M, GroupValue<K, R>> {
         self.groups(
             (),
-            |q, ()| {
-                let admitted = q.group_extremum_plan::<K, R>(Extremum::Max)?;
-                q.retained_groups(admitted.plan, admitted.reducer, None, None)
-            },
+            |q, ()| q.retained_group_value(q.group_extremum_plan::<K, R>(Extremum::Max)?),
             decode_group_value,
         )
     }
@@ -208,8 +202,7 @@ impl<'a, E: Entity, M: Memory> RetainedQuery<'a, E, M> {
         self.groups(
             (),
             |q, ()| {
-                let admitted = q.numeric_plan::<R>(Some(K::definition()), Operation::Sum)?;
-                q.retained_groups(admitted.plan, admitted.reducer, None, None)
+                q.retained_group_value(q.numeric_plan::<R>(Some(K::definition()), Operation::Sum)?)
             },
             decode_group_value,
         )
@@ -220,8 +213,9 @@ impl<'a, E: Entity, M: Memory> RetainedQuery<'a, E, M> {
         self.groups(
             (),
             |q, ()| {
-                let admitted = q.numeric_plan::<R>(Some(K::definition()), Operation::Average)?;
-                q.retained_groups(admitted.plan, admitted.reducer, None, None)
+                q.retained_group_value(
+                    q.numeric_plan::<R>(Some(K::definition()), Operation::Average)?,
+                )
             },
             decode_group_value,
         )

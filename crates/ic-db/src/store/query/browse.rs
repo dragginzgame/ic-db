@@ -243,7 +243,14 @@ impl<M: Memory> Database<M> {
                     ))
                 }
             };
-            super::execute_inner(&self.map, entity, &request, &plan, bounds, None, None)
+            super::execute_inner(
+                &self.map,
+                entity,
+                &request,
+                &plan,
+                bounds,
+                super::ScanTask::Rows,
+            )
         })?;
         Ok(BrowsePage {
             columns,

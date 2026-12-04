@@ -1371,37 +1371,16 @@ fn list_decodes(bytes: Vec<u8>) -> bool {
 )]
 fn set_write((mode, reverse, size): (u8, bool, u8)) -> Result<(Vec<u8>, u64), u8> {
     use schema::{Scores, SetRow};
-    let host = runtime();
-    let mut db = open(&host);
-    if mode != 0 {
+    fixture_write(mode, "after set replacement", || {
         let mut values: Vec<i16> = [-1, 0, 256, 257].into_iter().take(size.into()).collect();
         if reverse {
             values.reverse();
         }
-        let row = SetRow {
+        Ok(SetRow {
             id: 1,
             scores: Scores(values.into_iter().collect()),
-        };
-        let mut batch = Batch::new();
-        if mode == 1 {
-            batch.insert(&row)
-        } else {
-            batch.replace(&row)
-        }
-        .map_err(|_| 1_u8)?;
-        db.commit(batch).map_err(|_| 2_u8)?;
-        if mode == 3 {
-            crate::system::trap("after set replacement");
-        }
-    }
-
-    Ok((
-        db.get::<SetRow>(1)
-            .unwrap()
-            .map(|row| row.encode().unwrap())
-            .unwrap_or_default(),
-        db.revision::<SetRow>().unwrap(),
-    ))
+        })
+    })
 }
 
 // set_decodes
@@ -1440,9 +1419,7 @@ fn set_decodes(bytes: Vec<u8>) -> bool {
 )]
 fn map_write((mode, shape): (u8, u8)) -> Result<(Vec<u8>, u64), u8> {
     use schema::{MapRow, Rates};
-    let host = runtime();
-    let mut db = open(&host);
-    if mode != 0 {
+    fixture_write(mode, "after map replacement", || {
         let mut entries = vec![
             (256, Some("é".into())),
             (-1, None),
@@ -1456,30 +1433,11 @@ fn map_write((mode, shape): (u8, u8)) -> Result<(Vec<u8>, u64), u8> {
             4 => entries.clear(),
             _ => return Err(1),
         }
-        let row = MapRow {
+        Ok(MapRow {
             id: 1,
             values: Rates(entries.into_iter().collect()),
-        };
-        let mut batch = Batch::new();
-        if mode == 1 {
-            batch.insert(&row)
-        } else {
-            batch.replace(&row)
-        }
-        .map_err(|_| 1_u8)?;
-        db.commit(batch).map_err(|_| 2_u8)?;
-        if mode == 3 {
-            crate::system::trap("after map replacement");
-        }
-    }
-
-    Ok((
-        db.get::<MapRow>(1)
-            .unwrap()
-            .map(|row| row.encode().unwrap())
-            .unwrap_or_default(),
-        db.revision::<MapRow>().unwrap(),
-    ))
+        })
+    })
 }
 
 // map_decodes

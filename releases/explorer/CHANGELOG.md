@@ -1,5 +1,11 @@
 # IC DB Explorer changelog
 
+## [0.7.8] - Unreleased
+
+### 🔄 Changed
+
+- Store views use the page reader and reference targets supplied by their source. Entity, related-record and hosted pages share request cancellation when the selection changes.
+
 ## [0.7.7] - 2026-12-04
 
 ### 🔄 Changed

@@ -2,7 +2,7 @@
 
 use super::{
     declaration,
-    field::{Field, Kind, parse_item, parse_max_items},
+    field::{Kind, ParsedValue, parse_item, parse_max_items},
     once, text,
 };
 use proc_macro2::TokenStream;
@@ -58,7 +58,10 @@ pub(super) fn list(args: TokenStream, item: TokenStream) -> syn::Result<TokenStr
         extra: bound,
     } = options(args, &ident, "list", "max_items", parse_max_items)?;
     let bound = bound.ok_or_else(|| syn::Error::new_spanned(&ident, "list requires max_items"))?;
-    let mut field = Field::nested("value", kind, false, Some(bound));
+    let mut field = ParsedValue {
+        max_items: Some(bound),
+        ..ParsedValue::required(kind)
+    };
     field.resolve_self(&ident);
     let attrs = crate::schema_attrs(&item.attrs)?;
     let vis = item.vis;
@@ -105,7 +108,7 @@ pub(super) fn newtype(args: TokenStream, item: TokenStream) -> syn::Result<Token
             "newtype requires a primitive item",
         ));
     }
-    let field = Field::nested("value", kind, false, None);
+    let field = ParsedValue::required(kind);
     let checked_principal = validation.is_some() && matches!(field.kind, Kind::Principal);
     let (ty, body, write, read, inner_vis, constructor) = if let Some(rules) = validation {
         let mut non_anonymous = None;

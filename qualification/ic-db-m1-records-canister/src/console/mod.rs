@@ -15,6 +15,7 @@ mod retained;
 #[cfg(all(test, feature = "retained-console"))]
 mod tests;
 
+use self::selectors::GroupThresholds;
 use crate::{
     handles::Query,
     open,
@@ -480,7 +481,7 @@ fn decimal_query<'a>(
     Ok(db.query::<DecimalRow>())
 }
 
-fn select_groups<'a, E: Entity>(
+fn select_groups<'a, E: Entity + GroupThresholds>(
     mut query: Query<'a, E>,
     select: &FixtureSelect,
     bounds: &'a ic_db_qualification_transport::GroupBounds,
@@ -493,7 +494,7 @@ fn select_groups<'a, E: Entity>(
         let Some(value) = value else {
             continue;
         };
-        let (measure, threshold) = group_threshold(select, value)?;
+        let (measure, threshold) = E::threshold(select).parse(value)?;
         query = match measure {
             Some(measure) => query.filter_summary(measure, comparison, threshold),
             None => query.filter_groups(comparison, threshold),
@@ -504,48 +505,6 @@ fn select_groups<'a, E: Entity>(
     }
 
     Ok(query)
-}
-
-fn group_threshold<'a>(
-    select: &FixtureSelect,
-    value: &'a str,
-) -> Result<(Option<SummaryMeasure>, ic_db::IndexValue<'a>), String> {
-    use ic_db::IndexValue;
-    fn parse<T: std::str::FromStr>(value: &str) -> Result<T, String> {
-        value.parse().map_err(|_| message(Error::InvalidOperand))
-    }
-    if value.len() > 64 {
-        return Err(message(Error::InvalidOperand));
-    }
-    let (measure, value) = match select.as_ref() {
-        Grouped("category", Summary, Some("amount"))
-        | Grouped("zone", Summary, Some("value"))
-        | Grouped("zone", Summary, Some("maybe")) => {
-            let (name, threshold) = value
-                .split_once(':')
-                .ok_or("summary bound requires count:VALUE, sum:VALUE or avg:VALUE")?;
-            (Some(summary_measure(name)?), threshold)
-        }
-        _ => (None, value),
-    };
-    let operand = match (select.as_ref(), measure) {
-        (_, Some(SummaryMeasure::Count)) => IndexValue::Nat64(parse(value)?),
-        (Grouped("category", Summary, Some("amount")), Some(SummaryMeasure::Sum))
-        | (
-            Grouped("category", Sum, Some("amount")) | Grouped("entry_id", Sum, Some("priority")),
-            None,
-        ) => IndexValue::Nat128(parse(value)?),
-        (Grouped("entry_id", Sum, Some("score")), None) => IndexValue::Int128(parse(value)?),
-        (Grouped("entry_id", Min | Max, Some("note")), None) => value.into(),
-        (_, Some(SummaryMeasure::Sum | SummaryMeasure::Average))
-        | (
-            Grouped("zone", Sum | Avg | Min | Max, Some("value" | "maybe"))
-            | Grouped("category", Avg, Some("amount")),
-            None,
-        ) => IndexValue::Decimal(parse(value)?),
-        (_, None) => IndexValue::Nat64(parse(value)?),
-    };
-    Ok((measure, operand))
 }
 
 ///
@@ -562,7 +521,7 @@ type EntitySelection<'a, E> =
     fn(Query<'a, E>, &FixtureSelect, Option<usize>) -> Result<Page, String>;
 
 impl ParsedQuery<'_> {
-    fn execute<'a, E: Entity>(
+    fn execute<'a, E: Entity + GroupThresholds>(
         &'a self,
         query: Query<'a, E>,
         columns: &[&str],

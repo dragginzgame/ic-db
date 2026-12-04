@@ -1,20 +1,11 @@
 //! Residual predicates on a validated row, after physical owner checks.
-use super::{
-    EntitySchema, Error, IndexValue, MemberNeedle, Term, TermOperand, contains_member, scalar_bytes,
-};
-use crate::codec::FieldSpan;
+use super::{Error, IndexValue, MemberNeedle, Term, TermOperand, contains_member, scalar_bytes};
 
-pub(super) struct PredicateRow<'a> {
-    pub entity: &'a EntitySchema,
-    pub bytes: &'a [u8],
-    pub values: &'a [IndexValue<'a>],
-    pub spans: &'a [FieldSpan],
-    pub span_fields: u32,
-}
-impl<'a> PredicateRow<'a> {
+impl super::ScanRow<'_> {
     fn accepts(
         &self,
         term: &Term,
+        span_fields: u32,
         component: &mut Vec<u8>,
         right_component: &mut Vec<u8>,
     ) -> Result<bool, Error> {
@@ -31,7 +22,7 @@ impl<'a> PredicateRow<'a> {
                 value: IndexValue::Absent,
                 ..
             } => {
-                let absent = if left.member.is_none() && self.span_fields & (1 << position) != 0 {
+                let absent = if left.member.is_none() && span_fields & (1 << position) != 0 {
                     span()[0] == 0
                 } else {
                     value == IndexValue::Absent
@@ -85,21 +76,18 @@ impl<'a> PredicateRow<'a> {
 
     pub(super) fn matches(
         &self,
-        terms: &[Term],
+        plan: &super::Plan<'_>,
         component: &mut Vec<u8>,
         right_component: &mut Vec<u8>,
     ) -> Result<bool, Error> {
-        let mut clause_matches = false;
-        for term in terms {
-            clause_matches = clause_matches || self.accepts(term, component, right_component)?;
-            if !term.or_next {
-                if !clause_matches {
-                    return Ok(false);
+        'clauses: for clause in plan.clauses() {
+            for term in clause {
+                if self.accepts(term, plan.span_fields, component, right_component)? {
+                    continue 'clauses;
                 }
-                clause_matches = false;
             }
+            return Ok(false);
         }
-
         Ok(true)
     }
 }

@@ -43,15 +43,12 @@ pub(super) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
         ));
     }
     for f in &mut fields {
-        f.resolve_self(&item.ident);
+        f.value.resolve_self(&item.ident);
     }
-    let ids = fields
-        .iter()
-        .map(|f| syn::parse_str::<syn::Ident>(&f.name))
-        .collect::<syn::Result<Vec<_>>>()?;
-    let types: Vec<_> = fields.iter().map(Field::rust_type).collect();
+    let ids: Vec<_> = fields.iter().map(|field| &field.ident).collect();
+    let types = fields.iter().map(|field| field.value.rust_type());
     let descriptions: Vec<_> = fields.iter().map(Field::description).collect();
-    let (writes, reads) = crate::field::codecs(fields.iter().zip(&ids));
+    let (writes, reads) = crate::field::codecs(fields.iter());
     let writer = if fields.is_empty() {
         quote!(_writer)
     } else {

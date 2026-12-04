@@ -222,27 +222,11 @@ impl<'a> IndexValue<'a> {
             Self::Decimal(value) => value.append_ordered(out),
             Self::Duration(value) => Self::Nat64(value.as_millis()).append_to(out),
             Self::Date(value) => Self::Int32(value.as_days_since_epoch()).append_to(out),
-            Self::Int8(value) => {
-                let mut bytes = value.to_be_bytes();
-                bytes[0] ^= 0x80;
-                out.extend(bytes);
-            }
-            Self::Int16(value) => {
-                let mut bytes = value.to_be_bytes();
-                bytes[0] ^= 0x80;
-                out.extend(bytes);
-            }
-            Self::Int32(value) => out.extend(ordered_i32(value)),
-            Self::Int64(value) => {
-                let mut bytes = value.to_be_bytes();
-                bytes[0] ^= 0x80;
-                out.extend(bytes);
-            }
-            Self::Int128(value) => {
-                let mut bytes = value.to_be_bytes();
-                bytes[0] ^= 0x80;
-                out.extend(bytes);
-            }
+            Self::Int8(value) => out.extend(ordered_signed(value.to_be_bytes())),
+            Self::Int16(value) => out.extend(ordered_signed(value.to_be_bytes())),
+            Self::Int32(value) => out.extend(ordered_signed(value.to_be_bytes())),
+            Self::Int64(value) => out.extend(ordered_signed(value.to_be_bytes())),
+            Self::Int128(value) => out.extend(ordered_signed(value.to_be_bytes())),
             Self::Principal(value) => {
                 // Row/query admission enforces the durable 29-byte bound.
                 out.push(value.as_slice().len() as u8);
@@ -503,8 +487,10 @@ fn append_subaccount(out: &mut Vec<u8>, value: Option<&Subaccount>) {
     out.extend_from_slice(payload);
 }
 
-fn ordered_i32(value: i32) -> [u8; 4] {
-    (value ^ i32::MIN).to_be_bytes()
+fn ordered_signed<const N: usize>(mut bytes: [u8; N]) -> [u8; N] {
+    bytes[0] ^= 0x80;
+
+    bytes
 }
 
 // Recognize proven extrema of present keys when ranking index ranges.
@@ -520,7 +506,7 @@ pub(crate) fn is_fixed_extreme(field: FieldType, bytes: &[u8], upper: bool) -> b
         FieldType::Bool => bytes == [u8::from(upper)],
         FieldType::Date => {
             let date = if upper { Date::MAX } else { Date::MIN };
-            bytes == ordered_i32(date.as_days_since_epoch())
+            bytes == ordered_signed(date.as_days_since_epoch().to_be_bytes())
         }
         FieldType::Named(link) => unit_enum_len((link.definition)())
             .is_some_and(|len| bytes == [if upper { (len - 1) as u8 } else { 0 }]),

@@ -2,7 +2,7 @@
 
 use super::{
     declaration,
-    field::{Field, parse_max_items},
+    field::{ParsedValue, parse_max_items},
     wrapped::{WrapperOptions, options},
 };
 use proc_macro2::TokenStream;
@@ -16,7 +16,7 @@ pub(super) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
         extra: max,
     } = options(args, &item.ident, "set", "max_items", parse_max_items)?;
     let max = max.ok_or_else(|| syn::Error::new_spanned(&item.ident, "set requires max_items"))?;
-    let field = Field::nested("item", kind, false, None);
+    let field = ParsedValue::required(kind);
     let ty = field.rust_type();
     let description = field.type_description();
     let (write, read) = field.codec(&quote!(value));
