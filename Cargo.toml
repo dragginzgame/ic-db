@@ -56,7 +56,7 @@ tokio = "1.54.1"
 tower-http = "0.6"
 
 # Tests and tooling
-toko-tooling = "=0.48.0"
+toko-tooling = "=0.48.3"
 
 [workspace.lints.cargo]
 unused_dependencies = "deny"

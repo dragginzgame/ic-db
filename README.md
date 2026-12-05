@@ -48,7 +48,9 @@ assert_eq!(
 Start with `db.query::<E>()`, apply filters and ordering, then choose a terminal.
 Use `fetch()` for a page and pass its continuation to `after`. Use `top(n)` for
 ranked winners and `try_one()` when a second match should be an error.
-For atomic writes, stage changes to one store with `db.batch()` and call `commit()`.
+For atomic writes on a mounted `CanisterSession`, use `db.batch()` and finish with
+`batch.commit()`. On a standalone `Database`, stage writes in `ic_db::Batch::new()`
+and pass the batch to `db.commit(batch)`.
 
 The runtime guide covers [filters, ordering and projection](docs/guides/runtime.md#fluent-queries),
 [retained aggregate jobs](docs/guides/runtime.md#retained-aggregate-jobs) and

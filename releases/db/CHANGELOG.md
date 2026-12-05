@@ -1,5 +1,19 @@
 # IC DB changelog
 
+## [0.53.4] - Unreleased
+
+### ✨ Added
+
+- `Batch::remaining_mutations()` and `StoreBatch::remaining_mutations()` report how many row mutations can still be staged. Encoded payloads must also fit the batch’s 128 KiB byte budget.
+
+### 📚 Documentation
+
+- Clarify standalone and mounted batch commits, strong and weak list references, and CLI fixture setup.
+
+### 🛠️ Tooling
+
+- Both workspaces use Toko Tooling 0.48.3 and its matching engineering baseline.
+
 ## [0.53.3] - 2026-12-04
 
 ### 🔄 Changed

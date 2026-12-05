@@ -96,12 +96,12 @@ Read the owning design contract before changing its behavior:
 - Product, normal CLI and measurement builds must not expose qualification fault
   controls. Keep raw-byte/tuple oracles independent of product codecs. Failed
   resource checks must prove backing preservation and supported later progress.
-- Use the [qualification guide](qualification/README.md) and owning design slice
-  to select focused native/Wasm checks. `make m0-setup` explicitly prepares the
-  simulator; `make m0-contracts` needs no server. Use current Canic protocol releases for active integration. Use SQLite as the sole external database reference. Run `make m2-sqlite-reference` for native comparisons.
+- Select focused native and Wasm checks from the [qualification guide](qualification/README.md)
+  and the owning design section. Use current Canic protocol releases for active
+  integration and SQLite as the sole external database reference.
 - Measures are total uncompressed Wasm/code bytes, IC cycles and instructions;
   native time is not IC performance proof. Keep complete, matched write journeys
-  and cold/post-upgrade/warm costs separate. Use the [qualification index](qualification/README.md#sqlite-reference-and-ic-db-measurements) for commands and [measurements](qualification/measurements.md) for recorded results.
+  and cold/post-upgrade/warm costs separate. [Recorded measurements](qualification/measurements.md)
 - Budget 8 KiB (8,192 uncompressed Wasm bytes) per added reachable entity.
   Use the matched 8-to-32-entity slope at fixed operations and build settings.
   Below budget, prioritize measured query and write costs. Preserve reachable

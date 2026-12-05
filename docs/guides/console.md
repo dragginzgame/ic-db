@@ -8,9 +8,11 @@ db              # open the console
 
 The default executable is `~/.local/bin/db`. Put the install prefix’s `bin` directory
 on `PATH`. To choose another prefix, use `make db DB_INSTALL_PREFIX=/your/prefix`.
-A Cargo install supplies the CLI binary alone. Fixture commands load
-`<install-prefix>/share/ic-db/m1/records.wasm` and use the matching checkout’s
-launcher. Set `IC_TESTKIT_POCKET_IC_URL` to use an existing PocketIC server.
+A Cargo install supplies the CLI binary alone. For fixture commands, `make db`
+installs the matching Wasm at `<install-prefix>/share/ic-db/m1/records.wasm`.
+The binary uses the launcher in the checkout it was built from, or connects
+to a running server via `IC_TESTKIT_POCKET_IC_URL`. Use `db explorer` in a
+schema package to inspect its compiled declarations through Cargo alone. [Explorer setup](../../crates/ic-db-explorer/README.md#browse-an-applications-compiled-schemas)
 
 At the `db>` prompt, use `entities`, `schema`, `status`, `query Entry --limit 3`,
 `query Entry --min 40 --select id,amount`, `help` or `quit`.

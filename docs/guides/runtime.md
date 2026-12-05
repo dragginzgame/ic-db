@@ -983,7 +983,9 @@ newtype, declare a nonoptional field with `managed = "created_at"` or
 `managed = "updated_at"`. Each role may appear once. Begin writes with `Batch::new()` or the mounted session’s `batch()`.
 Each atomic batch admits up to `Batch::MAX_MUTATIONS` (512) staged row mutations across its
 entities and up to 128 KiB of encoded new-row payload. Each insert, replace, upsert or delete
-counts once. Index maintenance is internal. Exceeding either budget returns `Error::Limit`
+counts once. Use `batch.remaining_mutations()` on a standalone or mounted batch to
+reserve slots for later writes, such as a parent update after deleting children.
+Index maintenance is internal. Exceeding either budget returns `Error::Limit`
 while staging that mutation. Propagate the error and drop the batch to abandon the request.
 
 To delete children that belong to one parent, stage one page per call. In this

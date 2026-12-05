@@ -223,6 +223,12 @@ pub struct StoreBatch<'a, S: Store> {
 }
 
 impl<S: Store> StoreBatch<'_, S> {
+    /// Remaining row slots in the underlying [`Batch`], subject to its separate payload-byte limit.
+    #[must_use]
+    pub fn remaining_mutations(&self) -> usize {
+        self.batch.remaining_mutations()
+    }
+
     /// Queue an insertion in this store.
     /// # Errors
     /// Propagates [`Batch::insert`] admission errors.

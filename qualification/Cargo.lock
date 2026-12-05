@@ -983,18 +983,18 @@ dependencies = [
 
 [[package]]
 name = "ic-auth-protocol-types"
-version = "0.45.0"
+version = "0.45.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6cbb0bf6b922330e322ef1562b6b2287d6106ac44453612260652e19fdad381"
+checksum = "9c1c15b54ef6ea8817565cfe8dcd6b75f2dc43f4851fba6bd5a6915ccc0ee061"
 dependencies = [
  "ic-platform-types",
 ]
 
 [[package]]
 name = "ic-auth-wire"
-version = "0.54.0"
+version = "0.54.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45c24d8515cbb4dd7dbb9569929a3ae250c901ed3bdb1601a6c389e9262ed79e"
+checksum = "f438b846b908a0e9ba2ccf83e2d665e61b010794c2e10c0395eef6b22b6913b0"
 dependencies = [
  "ic-auth-protocol-types",
  "ic-wire",
@@ -1295,9 +1295,9 @@ dependencies = [
 
 [[package]]
 name = "ic-logging"
-version = "0.26.6"
+version = "0.26.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8790119dee69cbbbf41937f9e83aa4f37608c50cae192d30b9c90102561b9501"
+checksum = "c766d75ea0e70176285ca4231e2ee8ffa3a20e0e12543727b288185d4c9ac8e8"
 
 [[package]]
 name = "ic-management-canister-types"
@@ -1312,9 +1312,9 @@ dependencies = [
 
 [[package]]
 name = "ic-metrics"
-version = "0.30.29"
+version = "0.30.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e6630f4706f0ccdd5f190ee69cb0015209407b207ee501972c58ba65b5cdf22"
+checksum = "a9794fb064a900d750e62cd98a1fca5d17173bd962df2ff58abf7aa7fdaa854a"
 
 [[package]]
 name = "ic-platform-macros"
@@ -2225,9 +2225,9 @@ dependencies = [
 
 [[package]]
 name = "rustc-hash"
-version = "2.1.3"
+version = "2.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d"
+checksum = "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
 
 [[package]]
 name = "rustc_version"
@@ -2943,9 +2943,9 @@ dependencies = [
 
 [[package]]
 name = "toko-tooling"
-version = "0.48.0"
+version = "0.48.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a73d38ce9a33eff950531361883711950517e472c5fa2047dc5105bcb97b0eb6"
+checksum = "1f9eff8cc1f373928af6a3e6b94eac8387e70d1ed64ee9aa208548e5fd78604a"
 
 [[package]]
 name = "toml"

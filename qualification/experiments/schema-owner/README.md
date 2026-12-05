@@ -17,9 +17,11 @@ admission also checks reopening a stored row and refuses a schema that omits
 one entity.
 
 The [mount example](../../ic-db-schema-owner-consumer/examples/application_mount/main.rs)
-checks that a missing lease or incompatible store schema leaves the backing intact
-and that the original row and unique index still reopen. Splitting a populated store
-across allocations requires an explicit data transition.
+inserts an audit event and reopens it by primary key and unique index. Its tests
+also check that a missing lease or incompatible store schema preserves the backing.
+Run them from the repository root with
+`cargo test --locked --manifest-path qualification/Cargo.toml -p ic-db-schema-owner-consumer --example application_mount`.
+Splitting a populated store across allocations requires an explicit data transition.
 
 Cargo’s build-script environment applies across the producer package. Auxiliary
 targets declaring entities under the same top-level module name are subject to
@@ -28,6 +30,7 @@ the same membership check.
 ```sh
 make schema-build-check
 python3 qualification/experiments/schema-owner/probe.py
+make m0-setup
 IC_DB_SCHEMA_OWNER_ARTIFACTS="$PWD/qualification/target/schema-owner" bash scripts/with-pocketic.sh cargo test --locked --manifest-path qualification/Cargo.toml -p ic-db-m0-rollback-driver --test schema_owner selected_schema_on_replica -- --exact
 ```
 

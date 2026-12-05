@@ -36,7 +36,10 @@ transition as renaming it. The [schema-owner fixture](../../qualification/ic-db-
 declares a relation between two namespaces in one store.
 
 A strong `references(entity = "Holding")` requires both entities to belong
-to the same store. For a historical ID, declare
+to the same store. On a bounded list of target IDs, every ID must resolve
+in the batch’s final state. Repeated IDs are allowed. [Write contract tests](../../crates/ic-db/tests/write_contracts.rs)
+
+For a historical ID, declare
 `references(entity = "Holding", weak)`. A weak reference may target another
 store on the **same canister**. The Rust target type supplies its store,
 qualified entity name and scalar primary-key type. Writes retain the ID even

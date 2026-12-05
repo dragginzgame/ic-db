@@ -100,6 +100,7 @@ fn host_reopens_only_the_selected_canisters_allocations() {
         let mut batch = db.batch();
         batch.insert_input(User::insert().id(42)).unwrap();
         batch.insert(&Entry { id: 42 }).unwrap();
+        assert_eq!(batch.remaining_mutations(), Batch::MAX_MUTATIONS - 2);
         assert!(db.get::<User>(42).unwrap().is_none());
         assert_eq!(revisions(), [0, 0, 0]);
         assert_eq!(batch.commit_returning::<User>(42).unwrap().id, 42);

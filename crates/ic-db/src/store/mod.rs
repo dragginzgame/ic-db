@@ -468,6 +468,13 @@ impl Batch {
         Self::default()
     }
 
+    /// Number of additional row mutations this batch can stage within its row limit.
+    /// Inserts, replacements and upserts must also fit the remaining payload-byte budget.
+    #[must_use]
+    pub fn remaining_mutations(&self) -> usize {
+        Self::MAX_MUTATIONS - self.mutations.len()
+    }
+
     /// Supply a deterministic clock value in qualification fixtures.
     #[cfg(feature = "test-support")]
     #[must_use]
@@ -593,7 +600,7 @@ impl Batch {
     }
 
     fn push(&mut self, mutation: Mutation, bytes: usize) -> Result<(), Error> {
-        if self.mutations.len() == Self::MAX_MUTATIONS || bytes > MAX_BATCH_BYTES - self.bytes {
+        if self.remaining_mutations() == 0 || bytes > MAX_BATCH_BYTES - self.bytes {
             return Err(Error::Limit);
         }
         self.bytes += bytes;
@@ -1051,7 +1058,7 @@ impl<M: Memory> Database<M> {
             keys.push(owner);
         }
         let staged = keys.len();
-        if staged > Batch::MAX_MUTATIONS - batch.mutations.len() {
+        if staged > batch.remaining_mutations() {
             return Err(Error::Limit);
         }
         let exhausted = staged < limit

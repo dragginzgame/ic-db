@@ -215,10 +215,7 @@ upgrade qualification.
 
 ## 4. Schema and identity: challenge the persisted catalog
 
-Keep the current attribute-owned entity/record declarations with empty struct
-bodies. After reviewing the annotated-struct experiment, the maintainer selected
-the existing style for readability. Alternative forms are optional future work.
-Blanket source compatibility is not required. Macros generate the compiled contract,
+Declare entities and records with attributes on empty structs. Macros generate the compiled contract,
 typed field references and necessary codecs/accessors. They do not generate a
 second schema authority or host endpoints. Review each authoring attribute against the behavior it provides.
 
@@ -232,25 +229,19 @@ identity. Field spellings that generate the same constant are rejected.
 
 ### Authoring and inspection contract
 
-Keep field definitions inside the entity attribute. Latest maintainer direction:
-do not require authors to allocate numeric field, entity, index or schema-key IDs.
-Use resolved types and field paths, derive unambiguous names, and allow meaningful
-explicit names where selection or stable identity needs them. Keep any compact
-numeric physical handles internal. Record primary-key values are application data
-and are unaffected by this authoring decision.
-
-This supersedes the earlier acceptance of explicit entity/index IDs and is now
-implemented for scalar entities. The default logical entity name is its Rust type
-name; optional `name = "StableName"` preserves identity across source renames or
+Declare fields inside the entity attribute using Rust types and field paths.
+Numeric storage handles are internal. Record primary-key values belong to the application.
+The default logical entity name is its Rust type name.
+An explicit `name = "StableName"` preserves identity across source renames or
 disambiguates types with the same short name. Rust module paths remain build-time
 resolution metadata, so host and Wasm crate roots do not change stored identity.
 Index names default to their ordered field names joined by a comma, for example
 `"amount,id"`; optional `name = "by_amount"` overrides that identity. Names are
 1–64 UTF-8 bytes. Longer derived names require an override. Two indexes on the
 same fields require distinct names; uniqueness and membership remain part of each
-index's complete contract. No numeric authoring ID syntax remains supported.
+index's complete contract.
 
-For a scalar reference inside a named record, the entity field declares the member and the target. Schema assembly resolves the complete member index and verifies the leaf type against the target primary key. The index already encodes absence at either the parent or the member, and the admitted fingerprint binds the field, target, selected index and indexed member path. Both commit and schema-copy validation read the reference from those index components. Target deletion seeks the same index under the usual batch bound. IC DB’s direct scalar path yields at most one key per declaration per row and uses the existing final-state target set. [Installed comparison](../../qualification/measurements.md#embedded-scalar-references)
+For a strong scalar reference inside a named record, the entity field declares the member and the target. Schema assembly resolves the complete member index and verifies the leaf type against the target primary key. The index already encodes absence at either the parent or the member, and the admitted fingerprint binds the field, target, selected index and indexed member path. Both commit and schema-copy validation read the reference from those index components. Target deletion seeks the same index under the usual batch bound. IC DB’s direct scalar path yields at most one key per declaration per row and uses the existing final-state target set. [Installed comparison](../../qualification/measurements.md#embedded-scalar-references)
 
 An entity can declare one scalar primary field or up to four ordered, required scalar fields. Compound keys also admit schema-defined unit enums and Timestamp. Components share the secondary-index encoding, including the canonical one-byte enum ordinal and eight-byte signed timestamp order. The concatenation orders rows lexicographically in declaration order. Four maximum-width Accounts occupy 252 bytes. Equalities on consecutive leading primary fields bound traversal to the matching tuple prefix. A range on the following component narrows both forward and reverse traversal inside it. A nonunique secondary key appends the complete owner, and all secondary values store the owner. The complete physical key and cursor position remain bounded at 512 bytes. The schema fingerprint frames the component names in order and binds each field's type. Scalar and pair fingerprints retain their existing framing.
 
@@ -258,9 +249,9 @@ A compound strong reference is declared on an unfiltered index with as many fiel
 
 Rekeying changes row identity. Schema copy rejects a changed primary field, type or order. For a populated scalar-key store, quiesce writes, export the source rows and inbound references with the old schema, construct an old-ID-to-new-pair mapping and check uniqueness. Import into fresh storage in dependency order or bounded final-state batches, remap each inbound reference, and verify counts and lookups before switching the application. Keep the source available for rollback and start new query continuations. IC DB has no automatic cross-store cutover or rekey operation. [Measured layouts](../../qualification/measurements.md#composite-primary-key-investigation)
 
-References name their target Rust type. A top-level reference on the leading
+References name their target Rust type. A strong scalar reference on the leading
 primary field always uses the row key. An explicit reverse index selector on
-that field is invalid. Other scalar references use an unfiltered secondary index
+that field is invalid. Other strong scalar references use an unfiltered secondary index
 leading with the referencing path. Use `index = "name"` to select among multiple
 eligible secondary indexes. A scalar primary key gives
 an exact lookup. For a composite primary key, deletion seeks the parent prefix
@@ -591,17 +582,9 @@ fingerprint representation for reopening existing stores. The [installed row-wid
 measurements](https://github.com/dragginzgame/ic-db/blob/8b8ab8efab02c79f2725ba23ee970df82caedc0c/qualification/measurements.md#encoded-row-width) cover inserts, replacements,
 point reads and trailing-field projections.
 
-The provisional unit-only `Enum` trait/`EnumSchema` give way to one generated
-`Value` codec boundary and finite metadata for both shapes.
-Compiled schema v1 includes traversal limits and payload shapes in its named-types section.
-The new hash domain changes scalar-only and named-type fingerprints alike.
-No fallback decoder or migration is implied. `db schema` renders each reachable
-record/enum/set/map definition once, using names for recursive links.
-
-The local CLI supports `db schema ENTITY` (or `schema ENTITY` interactively),
-selected by exact declared name. It displays fields, indexes, reference targets
-and only reachable named definitions, once each even through recursion. No catalog, database executor or generated
-endpoint is added; production endpoints remain Canic's responsibility.
+Unit and payload enums share the generated `Value` codec. The compiled schema
+fingerprint includes traversal limits and payload shapes. Inspection lists each
+reachable named definition once, including recursive types. [Schema inspection](../guides/schema.md#inspect-a-compiled-store-schema)
 
 All-unit enums now support secondary indexes, including optional/boxed fields,
 compound keys and sparse uniqueness. The component is the existing canonical
@@ -654,7 +637,7 @@ Comparing two fields in a record requires record-level validation. Scalar rules 
 
 #### Validation on named scalar newtypes
 
-**Current local implementation.** `NonAnonymousPrincipal` wraps `Principal`.
+**Checked principals.** `NonAnonymousPrincipal` wraps `Principal`.
 Fields select it with `item(is = "NonAnonymousPrincipal")`. Application newtypes
 over Principal can declare `validate(non_anonymous)`. The private inner value,
 fallible construction, retained row checks and Serde deserialization enforce the same
@@ -695,16 +678,15 @@ wrappers. Each new supported rule extends the common evaluator over borrowed
 scalar values. Generated code should supply only type conversion and static
 descriptors. This avoids a separate executor per named type or rule combination.
 
-Qualification should exercise the same value through construction, insert and
-replace preparation, Serde deserialization, materialized reads, skipped projection
-fields, map/set keys and applicable index paths. Invalid input fails before
-publication; malformed retained values return `Corrupt` when inspected.
-Metadata-only counts keep their existing integrity contract. For the text witness,
-test multibyte boundaries, unchanged whitespace, reordering rules, tightening a
-limit on populated data and a failed migration that preserves the source. Compare
-Wasm growth for several types sharing the same rules before expanding the set.
-Custom Rust callback registration and automatic normalization remain outside
-this proposal.
+Checked values must obey the same rules during construction, Serde deserialization,
+writes and reads, including skipped fields, collection keys and applicable index paths.
+Invalid writes fail before publication. Inspecting malformed stored values returns
+`Corrupt`. Metadata-only counts retain their existing integrity contract.
+The [checked text tests](../../crates/ic-db/tests/checked_newtypes.rs) cover multibyte
+limits, preserved whitespace and rule identity. The [schema copy tests](../../crates/ic-db/tests/schema_copy.rs)
+cover migration to a tighter rule. The schema selects built-in rules.
+Custom Rust callbacks are outside the validation contract. Compare Wasm growth
+across types sharing the same rules before expanding the rule set.
 
 Scalar newtypes use the primitive comparator and secondary-key encoding.
 Borrowing a wrapper produces the inner scalar operand for fluent predicates and
@@ -737,9 +719,13 @@ by the ordered element payloads into the existing single row buffer.
 IC DB uses its own sequential codec and shared budget, without importing a
 materialized universal list value, Wire encoding or durable catalog. Recursive
 `Vec<Self>` edges need no Box and have an empty constructor. Direct inline lists
-of lists and optional elements are not yet authored; named records can contain
-further lists. List keys/indexes/references remain unimplemented.
-No existing attribute is removed. The fixture's ListRow and ListNode expose these
+of lists and lists of optional elements have no authoring syntax. Named records
+can contain further lists. A bounded list of target IDs can declare a strong
+or weak reference. A bounded list of records can declare a weak reference on
+a direct scalar member. Whole-list keys and general element indexes remain
+outside this contract. [Reference declarations](../guides/schema.md#schema-authoring-rules)
+
+The fixture's ListRow and ListNode expose the stored list
 shapes in `db schema`; native/Wasm probes cover exact bytes, shared bounds,
 malformed stored elements, rollback and unchanged upgrade.
 
@@ -772,7 +758,7 @@ Key order is the same exact scalar/unit-enum order as sets. Values use ordinary 
 optional, bounded-list and named-type semantics, without an ordering requirement.
 Keys cannot be optional or containers. Named keys admit unit enums and primitive-backed newtypes. Boxing
 a unit enum preserves its logical order and stored contract.
-Nested entity references, normalizers and map member indexes remain unimplemented.
+Map entries support neither reference declarations nor member indexes.
 
 Map bytes are a u32 entry count followed by ordered key/value pairs. One shared
 set/map traversal rejects non-increasing keys before a Rust collection can erase
@@ -805,9 +791,8 @@ write the admitted ordinal and that variant's payload; reject unknown ordinals o
 payload mismatch. Sets/maps use strictly ordered canonical elements/keys under
 the declared logical comparator, not lexicographic row-payload bytes. Validate
 each decoded entry before insertion into a Rust map/set can silently overwrite
-or deduplicate it. Input normalization precedes
-uniqueness checks; normalization collisions refuse rather than select a winner.
-This does not add member indexes, flattening or implicit nested-reference checking.
+or deduplicate it. Checked text preserves the supplied spelling and whitespace.
+Applications own any text normalization they require before writing.
 
 The native recursive-row witness covers canonical record/enum traversal, map/set
 construction-order independence, list ordering, absent versus empty, and malformed

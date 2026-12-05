@@ -400,10 +400,25 @@ fn delete_page_admission_errors_preserve_existing_batch() {
         db.stage_delete_page::<Tile>(&mut batch, Tile::THUMBNAIL_ID, 1_u64, 100),
         Err(Error::Limit)
     ));
+    assert_eq!(batch.remaining_mutations(), 1);
     batch.delete::<Tile>(2).unwrap();
     db.commit(batch).unwrap();
     assert!(db.get::<Tile>(1).unwrap().is_some());
     assert!(db.get::<Tile>(2).unwrap().is_none());
+}
+
+#[test]
+fn payload_refusal_preserves_the_remaining_mutation_slots() {
+    let mut batch = Batch::at_for_test(Timestamp::from_millis(100));
+    let thumbnail = |id| Thumbnail::insert().id(id).payload(vec![0; 64 * 1024]);
+    batch.insert_input(thumbnail(1)).unwrap();
+    assert!(matches!(
+        batch.insert_input(thumbnail(2)),
+        Err(Error::Limit)
+    ));
+    assert_eq!(batch.remaining_mutations(), Batch::MAX_MUTATIONS - 1);
+    batch.delete::<Thumbnail>(3).unwrap();
+    assert_eq!(batch.remaining_mutations(), Batch::MAX_MUTATIONS - 2);
 }
 
 #[test]
@@ -431,6 +446,7 @@ fn delete_page_accepts_the_full_mutation_budget() {
     }
     db.commit(children).unwrap();
     let mut batch = Batch::new();
+    assert_eq!(batch.remaining_mutations(), Batch::MAX_MUTATIONS);
     for limit in [0, Batch::MAX_MUTATIONS + 1] {
         assert!(matches!(
             db.stage_delete_page::<Tile>(&mut batch, Tile::THUMBNAIL_ID, 1_u64, limit),
@@ -443,6 +459,7 @@ fn delete_page_accepts_the_full_mutation_budget() {
     assert_eq!(page.staged, Batch::MAX_MUTATIONS);
     assert!(page.exhausted);
     assert!(matches!(batch.delete::<Thumbnail>(1), Err(Error::Limit)));
+    assert_eq!(batch.remaining_mutations(), 0);
     db.commit(batch).unwrap();
     assert_eq!(db.cardinality_by_name("Tile").unwrap(), 0);
 }
