@@ -1,6 +1,6 @@
 # IC DB changelog
 
-## [0.53.5] - Unreleased
+## [0.53.5] - 2026-12-05
 
 ### 🛠️ Tooling
 
