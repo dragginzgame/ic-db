@@ -1,9 +1,9 @@
 # Toko Tooling snapshot v1
-# version	0.48.3
+# version	0.48.4
 # layout	vendor
 format	1
 source	https://crates.io/crates/toko-tooling
-revision	1f9eff8cc1f373928af6a3e6b94eac8387e70d1ed64ee9aa208548e5fd78604a
+revision	2c8c980645a823592a83ee204832d858e161d03c0816d588b7f6e693ff962c9f
 # entrypoint	TOKO-TOOLING.md
 # entrypoint	CONTRIBUTING.md
 # entrypoint	vendor/toko-tooling/make/consumer.mk
@@ -56,7 +56,7 @@ file	92d788bb7885dccb1d1af67e783e3770fd721282b8182185afa012a3f422a43e	x	vendor/t
 file	29f615ebb5393b02b901985a41e07c7838b3e37d39404a5b98f7c5e09b5f8043	-	vendor/toko-tooling/scripts/ci/finalize-release-changelog.awk
 file	e00937f22bd31231993ae9c1d7eda844227b39529466d017de44dbc1f0618026	-	vendor/toko-tooling/scripts/ci/cargo-workspace-members.jq
 file	fed2573258080a0c89c7db113208a774f615ca29c372e62c1d2334e58c165654	x	vendor/toko-tooling/scripts/ci/compare-stable-versions.pl
-file	b0221c706bcd6382fbb5d658529466aa447e3e03222df74524131115eed4d203	-	vendor/toko-tooling/scripts/ci/release-metadata-transaction.sh
+file	2c3d6e6a16dd3f903bc3ef772a66f409eea8732a414a9ccc71e7fca42c2fe5db	-	vendor/toko-tooling/scripts/ci/release-metadata-transaction.sh
 file	17837800d4bfcbf7cddd31d94a0818324dd4b41f4355bfc643d9c1e45dbd1d6a	-	vendor/toko-tooling/scripts/ci/cargo-release-group.sh
 file	0804fb5ba6008b8fadd42f12b5668c53d6c91cfbb6f4113bd32545d74d950ad0	x	vendor/toko-tooling/scripts/ci/validate-release-inputs.pl
 file	3e702d8f3a863273ba22fb0796de3188bad8aa19261b033ad90d2b4082ad499d	-	vendor/toko-tooling/scripts/ci/cargo-publication-adapter.sh

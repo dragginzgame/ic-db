@@ -1848,9 +1848,9 @@ checksum = "ec713e7bafd9a9ab2dd100922599f8b8eac8ab47d8098274b8541a36e7015638"
 
 [[package]]
 name = "ic-platform-runtime"
-version = "0.23.31"
+version = "0.23.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3bb4311fae29e97e578c1fe0fc48736f1a0439b62b2eda15ef4af16db6f8b96b"
+checksum = "01c0b3e8060e9ba6f42f2ee6c54496d60dc3115c19a158228963a6b4e1609e4f"
 dependencies = [
  "ic-platform-protocol",
  "ic-platform-runtime-guard",
@@ -1859,9 +1859,9 @@ dependencies = [
 
 [[package]]
 name = "ic-platform-runtime-guard"
-version = "0.23.31"
+version = "0.23.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e38e286025c9b00661be04a9465bec8c36d945ab7deb90a3b06add48d3940a4d"
+checksum = "f193f76e134dafcc802c16e170e63c2ab8be3bbb88f635735b4b3a7c7e0d74a7"
 
 [[package]]
 name = "ic-platform-types"
@@ -4614,9 +4614,9 @@ dependencies = [
 
 [[package]]
 name = "toko-tooling"
-version = "0.48.3"
+version = "0.48.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f9eff8cc1f373928af6a3e6b94eac8387e70d1ed64ee9aa208548e5fd78604a"
+checksum = "2c8c980645a823592a83ee204832d858e161d03c0816d588b7f6e693ff962c9f"
 
 [[package]]
 name = "toml"

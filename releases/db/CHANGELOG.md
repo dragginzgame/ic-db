@@ -1,5 +1,11 @@
 # IC DB changelog
 
+## [0.53.5] - Unreleased
+
+### 🛠️ Tooling
+
+- Adopt Toko Tooling 0.48.4 to restore release metadata and retry preparation under macOS Bash 3.2. The history scan now recognizes two historical occurrences of the test allocation name `fixture.records.v1`.
+
 ## [0.53.4] - 2026-12-05
 
 ### ✨ Added

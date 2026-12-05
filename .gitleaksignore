@@ -8,3 +8,5 @@
 8749b7433e8ddcec23e59db2201ad92254f6eb8c:qualification/ic-db-icydb-baseline-canister/tests/native_matrix.rs:generic-api-key:759
 8749b7433e8ddcec23e59db2201ad92254f6eb8c:qualification/ic-db-qualification-transport/tests/schema_serde.rs:generic-api-key:120
 8749b7433e8ddcec23e59db2201ad92254f6eb8c:qualification/ic-db-sqlite-reference/tests/queries.rs:generic-api-key:412
+dbd6710764cfc50e8d75cff979bf28f016291d8c:qualification/ic-db-sqlite-reference/tests/scalar_matrix.rs:generic-api-key:432
+332a6265782a0ccdadfbbb53224238c8350781e3:qualification/experiments/wire-schema/tests/schema_serde.rs:generic-api-key:135
