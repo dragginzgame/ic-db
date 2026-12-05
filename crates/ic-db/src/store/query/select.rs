@@ -212,8 +212,7 @@ impl<'a, E: Entity, M: Memory, S: sealed::PageShape<E>> SelectedQuery<'a, E, M, 
     /// Ordinary selection and query errors apply.
     pub fn first(self) -> Result<Option<S::Output>, Error> {
         self.query
-            .terminal_page(RowGoal::First, |query| self.selection.fetch(query))
-            .map(|mut page| page.rows.pop())
+            .terminal_row(RowGoal::First, |query| self.selection.fetch(query))
     }
 
     /// Return the sole selected result, or `None` on a proven miss.
@@ -222,8 +221,7 @@ impl<'a, E: Entity, M: Memory, S: sealed::PageShape<E>> SelectedQuery<'a, E, M, 
     /// `Limit`. A continuation is refused. Ordinary selection and query errors apply.
     pub fn try_one(self) -> Result<Option<S::Output>, Error> {
         self.query
-            .terminal_page(RowGoal::Only, |query| self.selection.fetch(query))
-            .map(|mut page| page.rows.pop())
+            .terminal_row(RowGoal::Only, |query| self.selection.fetch(query))
     }
 }
 

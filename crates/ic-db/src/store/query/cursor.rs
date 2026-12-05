@@ -221,7 +221,7 @@ impl Plan<'_> {
         if let Some(mask) = self.row_output.mask() {
             hash.update(b"projection\0");
             hash.update(mask.to_le_bytes());
-            if let Some(Projection::Browse(mask)) = projection {
+            if matches!(projection, Some(Projection::Browse(_))) {
                 hash.update(b"browse-v1");
                 hash.update(b"columns\0");
                 for pos in super::set_bit_positions(mask) {

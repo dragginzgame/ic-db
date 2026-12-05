@@ -27,19 +27,12 @@ impl ResolvedField {
         if path.len() > 64 + 1 + 64 {
             return Err(Error::InvalidQuery);
         }
-        if path.contains('.') {
-            return Self::resolve_member(entity, path).ok_or(Error::InvalidQuery);
+        if let Some(position) = entity.field_position(path) {
+            return Ok(Self::direct(position));
         }
-        entity
-            .field_position(path)
-            .map(Self::direct)
-            .ok_or(Error::InvalidQuery)
-    }
+        let (position, member) = entity.record_member(path).ok_or(Error::InvalidQuery)?;
 
-    pub fn resolve_member(entity: &crate::EntitySchema, path: &str) -> Option<Self> {
-        let (position, member) = entity.record_member(path)?;
-
-        Some(Self {
+        Ok(Self {
             position,
             member: Some(member),
         })

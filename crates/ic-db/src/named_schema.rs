@@ -277,18 +277,16 @@ impl TypeGraph {
                     value,
                     max_items,
                 } => {
-                    if *max_items > MAX_COLLECTION_ITEMS as u32 {
+                    if *max_items > MAX_COLLECTION_ITEMS as u32 || !crate::key::supports(*key) {
                         return Err(Error::InvalidSchema);
                     }
-                    Self::validate_ordered(*key)?;
                     pending.push(*key);
                     pending.push(value.value);
                 }
                 TypeBody::Set { item, max_items } => {
-                    if *max_items > MAX_COLLECTION_ITEMS as u32 {
+                    if *max_items > MAX_COLLECTION_ITEMS as u32 || !crate::key::supports(*item) {
                         return Err(Error::InvalidSchema);
                     }
-                    Self::validate_ordered(*item)?;
                     pending.push(*item);
                 }
                 TypeBody::Record(fields) => {
@@ -311,18 +309,6 @@ impl TypeGraph {
                 }
             }
         }
-        Ok(())
-    }
-
-    fn validate_ordered(value: FieldType) -> Result<(), Error> {
-        match crate::key::operand_type(value) {
-            FieldType::List { .. } => return Err(Error::InvalidSchema),
-            FieldType::Named(link) if unit_enum_len((link.definition)()).is_none() => {
-                return Err(Error::InvalidSchema);
-            }
-            _ => {}
-        }
-
         Ok(())
     }
 

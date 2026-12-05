@@ -1,3 +1,4 @@
+import { formatTimestamp } from "./timestamp";
 import { Pager } from "./components/Pager";
 import { useCursorHistory } from "./useCursorHistory";
 import { useRead } from "./useRead";
@@ -17,10 +18,7 @@ import { RelatedRecords, type Relation } from "./components/RelatedRecords";
 // Fixture pages carry exact millisecond counts as decimal strings.
 function displayCell(value: string, type?: string) {
   if (type === "Timestamp" && /^-?\d+$/.test(value)) {
-    const instant = new Date(Number(value));
-    return Number.isNaN(instant.getTime())
-      ? `${value} ms since Unix epoch`
-      : instant.toISOString();
+    return formatTimestamp(value);
   }
   if (type === "Duration" && /^\d+$/.test(value)) {
     return value.endsWith("000") ? `${value.slice(0, -3)} s` : `${value} ms`;

@@ -247,6 +247,14 @@ pub struct EntitySchema {
     pub indexes: &'static [IndexSchema],
 }
 
+fn valid_key_fields(fields: &[&str]) -> bool {
+    (1..=4).contains(&fields.len())
+        && fields
+            .iter()
+            .enumerate()
+            .all(|(i, name)| !fields[..i].contains(name))
+}
+
 impl EntitySchema {
     fn encode_indexes(&self, bytes: &mut Vec<u8>) -> Result<(), Error> {
         bytes.extend((self.indexes.len() as u32).to_le_bytes());
@@ -254,12 +262,10 @@ impl EntitySchema {
         for index in self.indexes {
             if index.id != handle(index.name)
                 || !index_ids.insert(index.id)
-                || index.fields.is_empty()
-                || index.fields.len() > 4
+                || !valid_key_fields(index.fields)
             {
                 return Err(Error::InvalidSchema);
             }
-            let mut fields = BTreeSet::new();
             let mut has_optional = false;
             name(bytes, index.name)?;
             bytes.push(
@@ -285,9 +291,6 @@ impl EntitySchema {
             }
             bytes.extend((index.fields.len() as u32).to_le_bytes());
             for field in index.fields {
-                if !fields.insert(field) {
-                    return Err(Error::InvalidSchema);
-                }
                 if let Some(declared) = self.field_by_name(field) {
                     has_optional |= declared.optional;
                     if !key::supports(declared.value) {
@@ -524,10 +527,7 @@ impl EntitySchema {
                 optional: false,
             }; 4];
             for (slot, name) in components.iter_mut().zip(index.fields) {
-                let field = match self.field_position(name) {
-                    Some(position) => ResolvedField::direct(position),
-                    None => ResolvedField::resolve_member(self, name).ok_or(Error::Corrupt)?,
-                };
+                let field = ResolvedField::resolve(self, name).map_err(|_| Error::Corrupt)?;
                 slot.value = field.read(self, bytes, keys, spans)?;
                 slot.optional = field.optional(self);
                 if slot.value == IndexValue::Absent && !slot.optional {
@@ -770,12 +770,7 @@ impl Schema {
                 || !(1..=crate::codec::MAX_ROW_BYTES).contains(&entity.max_row_bytes)
                 || entity.fields.len() > MAX_FIELDS
                 || entity.indexes.len() > 8
-                || !(1..=4).contains(&entity.primary_key.len())
-                || entity
-                    .primary_key
-                    .iter()
-                    .enumerate()
-                    .any(|(i, name)| entity.primary_key[..i].contains(name))
+                || !valid_key_fields(entity.primary_key)
                 || entity.primary_key.iter().any(|name| {
                     !entity.field_by_name(name).is_some_and(|f| {
                         !f.optional
@@ -875,14 +870,7 @@ impl Schema {
     pub fn describe(&self, selected: Option<&str>) -> Result<SchemaDescription<'_>, Error> {
         let (entities, types) = if let Some(name) = selected {
             let position = self.entity_position(name).ok_or(Error::UnknownEntity)?;
-            let entity = self.entities()[position];
-            let mut reachable = TypeGraph::default();
-            for field in entity.fields {
-                reachable.include(field.value)?;
-            }
-            if !self.metadata.types.contains(&reachable) {
-                return Err(Error::InvalidSchema);
-            }
+            let reachable = self.reachable_types(self.entities()[position])?;
             (
                 &self.entities()[position..=position],
                 reachable.definitions().collect(),
@@ -938,17 +926,20 @@ impl Schema {
         {
             return Err(Error::UnknownEntity);
         }
-        let mut proposed_types = TypeGraph::default();
-        for field in proposed.fields {
-            proposed_types
-                .include(field.value)
-                .map_err(|_| Error::UnknownEntity)?;
-        }
-        if !self.metadata.types.contains(&proposed_types) {
-            return Err(Error::UnknownEntity);
-        }
-
+        self.reachable_types(proposed)
+            .map_err(|_| Error::UnknownEntity)?;
         Ok(current)
+    }
+
+    fn reachable_types(&self, entity: &EntitySchema) -> Result<TypeGraph, Error> {
+        let mut reachable = TypeGraph::default();
+        for field in entity.fields {
+            reachable.include(field.value)?;
+        }
+        if !self.metadata.types.contains(&reachable) {
+            return Err(Error::InvalidSchema);
+        }
+        Ok(reachable)
     }
 }
 

@@ -14,12 +14,12 @@ pub(super) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
     let visibility = item.vis;
     let attrs = crate::schema_attrs(&item.attrs)?;
 
-    let codec = wrapped::value_impl(
+    let codec = super::value_impl(
         &ident,
         &name,
         &quote!(::ic_db::TypeBody::Set { item: #description, max_items: #max }),
         &quote!(writer.set(&self.0, #max, |writer, value| { #write; Ok(()) })?),
-        &quote!(reader.set(#max, |reader| #read)),
+        &quote!(reader.set(#max, |reader| #read).map(Self)),
     );
 
     Ok(quote! {

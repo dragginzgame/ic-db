@@ -16,19 +16,6 @@ pub struct GroupPage<T> {
     pub next: Option<GroupCursor>,
 }
 
-impl<T> GroupPage<T> {
-    fn try_map<U>(self, decode: impl FnMut(T) -> Result<U, Error>) -> Result<GroupPage<U>, Error> {
-        Ok(GroupPage {
-            rows: self
-                .rows
-                .into_iter()
-                .map(decode)
-                .collect::<Result<_, _>>()?,
-            next: self.next,
-        })
-    }
-}
-
 /// Logical position in one completed retained job, not an authorization token.
 /// Positions are revalidated against the selected result; caller edits can skip
 /// rows intentionally but cannot change the result or advance input progress.
@@ -105,76 +92,96 @@ pub(super) fn group_page<T>(
     decode: fn(&[u8], Completed) -> Result<T, Error>,
 ) -> Result<(GroupPage<T>, usize), Error> {
     if groups.initial.is_none() {
-        let (selected, used) = select_keys(&groups, bytes, page, handle)?;
-        return Ok((selected.try_map(|key| decode(key, Completed::Key))?, used));
+        let keys = groups.rows.values().map(|(key, _)| key.as_slice());
+        let decode_key = |key: &[u8]| decode(key, Completed::Key);
+        return match groups.selection.order {
+            GroupOrder::FirstOccurrence => {
+                let ordered = groups.first_occurrences()?;
+                select_keys(ordered.iter().copied(), bytes, page, handle, decode_key)
+            }
+            GroupOrder::KeyDescending => select_keys(keys.rev(), bytes, page, handle, decode_key),
+            _ => select_keys(keys, bytes, page, handle, decode_key),
+        };
     }
     // Finalize every measure before selection; even an excluded overflow must refuse.
     let rows = groups.into_output(limit)?;
-    let (selected, used) = select(
-        rows.into_iter(),
-        |(key, value)| key.len() + value.encoded_len(),
-        bytes,
-        page,
-        handle,
-    )?;
-    Ok((selected.try_map(|(key, value)| decode(&key, value))?, used))
+    let sizes = rows
+        .iter()
+        .map(|(key, value)| key.len() + value.encoded_len());
+    let window = select(sizes, bytes, page, handle)?;
+    window.decode(rows.into_iter(), |(key, value)| decode(&key, value))
 }
 
-fn select_keys<'a>(
-    groups: &'a Groups,
+fn select_keys<'a, T>(
+    keys: impl ExactSizeIterator<Item = &'a [u8]> + Clone,
     bytes: usize,
     page: Option<PageRequest<'_>>,
     handle: &JobHandle,
-) -> Result<(GroupPage<&'a [u8]>, usize), Error> {
-    let select = |keys: &mut dyn ExactSizeIterator<Item = &'a [u8]>| {
-        select(keys, |key| key.len(), bytes, page, handle)
-    };
-    let mut keys = groups.rows.values().map(|(key, _)| key.as_slice());
-    match groups.selection.order {
-        GroupOrder::FirstOccurrence => select(&mut groups.first_occurrences()?.into_iter()),
-        GroupOrder::KeyDescending => select(&mut keys.rev()),
-        _ => select(&mut keys),
+    decode: impl FnMut(&'a [u8]) -> Result<T, Error>,
+) -> Result<(GroupPage<T>, usize), Error> {
+    let window = select(keys.clone().map(<[u8]>::len), bytes, page, handle)?;
+    window.decode(keys, decode)
+}
+
+struct PageWindow {
+    range: std::ops::Range<usize>,
+    next: Option<GroupCursor>,
+    used: usize,
+}
+
+impl PageWindow {
+    fn decode<R, T>(
+        self,
+        rows: impl Iterator<Item = R>,
+        decode: impl FnMut(R) -> Result<T, Error>,
+    ) -> Result<(GroupPage<T>, usize), Error> {
+        let rows = rows
+            .skip(self.range.start)
+            .take(self.range.len())
+            .map(decode)
+            .collect::<Result<_, _>>()?;
+        Ok((
+            GroupPage {
+                rows,
+                next: self.next,
+            },
+            self.used,
+        ))
     }
 }
 
-fn select<T>(
-    rows: impl ExactSizeIterator<Item = T>,
-    size: impl Fn(&T) -> usize,
+// Admit the entire page's byte budget before invoking any caller-supplied value decoder.
+fn select(
+    sizes: impl ExactSizeIterator<Item = usize>,
     bytes: usize,
     page: Option<PageRequest<'_>>,
     handle: &JobHandle,
-) -> Result<(GroupPage<T>, usize), Error> {
+) -> Result<PageWindow, Error> {
     let start = page
         .and_then(|page| page.after)
         .map_or(0, |cursor| usize::from(cursor.position));
-    let total = rows.len();
+    let total = sizes.len();
     if start > total {
         return Err(Error::InvalidCursor);
     }
     let capacity = page.map_or(total, |page| page.size);
-    let mut selected = Vec::with_capacity(capacity.min(total - start));
+    let mut end = start;
     let mut used = 0;
-    for row in rows.skip(start).take(capacity) {
-        match admit_output(size(&row), bytes, &mut used) {
-            Ok(()) => selected.push(row),
+    for size in sizes.skip(start).take(capacity) {
+        match admit_output(size, bytes, &mut used) {
+            Ok(()) => end += 1,
             // The cursor stays before the uncharged row so the next page retries it.
-            Err(Error::Limit | Error::RowTooLarge) if page.is_some() && !selected.is_empty() => {
-                break;
-            }
+            Err(Error::Limit | Error::RowTooLarge) if page.is_some() && end > start => break,
             Err(error) => return Err(error),
         }
     }
-    let end = start + selected.len();
     let next = (end < total).then(|| GroupCursor {
         handle: handle.clone(),
         position: end as u8,
     });
-
-    Ok((
-        GroupPage {
-            rows: selected,
-            next,
-        },
+    Ok(PageWindow {
+        range: start..end,
+        next,
         used,
-    ))
+    })
 }

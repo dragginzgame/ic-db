@@ -1,5 +1,12 @@
 # IC DB Explorer changelog
 
+## [0.7.10] - Unreleased
+
+### 🔄 Changed
+
+- The data browser resolves displayed fields and compound reference paths once per page.
+- The records view and data browser share millisecond timestamp formatting, including the fallback for dates outside the browser’s supported range.
+
 ## [0.7.9] - 2026-12-05
 
 ### 🔄 Changed

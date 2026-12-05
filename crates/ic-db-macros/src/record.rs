@@ -49,36 +49,24 @@ pub(super) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
     let types = fields.iter().map(|field| field.value.rust_type());
     let descriptions: Vec<_> = fields.iter().map(Field::description).collect();
     let (writes, reads) = crate::field::codecs(fields.iter());
-    let writer = if fields.is_empty() {
-        quote!(_writer)
-    } else {
-        quote!(writer)
-    };
-    let reader = if fields.is_empty() {
-        quote!(_reader)
-    } else {
-        quote!(reader)
-    };
     let field_constants = super::field_constants(&fields, &item.ident)?;
     let ident = item.ident;
     let visibility = item.vis;
     let attrs = crate::schema_attrs(&item.attrs)?;
+
+    let codec = super::value_impl(
+        &ident,
+        &name,
+        &quote!(::ic_db::TypeBody::Record(&[#(#descriptions),*])),
+        &quote!({ #(#writes)* }),
+        &quote!(Ok(Self { #(#ids: (#reads)?,)* })),
+    );
 
     Ok(quote! {
         #attrs
         #[derive(Clone, Debug, PartialEq, Eq)]
         #visibility struct #ident { #(#[doc="Authored stored field."] pub #ids: #types,)* }
         impl #ident { #(#field_constants)* }
-        impl ::ic_db::Value for #ident {
-            const NAME: &'static str = #name;
-            fn definition() -> &'static ::ic_db::TypeSchema {
-                static DEFINITION: ::ic_db::TypeSchema = ::ic_db::TypeSchema {name:#name, body: ::ic_db::TypeBody::Record(&[#(#descriptions),*])};
-                &DEFINITION
-            }
-
-            fn encode_into(&self, #writer:&mut ::ic_db::__private::Encoder) -> Result<(),::ic_db::Error> { #(#writes)* Ok(()) }
-
-            fn decode_from(#reader:&mut ::ic_db::__private::Decoder<'_>) -> Result<Self,::ic_db::Error> { Ok(Self { #(#ids: (#reads)?,)* }) }
-        }
+        #codec
     })
 }

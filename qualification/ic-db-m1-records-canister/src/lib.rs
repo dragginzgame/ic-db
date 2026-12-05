@@ -183,7 +183,7 @@ fn inspect((): ()) -> Status {
     let host = runtime();
     let db = open(&host);
 
-    status(&db)
+    status::<Entry>(&db)
 }
 
 // schema
@@ -206,7 +206,7 @@ fn inspect((): ()) -> Status {
 fn schema(selected: Option<String>) -> SchemaResponse {
     let host = runtime();
     let db = open(&host);
-    describe(&db, selected.as_deref(), status(&db))
+    describe(&db, selected.as_deref(), status::<Entry>(&db))
 }
 
 fn describe(db: &Database, selected: Option<&str>, status: Status) -> SchemaResponse {
@@ -2508,11 +2508,11 @@ fn open(host: &MemoryRuntime<Backing>) -> Database {
     .unwrap()
 }
 
-fn status(db: &Database) -> Status {
+fn status<E: Entity>(db: &Database) -> Status {
     Status {
         schema: db.schema().fingerprint(),
         incarnation: db.incarnation(),
-        revision: db.revision::<Entry>().unwrap(),
+        revision: db.revision::<E>().unwrap(),
         pages: ic_storage::Memory::size(&DefaultMemoryImpl::default()),
     }
 }

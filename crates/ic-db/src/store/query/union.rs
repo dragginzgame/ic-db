@@ -38,7 +38,10 @@ pub(super) fn prefixes(
     let clause = plan.clauses().find(|c| c.len() >= 2)?;
     let mut prefixes = Vec::<Prefix>::new();
     for term in clause {
-        let TermOperand::Literal { value, .. } = term.operand else {
+        let TermOperand::Literal {
+            bytes: component, ..
+        } = &term.operand
+        else {
             return None;
         };
         if term.comparison != Comparison::Eq || term.field.member.is_some() {
@@ -50,7 +53,7 @@ pub(super) fn prefixes(
             .iter()
             .find(|idx| !idx.unique && idx.covers_all_rows() && idx.fields == [field.name])?;
         let mut bytes = super::super::index_prefix(entity.id, index.id);
-        value.append_component(field.optional, &mut bytes);
+        bytes.extend_from_slice(component);
         if bytes.len() + max_owner_bytes > crate::MAX_INDEX_KEY_BYTES {
             return None;
         }

@@ -425,6 +425,18 @@ fn count(request: CountRequest, time_ns: u64) -> Result<CountReply, Error> {
     }
 }
 
+fn count_outcome<T>(
+    outcome: JobOutcome<T>,
+    complete: impl FnOnce(T) -> CountOutcome,
+) -> CountOutcome {
+    match outcome {
+        JobOutcome::Running => CountOutcome::Running,
+        JobOutcome::Complete(value) => complete(value),
+        JobOutcome::Invalidated => CountOutcome::Invalidated,
+        JobOutcome::Expired => CountOutcome::Expired,
+    }
+}
+
 fn run_count<E: Entity>(
     query: crate::handles::Query<'_, E>,
     jobs: &mut AggregateJobs,
@@ -452,12 +464,7 @@ fn run_count<E: Entity>(
                 .retained()
                 .count()
                 .resume(jobs, &handle, sequence, now)?;
-            let outcome = match step.outcome {
-                JobOutcome::Running => CountOutcome::Running,
-                JobOutcome::Complete(value) => CountOutcome::Complete(value),
-                JobOutcome::Invalidated => CountOutcome::Invalidated,
-                JobOutcome::Expired => CountOutcome::Expired,
-            };
+            let outcome = count_outcome(step.outcome, CountOutcome::Complete);
 
             Ok(CountReply::Advanced(step.sequence, outcome))
         }
@@ -468,17 +475,14 @@ fn run_count<E: Entity>(
                 .retained()
                 .group_count::<ParentKey>()
                 .resume(jobs, &handle, sequence, now)?;
-            let outcome = match step.outcome {
-                JobOutcome::Running => CountOutcome::Running,
-                JobOutcome::Complete(page) => CountOutcome::Groups(
+            let outcome = count_outcome(step.outcome, |page| {
+                CountOutcome::Groups(
                     page.rows
                         .into_iter()
                         .map(|r| (r.key.parent, r.count))
                         .collect(),
-                ),
-                JobOutcome::Invalidated => CountOutcome::Invalidated,
-                JobOutcome::Expired => CountOutcome::Expired,
-            };
+                )
+            });
             Ok(CountReply::GroupAdvanced(
                 step.sequence,
                 step.examined,

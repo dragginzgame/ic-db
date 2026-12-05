@@ -78,9 +78,9 @@ pub(super) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
         }
     }
     let encode = if unit_only {
-        quote!(writer.nat8(*self as u8))
+        quote!(writer.nat8(*self as u8)?)
     } else {
-        quote!({ match self {#(#writes,)*} Ok(()) })
+        quote!(match self {#(#writes,)*})
     };
     let copy = if unit_only {
         quote!(#[derive(Copy, PartialOrd, Ord)])
@@ -116,20 +116,18 @@ pub(super) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
     let visibility = item.vis;
     let attrs = crate::schema_attrs(&item.attrs)?;
 
+    let codec = super::value_impl(
+        &ident,
+        &name,
+        &quote!(::ic_db::TypeBody::Enum(&[#(#descriptions),*])),
+        &encode,
+        &quote!(match reader.nat8()? { #(#reads,)* _ => Err(::ic_db::Error::Corrupt) }),
+    );
+
     Ok(quote! {
         #attrs #copy #[derive(Clone,Debug,PartialEq,Eq)]
         #visibility enum #ident { #(#declarations,)* }
         #index_value
-        impl ::ic_db::Value for #ident {
-            const NAME: &'static str = #name;
-            fn definition() -> &'static ::ic_db::TypeSchema {
-                static DEFINITION: ::ic_db::TypeSchema = ::ic_db::TypeSchema {name:#name,body: ::ic_db::TypeBody::Enum(&[#(#descriptions),*])};
-                &DEFINITION
-            }
-
-            fn encode_into(&self,writer:&mut ::ic_db::__private::Encoder) -> Result<(),::ic_db::Error> { #encode }
-
-            fn decode_from(reader:&mut ::ic_db::__private::Decoder<'_>) -> Result<Self,::ic_db::Error> { match reader.nat8()? {#(#reads,)* _=>Err(::ic_db::Error::Corrupt)} }
-        }
+        #codec
     })
 }

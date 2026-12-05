@@ -2,7 +2,6 @@
 
 use super::{Field, Index, Tokens, field, unique};
 use quote::quote;
-use std::collections::BTreeSet;
 use syn::{Ident, ItemStruct};
 
 pub(super) fn resolve_references(
@@ -146,11 +145,7 @@ pub(super) fn resolve(
     } else {
         let invalid_components =
             || fail("index requires 1..4 distinct supported scalar or unit-enum fields");
-        let unique_fields: BTreeSet<_> = index.fields.iter().collect();
-        if index.fields.is_empty()
-            || index.fields.len() > 4
-            || unique_fields.len() != index.fields.len()
-        {
+        if !super::valid_key_fields(names) {
             return Err(invalid_components());
         }
         let components = index

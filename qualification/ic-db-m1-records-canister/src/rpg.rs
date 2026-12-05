@@ -3,7 +3,7 @@ use crate::{Backing, Database, MemoryRuntime, StableKey, console, runtime, trans
 use ic_db::{Batch, Store};
 use ic_db_cli::fixture_codec::method;
 use rpg_schema::{Character, Grid, RpgStore, Visit};
-use transport::{ConsolePage, SchemaResponse, Status};
+use transport::{ConsolePage, SchemaResponse};
 
 pub(super) const KEY: &str = RpgStore::KEY;
 
@@ -64,13 +64,7 @@ pub(super) fn open() -> Database {
 )]
 fn rpg_schema((): ()) -> SchemaResponse {
     let db = open();
-    let status = Status {
-        schema: db.schema().fingerprint(),
-        incarnation: db.incarnation(),
-        revision: db.revision::<Character>().unwrap(),
-        pages: ic_storage::Memory::size(&ic_storage::DefaultMemoryImpl::default()),
-    };
-    crate::describe(&db, None, status)
+    crate::describe(&db, None, crate::status::<Character>(&db))
 }
 
 // rpg_browse
@@ -90,7 +84,9 @@ fn rpg_browse(
     let db = open();
     let cursor = crate::queries::decode_cursor(after.as_deref()).map_err(console::message)?;
     macro_rules! page {
-        ($entity:ident, $row:ident, $($column:ident => $value:expr),+ $(,)?) => {{
+        (@cell $row:ident, $column:ident) => { $row.$column.to_string() };
+        (@cell $row:ident, $column:ident => $value:expr) => { $value };
+        ($entity:ident, $row:ident, $($column:ident $(=> $value:expr)?),+ $(,)?) => {{
             let mut query = db.query::<$entity>().limit(12).work_limit(64).after(cursor.as_ref());
             if let Some((field, value)) = &filter {
                 query = if field == "id" {
@@ -101,58 +97,39 @@ fn rpg_browse(
                 };
             }
             let page = query.fetch().map_err(console::message)?;
-            Ok(console::display(page, &[$(stringify!($column)),+], |$row| vec![$($value),+]))
+            Ok(console::display(page, &[$(stringify!($column)),+], |$row| vec![$(page!(@cell $row, $column $(=> $value)?)),+]))
         }};
     }
     let field = filter.as_ref().map(|(name, _)| name.as_str());
     match (entity.as_str(), field) {
         ("Character", None | Some("id" | "name" | "class_name")) => page!(Character, r,
-            name => r.name.to_string(),
-            class_name => r.class_name.to_string(),
-            level => r.level.to_string(),
-            id => r.id.to_string(),
-            description => r.description.to_string(),
-            background => r.background.to_string(),
-            homeland => r.homeland.to_string(),
-            experience => r.experience.to_string(),
-            renown => r.renown.to_string(),
-            strength => r.strength.to_string(),
-            dexterity => r.dexterity.to_string(),
-            constitution => r.constitution.to_string(),
-            intelligence => r.intelligence.to_string(),
-            wisdom => r.wisdom.to_string(),
-            charisma => r.charisma.to_string(),
-            hit_points => r.hit_points.to_string(),
-            armor_class => r.armor_class.to_string(),
-            spell_slots => r.spell_slots.to_string(),
-            initiative_bonus => r.initiative_bonus.to_string(),
-            gold_pieces => r.gold_pieces.to_string(),
-            critical_chance => r.critical_chance.to_string(),
-            dodge_chance => r.dodge_chance.to_string(),
-            is_npc => r.is_npc.to_string(),
+            name, class_name, level, id, description, background, homeland, experience, renown,
+            strength, dexterity, constitution, intelligence, wisdom, charisma, hit_points,
+            armor_class, spell_slots, initiative_bonus, gold_pieces, critical_chance, dodge_chance, is_npc,
             guild_rank => r.guild_rank.unwrap_or_else(|| "—".into()),
             mentor => format!("{} · level {} · {}", r.mentor.name, r.mentor.level, r.mentor.pid),
             resistances => r.resistances.join(", "),
             inventory_weights => format!("{:?}", r.inventory_weights),
             portrait => console::hex(&r.portrait),
-            last_rest_at => r.last_rest_at.to_string(),
+            last_rest_at,
             respawn_cooldown => r.respawn_cooldown.as_millis().to_string(),
-            created_at => r.created_at.to_string(),
-            updated_at => r.updated_at.to_string(),
+            created_at, updated_at,
         ),
-        ("Grid", None | Some("id" | "terrain")) => page!(Grid, r,
-            id => r.id.to_string(),
-            x => r.x.to_string(),
-            y => r.y.to_string(),
-            terrain => r.terrain.to_string(),
-            elevation => r.elevation.to_string(),
-            danger_level => r.danger_level.to_string(),
-            discovered => r.discovered.to_string(),
-            created_at => r.created_at.to_string(),
-            updated_at => r.updated_at.to_string(),
+        ("Grid", None | Some("id" | "terrain")) => page!(
+            Grid,
+            r,
+            id,
+            x,
+            y,
+            terrain,
+            elevation,
+            danger_level,
+            discovered,
+            created_at,
+            updated_at,
         ),
         ("Visit", None | Some("id")) => {
-            page!(Visit, r, id => r.id.to_string(), grid_id => r.grid_id.to_string())
+            page!(Visit, r, id, grid_id)
         }
         ("Character" | "Grid" | "Visit", _) => Err("Unsupported RPG filter field".into()),
         _ => Err(format!("Unknown RPG entity {entity}")),

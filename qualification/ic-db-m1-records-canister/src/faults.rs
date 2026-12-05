@@ -82,7 +82,7 @@ fn fault_status((): ()) -> ([u8; 32], [u8; 16], u64, u64, u64, u64) {
         incarnation: identity,
         revision,
         pages,
-    } = super::status(&db);
+    } = super::status::<Entry>(&db);
 
     (
         schema,

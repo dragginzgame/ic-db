@@ -72,12 +72,12 @@ pub(super) fn list(args: TokenStream, item: TokenStream) -> syn::Result<TokenStr
     let ty = field.rust_type();
     let desc = field.type_description();
     let (write, read) = field.codec(&quote!(&self.0));
-    let codec = value_impl(
+    let codec = super::value_impl(
         &ident,
         &name,
         &quote!(::ic_db::TypeBody::Wrapped(#desc)),
         &write,
-        &read,
+        &quote!((#read).map(Self)),
     );
 
     Ok(quote! {
@@ -215,7 +215,7 @@ pub(super) fn newtype(args: TokenStream, item: TokenStream) -> syn::Result<Token
             }
         }
     });
-    let codec = value_impl(&ident, &name, &body, &write, &read);
+    let codec = super::value_impl(&ident, &name, &body, &write, &quote!((#read).map(Self)));
 
     Ok(quote! {
         #attrs
@@ -231,28 +231,6 @@ pub(super) fn newtype(args: TokenStream, item: TokenStream) -> syn::Result<Token
 
         #owned_operand
     })
-}
-
-pub(super) fn value_impl(
-    ident: &syn::Ident,
-    name: &str,
-    body: &TokenStream,
-    write: &TokenStream,
-    read: &TokenStream,
-) -> TokenStream {
-    quote! {
-        impl ::ic_db::Value for #ident {
-            const NAME: &'static str = #name;
-            fn definition() -> &'static ::ic_db::TypeSchema {
-                static DEFINITION: ::ic_db::TypeSchema = ::ic_db::TypeSchema {name:#name, body: #body};
-                &DEFINITION
-            }
-
-            fn encode_into(&self, writer: &mut ::ic_db::__private::Encoder) -> Result<(), ::ic_db::Error> { #write; Ok(()) }
-
-            fn decode_from(reader: &mut ::ic_db::__private::Decoder<'_>) -> Result<Self, ::ic_db::Error> { (#read).map(Self) }
-        }
-    }
 }
 
 // An explicit Serde conversion owns the representation in place of the default.

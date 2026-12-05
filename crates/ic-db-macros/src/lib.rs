@@ -451,6 +451,28 @@ fn declaration(item: Tokens, kind: &str) -> syn::Result<ItemStruct> {
     Ok(item)
 }
 
+fn value_impl(
+    ident: &syn::Ident,
+    name: &str,
+    body: &Tokens,
+    write: &Tokens,
+    read: &Tokens,
+) -> Tokens {
+    quote! {
+        impl ::ic_db::Value for #ident {
+            const NAME: &'static str = #name;
+            fn definition() -> &'static ::ic_db::TypeSchema {
+                static DEFINITION: ::ic_db::TypeSchema = ::ic_db::TypeSchema {name:#name, body: #body};
+                &DEFINITION
+            }
+
+            fn encode_into(&self, writer: &mut ::ic_db::__private::Encoder) -> Result<(), ::ic_db::Error> { #write; Ok(()) }
+
+            fn decode_from(reader: &mut ::ic_db::__private::Decoder<'_>) -> Result<Self, ::ic_db::Error> { #read }
+        }
+    }
+}
+
 fn field_constants(fields: &[Field], owner: &syn::Ident) -> syn::Result<Vec<Tokens>> {
     let mut constant_names = BTreeSet::new();
     let mut field_constants = Vec::with_capacity(fields.len());
@@ -569,17 +591,18 @@ struct PrimaryKeyTokens {
 
 fn primary_key_tokens(
     item: &ItemStruct,
-    primary: &[String],
-    authored: &[Field],
+    primary: &[&Field],
     auto_increment: bool,
 ) -> syn::Result<PrimaryKeyTokens> {
     let fail = |message| syn::Error::new_spanned(&item.ident, message);
     let mut scalar_key = quote!(None);
     let mut components = Vec::new();
-    for component in primary {
-        let field = authored.iter()
-            .find(|field| &field.name == component && field.value.required_key(primary.len() > 1))
-            .ok_or_else(|| fail("primary keys require supported, required scalar fields; compound keys also accept unit enums and Timestamp"))?;
+    for field in primary {
+        if !field.value.required_key(primary.len() > 1) {
+            return Err(fail(
+                "primary keys require supported, required scalar fields; compound keys also accept unit enums and Timestamp",
+            ));
+        }
         if field.default.is_some() || field.managed.is_some() {
             return Err(fail(
                 "primary key components must be supplied and cannot have an insert default or managed timestamp",
@@ -594,6 +617,7 @@ fn primary_key_tokens(
             ));
         }
         if primary.len() == 1 {
+            let component = &field.name;
             let kind = field.value.type_description();
             scalar_key = quote!(Some((#component, #kind)));
         }
@@ -656,6 +680,14 @@ fn primary_key_tokens(
     })
 }
 
+fn valid_key_fields(fields: &[String]) -> bool {
+    (1..=4).contains(&fields.len())
+        && fields
+            .iter()
+            .enumerate()
+            .all(|(i, name)| !fields[..i].contains(name))
+}
+
 fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     let item = declaration(item, "entity")?;
     let EntityDeclaration {
@@ -670,32 +702,30 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     let fail = |message| syn::Error::new_spanned(&item.ident, message);
     let mut canonical: Vec<_> = (0..authored.len()).collect();
     canonical.sort_unstable_by_key(|&position| &authored[position].name);
+    let invalid_fields =
+        || fail("invalid, duplicate or excessive fields/primary key (1..32 fields)");
     if canonical
         .array_windows()
         .any(|&[a, b]| authored[a].name == authored[b].name)
         || authored.is_empty()
         || authored.len() > 32
-        || !(1..=4).contains(&primary.len())
-        || primary
-            .iter()
-            .any(|key| !authored.iter().any(|field| field.name == *key))
-        || primary
-            .iter()
-            .enumerate()
-            .any(|(i, name)| primary[..i].contains(name))
+        || !valid_key_fields(&primary)
         || authored.iter().any(|field| field.name.len() > 64)
     {
-        return Err(fail(
-            "invalid, duplicate or excessive fields/primary key (1..32 fields)",
-        ));
+        return Err(invalid_fields());
     }
+    let key_fields = primary
+        .iter()
+        .map(|key| authored.iter().find(|field| field.name == *key))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(invalid_fields)?;
     let field_constants = field_constants(&authored, &item.ident)?;
     let PrimaryKeyTokens {
         key_type,
         key_expr,
         key_declaration,
         scalar_key,
-    } = primary_key_tokens(&item, &primary, &authored, auto_increment)?;
+    } = primary_key_tokens(&item, &key_fields, auto_increment)?;
     indexes.sort_by(|left, right| left.name.cmp(&right.name));
     if indexes.len() > 8
         || indexes.windows(2).any(|pair| pair[0].name == pair[1].name)

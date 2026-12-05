@@ -1,3 +1,4 @@
+import { formatTimestamp } from "../timestamp";
 import { Pager } from "./Pager";
 import { useCursorHistory } from "../useCursorHistory";
 import { useRead } from "../useRead";
@@ -10,11 +11,7 @@ function display(cell: BrowseCell, type?: string): string {
   if (cell === "Absent") return "—";
   if (cell === "Truncated") return "Truncated";
   if ("Scalar" in cell) {
-    if (type === "Timestamp") {
-      const date = new Date(Number(cell.Scalar));
-      if (!Number.isNaN(date.getTime())) return date.toISOString();
-      return cell.Scalar + " ms since Unix epoch";
-    }
+    if (type === "Timestamp") return formatTimestamp(cell.Scalar);
     if (type === "Duration") return cell.Scalar + " ms";
     return cell.Scalar;
   }
@@ -86,7 +83,16 @@ export function BrowseData({
       throw Error(
         "The store schema has changed. Refresh its catalog before browsing.",
       );
-    return result;
+    const fields = result.columns.map((name) => entity.fields.find((field) => field.name === name));
+    const compounds = entity.indexes.flatMap(({ reference, fields }) => {
+      if (!reference) return [];
+      const components = fields.map((path) => {
+        const [column, ...members] = path.split(".");
+        return { position: result.columns.indexOf(column), members };
+      });
+      return [{ target: reference, components }];
+    });
+    return { ...result, fields, compounds };
   }, [canister, store, entity, after, lookup, readPage, fingerprint]));
   function link(
     target: string,
@@ -105,7 +111,6 @@ export function BrowseData({
       </EntityLink>
     );
   }
-  const compounds = entity.indexes.filter((idx) => idx.reference);
   const nextCursor = page?.next;
   return (
     <section aria-label="Data">
@@ -130,17 +135,15 @@ export function BrowseData({
                 {page.columns.map((n) => (
                   <th key={n}>{n}</th>
                 ))}
-                {compounds.length > 0 && <th>References</th>}
+                {page.compounds.length > 0 && <th>References</th>}
               </tr>
             </thead>
             <tbody>
               {page.rows.map((row, i) => (
                 <tr key={i}>
                   {row.map((cell, j) => {
-                    const f = entity.fields.find(
-                        (f) => f.name === page.columns[j],
-                      ),
-                      ref = f?.reference;
+                    const field = page.fields[j];
+                    const ref = field?.reference;
                     function render(v: BrowseCell) {
                       const key = scalar(
                         member(v, ref?.member ? [ref.member] : []),
@@ -152,7 +155,7 @@ export function BrowseData({
                             ref.target_entity + " " + key,
                             ref.weak_store,
                           )
-                        : display(v, f?.type);
+                        : display(v, field?.type);
                     }
                     return (
                       <td key={j}>
@@ -167,20 +170,17 @@ export function BrowseData({
                       </td>
                     );
                   })}
-                  {compounds.length > 0 && (
+                  {page.compounds.length > 0 && (
                     <td>
-                      {compounds.map((idx) => {
-                        const parts = idx.fields.map((path) => {
-                          const [col, ...rest] = path.split(".");
-                          return scalar(
-                            member(row[page.columns.indexOf(col)], rest),
-                          );
-                        });
+                      {page.compounds.map(({ target, components }) => {
+                        const parts = components.map(({ position, members }) =>
+                          scalar(member(row[position], members)),
+                        );
                         return parts.every((v): v is string => v !== null)
                           ? link(
-                              idx.reference!,
+                              target,
                               parts,
-                              idx.reference! + " (" + parts.join(", ") + ")",
+                              target + " (" + parts.join(", ") + ")",
                             )
                           : null;
                       })}

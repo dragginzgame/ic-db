@@ -66,13 +66,9 @@ impl Registry {
             return Err(Error::EmptyModule);
         }
         let (canisters, stores) = self.ownership(&subtree)?;
-        let mut groups: Vec<_> = stores
-            .into_iter()
-            .map(|store| (store, Vec::new()))
-            .collect();
-        let mut members_by_store: BTreeMap<_, _> = groups
-            .iter_mut()
-            .map(|(store, members)| (store.path, members))
+        let mut members_by_store: BTreeMap<_, _> = stores
+            .iter()
+            .map(|store| (store.path, Vec::new()))
             .collect();
         for entity in &self.nodes {
             if let Some(path) = entity.path.strip_prefix(&subtree) {
@@ -85,7 +81,7 @@ impl Registry {
                 members.push((path, entity.schema));
             }
         }
-        if !owned && groups.len() != 1 {
+        if !owned && stores.len() != 1 {
             return Err(Error::Ownership(format!(
                 "{source} requires one local store; use the producer-owned build for multiple stores"
             )));
@@ -98,13 +94,14 @@ impl Registry {
                 error
             }
         };
-        if let Some((first, _)) = groups.first() {
+        if let Some(first) = stores.first() {
             self.prepare(source)
                 .map_err(|error| context(error, first.path))?;
         }
-        let schemas = groups
+        let schemas = stores
             .into_iter()
-            .map(|(store, mut members)| {
+            .map(|store| {
+                let mut members = members_by_store.remove(store.path).unwrap_or_default();
                 let schema = SelectedSchema::admit(source, &mut members)
                     .map_err(|error| context(error, store.path))?;
                 Ok((store, schema))

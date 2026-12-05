@@ -1268,8 +1268,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// Returns the same admission and storage errors as `fetch`. Returns `Limit`
     /// if the work budget ends before a match or exhaustion is established.
     pub fn first(self) -> Result<Option<E>, Error> {
-        self.terminal_page(RowGoal::First, Self::entity_page)
-            .map(|mut page| page.rows.pop())
+        self.terminal_row(RowGoal::First, Self::entity_page)
     }
 
     /// Return the only match, or `None` when the query is exhausted without one.
@@ -1279,7 +1278,15 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     /// Returns `MultipleMatches` on a second match and `Limit` if the page is
     /// incomplete before cardinality is known. Ordinary fetch errors apply.
     pub fn try_one(self) -> Result<Option<E>, Error> {
-        self.terminal_page(RowGoal::Only, Self::entity_page)
+        self.terminal_row(RowGoal::Only, Self::entity_page)
+    }
+
+    fn terminal_row<R>(
+        self,
+        goal: RowGoal,
+        fetch: impl FnOnce(Self) -> Result<QueryPage<R>, Error>,
+    ) -> Result<Option<R>, Error> {
+        self.terminal_page(goal, fetch)
             .map(|mut page| page.rows.pop())
     }
 
@@ -1333,7 +1340,7 @@ pub struct RetainedQuery<'a, E, M: Memory = ic_storage::DefaultMemoryImpl> {
 #[derive(Clone, Copy)]
 enum Projection<'a> {
     Keys,
-    Browse(u32),
+    Browse(browse::BrowseFields),
     Record(&'a TypeSchema),
     Columns(&'a [u8]),
 }
@@ -1343,7 +1350,7 @@ impl Projection<'_> {
         match self {
             Self::Keys => Ok(RowOutput::Keys),
             Self::Record(record) => admit_projection(entity, record).map(RowOutput::Projected),
-            Self::Browse(mask) => Ok(RowOutput::Browse(mask)),
+            Self::Browse(fields) => Ok(RowOutput::Browse(fields)),
             Self::Columns(columns) => {
                 let mut mask = 0;
                 for &column in columns {
@@ -1374,11 +1381,12 @@ fn admit_projection(entity: &EntitySchema, output: &TypeSchema) -> Result<u32, E
     let mut source = TypeGraph::default();
     let mut target = TypeGraph::default();
     let mut mask = 0;
+    let mut stored_fields = entity.fields.iter().enumerate();
     for field in *fields {
-        let position = entity
-            .field_position(field.name)
+        let (position, stored) = stored_fields
+            .by_ref()
+            .find(|(_, stored)| stored.name == field.name)
             .ok_or(Error::InvalidQuery)?;
-        let stored = &entity.fields[position];
         if stored.value != field.value || stored.optional != field.optional {
             return Err(Error::InvalidQuery);
         }
@@ -1732,14 +1740,15 @@ enum RowOutput {
     CountPage { covered: bool },
     Entity,
     Projected(u32),
-    Browse(u32),
+    Browse(browse::BrowseFields),
 }
 
 impl RowOutput {
     fn mask(self) -> Option<u32> {
         match self {
             Self::Entity | Self::Keys | Self::CountPage { .. } => None,
-            Self::Projected(mask) | Self::Browse(mask) => Some(mask),
+            Self::Projected(mask) => Some(mask),
+            Self::Browse(fields) => Some(fields.visible),
         }
     }
 
@@ -1748,7 +1757,6 @@ impl RowOutput {
         self,
         bytes: Vec<u8>,
         spans: &[FieldSpan],
-        entity: &EntitySchema,
         limit: usize,
         used: usize,
     ) -> Result<Option<Vec<u8>>, Error> {
@@ -1766,12 +1774,12 @@ impl RowOutput {
                 let size = projection_size(spans, mask);
                 fits(size)?.then(|| copy_projection(&bytes, spans, mask, size))
             }
-            Self::Browse(mask) => {
-                let (keep, size) = browse::fit_fields(mask, entity.primary_mask(), spans, limit)?;
+            Self::Browse(fields) => {
+                let (keep, size) = fields.fit_fields(spans, limit)?;
                 let size = size + 4;
                 fits(size)?.then(|| {
                     let mut row = copy_projection(&bytes, spans, keep, size);
-                    row.extend_from_slice(&(mask ^ keep).to_le_bytes());
+                    row.extend_from_slice(&(fields.visible ^ keep).to_le_bytes());
                     row
                 })
             }
@@ -1823,12 +1831,7 @@ impl<'a> Plan<'a> {
         &'p self,
         request: &'p Request<'r>,
     ) -> impl Iterator<Item = (&'p [Predicate<'r>], &'p [Term<'a>])> {
-        let mut predicates = request.predicates.as_slice();
-        self.clauses().map(move |terms| {
-            let (clause, rest) = predicates.split_at(terms.len());
-            predicates = rest;
-            (clause, terms)
-        })
+        request.clauses().zip(self.clauses())
     }
 
     fn path(&self) -> order::PathRef<'_> {
@@ -1910,7 +1913,10 @@ impl<'a> Plan<'a> {
             primary,
             selected_path: SelectedPath::Primary(prefix(super::ROW_TAG, entity.id, &[])),
             terms: Vec::new(),
-            selected: entity.primary_mask(),
+            selected: match projection {
+                Some(Projection::Browse(fields)) => fields.primary,
+                _ => entity.primary_mask(),
+            },
             span_fields: 0,
             binding: [0; 32],
             row_output: match projection {
@@ -2346,13 +2352,9 @@ fn execute_inner<M: Memory>(
                     } else {
                         bytes
                     };
-                    let Some(row) = plan.row_output.encode(
-                        bytes,
-                        &spans,
-                        entity,
-                        request.bytes,
-                        page.output_bytes,
-                    )?
+                    let Some(row) =
+                        plan.row_output
+                            .encode(bytes, &spans, request.bytes, page.output_bytes)?
                     else {
                         page.next = Some(plan.cursor(&stored_key, Resume::Retry));
                         return Ok(page);

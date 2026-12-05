@@ -27,25 +27,34 @@ impl<'a> From<Option<&'a QueryCursor>> for BrowseFrom<'a> {
     }
 }
 
-// Four bytes per row identify omitted fields in canonical schema positions.
-// Prioritize key fields, then keep whole values in canonical order.
-pub(super) fn fit_fields(
-    mask: u32,
-    primary: u32,
-    spans: &[FieldSpan],
-    budget: usize,
-) -> Result<(u32, usize), Error> {
-    let limit = budget.checked_sub(4).ok_or(Error::Limit)?;
-    let mut used = 0;
-    let mut keep = 0;
-    for i in super::set_bit_positions(primary).chain(super::set_bit_positions(mask & !primary)) {
-        let bytes = spans[i].len();
-        if bytes <= limit - used {
-            keep |= 1 << i;
-            used += bytes;
+#[derive(Clone, Copy)]
+pub(super) struct BrowseFields {
+    pub(super) visible: u32,
+    pub(super) primary: u32,
+}
+
+impl BrowseFields {
+    // Four bytes per row identify omitted fields in canonical schema positions.
+    // Prioritize key fields, then keep whole values in canonical order.
+    pub(super) fn fit_fields(
+        self,
+        spans: &[FieldSpan],
+        budget: usize,
+    ) -> Result<(u32, usize), Error> {
+        let limit = budget.checked_sub(4).ok_or(Error::Limit)?;
+        let mut used = 0;
+        let mut keep = 0;
+        for i in super::set_bit_positions(self.primary)
+            .chain(super::set_bit_positions(self.visible & !self.primary))
+        {
+            let bytes = spans[i].len();
+            if bytes <= limit - used {
+                keep |= 1 << i;
+                used += bytes;
+            }
         }
+        Ok((keep, used))
     }
-    Ok((keep, used))
 }
 
 /// One page of visible fields, in primary-key order.
@@ -198,9 +207,8 @@ impl<M: Memory> Database<M> {
                 columns.push(field);
             }
         }
-        if columns.len() != rule.fields.len()
-            || !entity.primary_key.iter().all(|k| rule.fields.contains(k))
-        {
+        let primary = entity.primary_mask();
+        if columns.len() != rule.fields.len() || mask & primary != primary {
             return Err(Error::InvalidQuery);
         }
         let from = from.into();
@@ -222,7 +230,10 @@ impl<M: Memory> Database<M> {
                 &request,
                 self.schema.fingerprint(),
                 self.incarnation,
-                Some(Projection::Browse(mask)),
+                Some(Projection::Browse(BrowseFields {
+                    visible: mask,
+                    primary,
+                })),
                 super::PlanOutput::Rows,
             )?;
             let bounds = match from {

@@ -1,5 +1,18 @@
 # IC DB changelog
 
+## [0.53.7] - Unreleased
+
+### 🔄 Changed
+
+- Schema builds resolve primary-key fields once and group declarations by their owning store. Set elements and map keys use the runtime’s ordered-key support check.
+- Indexed writes use the same direct and nested field lookup as queries.
+- Browse pages resolve primary-key fields once per page. Schema inspection and typed admission share named-type validation, and records and enums use the common value-codec generator.
+- Named projections match fields in a single pass. Merged OR scans reuse encoded filter values, and completed aggregate pages decode directly into their result vector.
+
+### 🛠️ Tooling
+
+- Qualification now uses ic-blob-storage and ic-blob-storage-wire 0.118.6. Canic and canic-macros 0.304.2 remain scheduled for the next mounted-host qualification refresh. The next host-tool refresh will evaluate ic-build 0.87.8 and the ic-testkit 0.111.1 launcher.
+
 ## [0.53.6] - 2026-12-05
 
 ### 🔄 Changed

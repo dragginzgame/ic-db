@@ -45,12 +45,12 @@ pub(super) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
     let visibility = item.vis;
     let attrs = crate::schema_attrs(&item.attrs)?;
 
-    let codec = super::wrapped::value_impl(
+    let codec = super::value_impl(
         &ident,
         &name,
         &quote!(::ic_db::TypeBody::Map { key: #kd, value: ::ic_db::ValueSchema { value: #vd, optional: #optional }, max_items: #max }),
         &quote!(writer.map(&self.0, #max, |writer, key, value| { #kw; #vw; Ok(()) })?),
-        &quote!(reader.map(#max, |reader| #kr, |reader| #vr)),
+        &quote!(reader.map(#max, |reader| #kr, |reader| #vr).map(Self)),
     );
 
     Ok(quote! {
