@@ -1003,9 +1003,9 @@ dependencies = [
 
 [[package]]
 name = "ic-blob-storage"
-version = "0.118.4"
+version = "0.118.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b95265a4f8a5404571a54abe9677733c75375c0644876fc47e12b3c0dfd49ffb"
+checksum = "de5ca85c6fce3b6a97fab52bd1d3dc89f1662cccd883cd9cbda448a18031d5e8"
 dependencies = [
  "ic-logging",
  "ic-metrics",
@@ -1018,9 +1018,9 @@ dependencies = [
 
 [[package]]
 name = "ic-blob-storage-wire"
-version = "0.118.4"
+version = "0.118.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fc739fcb97ee33098e038fd2496b8a8b3aed730cd8ab0cbe700814c2dedb607"
+checksum = "f3b09db9fca662a1f628c57cca118f8e9d44386492b3e7798cb23e0dc041562f"
 dependencies = [
  "ic-blob-storage",
  "ic-platform-types",

@@ -70,24 +70,12 @@ impl ResolvedField {
         values: &[IndexValue<'a>],
         spans: &[FieldSpan],
     ) -> Result<IndexValue<'a>, Error> {
-        self.with_value(entity, bytes, values, spans, |value, _| value)
-    }
-
-    #[inline(always)]
-    pub fn with_value<'a, R>(
-        &self,
-        entity: &crate::EntitySchema,
-        bytes: &'a [u8],
-        values: &[IndexValue<'a>],
-        spans: &[FieldSpan],
-        apply: impl FnOnce(IndexValue<'a>, bool) -> R,
-    ) -> Result<R, Error> {
-        let optional = entity.fields[self.position].optional;
-        if let Some(member) = self.member {
-            let value = member.read(spans[self.position].slice(bytes), optional)?;
-            Ok(apply(value, optional || member.field().optional))
-        } else {
-            Ok(apply(values[self.position], optional))
+        match self.member {
+            Some(member) => member.read(
+                spans[self.position].slice(bytes),
+                entity.fields[self.position].optional,
+            ),
+            None => Ok(values[self.position]),
         }
     }
 }

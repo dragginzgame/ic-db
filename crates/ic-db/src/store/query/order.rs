@@ -11,6 +11,37 @@ pub(super) struct IndexPath<'a> {
     pub fixed: usize,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct PathRef<'a> {
+    pub index: Option<&'a IndexSchema>,
+    pub prefix: &'a [u8],
+    pub fixed: usize,
+}
+
+impl<'a> PathRef<'a> {
+    pub fn fixed_index_fields(self) -> &'a [&'static str] {
+        self.index.map_or(&[], |index| &index.fields[..self.fixed])
+    }
+
+    pub fn primary(prefix: &'a [u8]) -> Self {
+        Self {
+            index: None,
+            prefix,
+            fixed: 0,
+        }
+    }
+}
+
+impl IndexPath<'_> {
+    pub fn as_ref(&self) -> PathRef<'_> {
+        PathRef {
+            index: Some(self.index),
+            prefix: &self.prefix,
+            fixed: self.fixed,
+        }
+    }
+}
+
 // Failure to encode a derived prefix disqualifies this candidate only. The
 // original predicates have already been admitted and remain on the plan.
 fn automatic_prefix<'a>(
@@ -36,6 +67,7 @@ fn automatic_prefix<'a>(
 #[derive(Clone, Copy)]
 pub(super) struct SortField {
     pub field: super::ResolvedField,
+    pub optional: bool,
     pub descending: bool,
 }
 
@@ -55,25 +87,15 @@ pub(super) fn primary_descending(order: Option<&[OrderTerm<'_>]>, entity: &Entit
 fn resolve_order(
     entity: &EntitySchema,
     order: Option<&[OrderTerm<'_>]>,
-) -> Result<[SortField; 4], Error> {
+) -> Result<[super::ResolvedField; 4], Error> {
     // Plan admission bounds the order to four fields. Indexed paths allocate no
     // additional sort metadata; materialize it only for the complete fallback.
-    let mut positions = [SortField {
-        field: super::ResolvedField::direct(0),
-        descending: false,
-    }; 4];
+    let mut positions = [super::ResolvedField::direct(0); 4];
     if let Some(order) = order {
         if order.is_empty() {
             return Err(Error::InvalidQuery);
         }
-        for (
-            i,
-            &OrderTerm {
-                field: name,
-                direction,
-            },
-        ) in order.iter().enumerate()
-        {
+        for (i, &OrderTerm { field: name, .. }) in order.iter().enumerate() {
             let field = super::ResolvedField::resolve(entity, name)?;
             if (field.member.is_none() && !key::supports(entity.fields[field.position].value))
                 || order[..i].iter().any(|term| term.field == name)
@@ -81,10 +103,7 @@ fn resolve_order(
             {
                 return Err(Error::InvalidQuery);
             }
-            positions[i] = SortField {
-                field,
-                descending: direction == SortDirection::Descending,
-            };
+            positions[i] = field;
         }
     }
     Ok(positions)
@@ -220,9 +239,13 @@ pub(super) fn select<'a>(
     // neither ordering nor tie-breaking bytes to the complete sort.
     let order = order.ok_or(Error::InvalidQuery)?;
     let mut varying = Vec::with_capacity(order.len() + 1);
-    for (i, &OrderTerm { field: name, .. }) in order.iter().enumerate() {
-        if fixed::value(entity, request, name).is_none() {
-            varying.push(positions[i]);
+    for (term, field) in order.iter().zip(positions) {
+        if fixed::value(entity, request, term.field).is_none() {
+            varying.push(SortField {
+                field,
+                optional: field.optional(entity),
+                descending: term.direction == SortDirection::Descending,
+            });
         }
     }
     for name in entity.primary_key {
@@ -233,6 +256,7 @@ pub(super) fn select<'a>(
         {
             varying.push(SortField {
                 field: super::ResolvedField::direct(position),
+                optional: false,
                 descending: false,
             });
         }
@@ -270,7 +294,7 @@ pub(super) fn select_unique_aggregate_path<'a>(
     request: &Request<'_>,
     plan: &mut super::Plan<'a>,
 ) -> Result<(), Error> {
-    if plan.index.is_none()
+    if plan.path().index.is_none()
         && !request.predicates.is_empty()
         && fixed::prefix(entity.primary_key, entity, request).count() < entity.primary_key.len()
         && let Some(path) = unique_lookup(entity, request)?
@@ -299,18 +323,12 @@ pub(super) fn select_extremum_endpoint<'a>(
     match path {
         Ok(Path::Primary) => Ok(page_covers_predicates(entity, request, plan)),
         Ok(Path::Index(path, _)) => {
-            let covered = covers_keys(
-                entity,
-                request,
-                plan,
-                CoveragePath::Candidate(&path),
-                &|field| {
-                    path.index.fields[..path.fixed]
-                        .contains(&field)
-                        .then(|| fixed::value(entity, request, field))
-                        .flatten()
-                },
-            );
+            let covered = covers_keys(entity, request, plan, path.as_ref(), &|field| {
+                path.index.fields[..path.fixed]
+                    .contains(&field)
+                    .then(|| fixed::value(entity, request, field))
+                    .flatten()
+            });
             if covered {
                 plan.use_index(entity, path);
             }
@@ -360,21 +378,27 @@ pub(super) fn select_filtered_path<'a>(
     if request.index.is_some() {
         return Ok(FilteredPath {
             index: None,
-            keys_cover_predicates: plan.index.is_some()
-                && covers_keys(entity, request, plan, CoveragePath::Selected, &|field| {
+            keys_cover_predicates: plan.path().index.is_some()
+                && covers_keys(entity, request, plan, plan.path(), &|field| {
                     fixed_prefix_value(entity, request, plan, field)
                 }),
         });
     }
     let fixed = fixed::prefix(entity.primary_key, entity, request).count();
     let primary = &entity.primary_key[..fixed];
-    if covers_keys(entity, request, plan, CoveragePath::Primary, &|field| {
-        if primary.contains(&field) {
-            fixed::value(entity, request, field)
-        } else {
-            None
-        }
-    }) {
+    if covers_keys(
+        entity,
+        request,
+        plan,
+        PathRef::primary(plan.path().prefix),
+        &|field| {
+            if primary.contains(&field) {
+                fixed::value(entity, request, field)
+            } else {
+                None
+            }
+        },
+    ) {
         return Ok(FilteredPath {
             index: None,
             keys_cover_predicates: true,
@@ -428,13 +452,9 @@ fn rank_candidate<'a>(
         return Ok(None);
     };
     let covered = probe == Some(super::probe::MemberProbe::CountWithRows)
-        && covers_keys(
-            entity,
-            request,
-            plan,
-            CoveragePath::Candidate(&path),
-            &|field| fixed::prefix_value(index.fields, &values, field),
-        );
+        && covers_keys(entity, request, plan, path.as_ref(), &|field| {
+            fixed::prefix_value(index.fields, &values, field)
+        });
     let single_owner = index.is_unique_lookup(path.fixed);
     if !covered
         && (exact_id
@@ -467,13 +487,6 @@ fn rank_candidate<'a>(
     }))
 }
 
-#[derive(Clone, Copy)]
-enum CoveragePath<'a> {
-    Selected,
-    Primary,
-    Candidate(&'a IndexPath<'a>),
-}
-
 // Plan admission emits one encoded term per predicate, in request order.
 pub(super) fn page_covers_predicates(
     entity: &EntitySchema,
@@ -484,8 +497,8 @@ pub(super) fn page_covers_predicates(
         // The merge constructor proved one OR clause. Other clauses require a row.
         return plan.clauses().count() == 1;
     }
-    covers_keys(entity, request, plan, CoveragePath::Selected, &|field| {
-        if plan.index.is_none() && entity.primary_key.contains(&field) {
+    covers_keys(entity, request, plan, plan.path(), &|field| {
+        if plan.path().index.is_none() && entity.primary_key.contains(&field) {
             fixed::prefix(entity.primary_key, entity, request)
                 .find(|(name, _)| *name == field)
                 .map(|(_, value)| value)
@@ -499,32 +512,21 @@ fn covers_keys<'a>(
     entity: &EntitySchema,
     request: &Request<'_>,
     plan: &super::Plan<'_>,
-    path: CoveragePath<'_>,
+    path: PathRef<'_>,
     lookup: &dyn Fn(&str) -> Option<IndexValue<'a>>,
 ) -> bool {
-    let (index, fixed, prefix) = match path {
-        CoveragePath::Selected => (plan.index, plan.fixed_components, &plan.prefix),
-        CoveragePath::Primary => (None, 0, &plan.prefix),
-        CoveragePath::Candidate(path) => (Some(path.index), path.fixed, &path.prefix),
-    };
-    let owner = std::cell::LazyCell::new(|| {
-        super::range::ScanPrefix::for_path(entity, request, index, fixed, prefix)
-    });
-    plan.admitted_clauses(request).all(|(clause, terms)| {
-        clause_covered(
-            entity,
-            (index, fixed, prefix.len()),
-            clause,
-            terms,
-            lookup,
-            || &owner,
-        )
-    })
+    let owner = std::cell::LazyCell::new(|| super::range::ScanPrefix::new(entity, request, path));
+    plan.admitted_clauses(request)
+        .all(|(clause, terms)| clause_covered(entity, path, clause, terms, lookup, || &owner))
 }
 
 pub(super) fn clause_covered<'a, 'p>(
     entity: &EntitySchema,
-    (index, fixed, prefix_len): (Option<&IndexSchema>, usize, usize),
+    PathRef {
+        index,
+        fixed,
+        prefix,
+    }: PathRef<'_>,
     clause: &[Predicate<'_>],
     terms: &[super::Term<'_>],
     lookup: &dyn Fn(&str) -> Option<IndexValue<'a>>,
@@ -542,7 +544,7 @@ pub(super) fn clause_covered<'a, 'p>(
     });
 
     key_proves_clause
-        || super::range::key_range_proves_clause(entity, index, fixed, terms, prefix_len)
+        || super::range::key_range_proves_clause(entity, index, fixed, terms, prefix.len())
         || (entity.primary_key.len() > 1 && owner().tail_proves_clause(entity, terms))
 }
 
@@ -722,14 +724,16 @@ fn scan_direction(
     }
     // The primary key uniquely determines all later components. Compare both
     // sequences only up to it, stripping fields constant across matching rows.
+    let requested = order.iter().map(|term| term.field);
+    let supplied = fields.iter().copied();
     if entity.primary_key.len() > 1 {
         fn normalized<'a>(
-            fields: &[&'a str],
+            fields: impl Iterator<Item = &'a str>,
             primary: &[&'a str],
             fixed: impl Fn(&&str) -> bool,
         ) -> Vec<&'a str> {
             let mut sequence = Vec::new();
-            for &name in fields.iter().chain(primary.iter()) {
+            for name in fields.chain(primary.iter().copied()) {
                 if !fixed(&name) && !sequence.contains(&name) {
                     sequence.push(name);
                 }
@@ -742,25 +746,17 @@ fn scan_direction(
             }
             sequence
         }
-        let requested: Vec<_> = order.iter().map(|term| term.field).collect();
-        return (normalized(&requested, entity.primary_key, fixed)
-            == normalized(fields, entity.primary_key, fixed))
+        return (normalized(requested, entity.primary_key, fixed)
+            == normalized(supplied, entity.primary_key, fixed))
         .then_some(primary_direction);
     }
-    let wanted = order
-        .iter()
-        .map(|term| term.field)
-        .take_while(|name| *name != entity.primary_key[0])
-        .filter(|name| !fixed(name))
-        .chain(std::iter::once(entity.primary_key[0]));
-    let supplied = fields
-        .iter()
-        .copied()
-        .take_while(|name| *name != entity.primary_key[0])
-        .filter(|name| !fixed(name))
-        .chain(std::iter::once(entity.primary_key[0]));
-
-    wanted.eq(supplied).then_some(primary_direction)
+    let before_primary = |name: &&str| *name != entity.primary_key[0];
+    let varies = |name: &&str| !fixed(name);
+    requested
+        .take_while(before_primary)
+        .filter(varies)
+        .eq(supplied.take_while(before_primary).filter(varies))
+        .then_some(primary_direction)
 }
 
 // The caller supplies either known query values or just the selected key prefix.
@@ -796,8 +792,7 @@ pub(super) fn fixed_prefix_value<'a>(
     plan: &super::Plan<'_>,
     field: &str,
 ) -> Option<IndexValue<'a>> {
-    let index = plan.index?;
-    if index.fields[..plan.fixed_components].contains(&field) {
+    if plan.path().fixed_index_fields().contains(&field) {
         fixed::value(entity, request, field)
     } else {
         None

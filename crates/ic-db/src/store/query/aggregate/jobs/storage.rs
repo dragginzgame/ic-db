@@ -307,22 +307,32 @@ impl<'a> Record<&'a [u8]> {
             state: d.blob_ref(MAX_JOB_BYTES)?,
         };
         d.finish()?;
-        if record.meta.generation == 0
-            || record.meta.examined > MAX_CANDIDATES
-            || record.count > record.meta.examined
-            || record.meta.sequence > record.meta.examined + 2
-            || record.meta.input_bytes
-                > record.meta.examined
+        record.validate()?;
+        Ok(record)
+    }
+
+    fn validate(&self) -> Result<(), Error> {
+        let meta = &self.meta;
+        if meta.generation == 0
+            || meta.examined > MAX_CANDIDATES
+            || self.count > meta.examined
+            || meta.sequence > meta.examined + 2
+            || meta.input_bytes
+                > meta.examined
                     * super::super::super::candidate_byte_limit(crate::codec::MAX_ROW_BYTES) as u64
-            || (matches!(record.meta.phase, JobOutcome::Complete(())) && !record.cursor.is_empty())
-            || (matches!(record.meta.phase, JobOutcome::Running)
-                && (record.meta.observed >= record.meta.expires
-                    || (record.meta.examined > 0 && record.cursor.is_empty())))
         {
             return Err(Error::Corrupt);
         }
-
-        Ok(record)
+        match meta.phase {
+            JobOutcome::Running
+                if meta.observed >= meta.expires
+                    || (meta.examined > 0 && self.cursor.is_empty()) =>
+            {
+                Err(Error::Corrupt)
+            }
+            JobOutcome::Complete(()) if !self.cursor.is_empty() => Err(Error::Corrupt),
+            _ => Ok(()),
+        }
     }
 
     fn into_owned(self) -> Record {

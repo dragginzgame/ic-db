@@ -25,6 +25,17 @@ struct Fixture {
 }
 
 impl Fixture {
+    async fn read_result<T: DeserializeOwned>(
+        &self,
+        name: &str,
+        method: u64,
+        arg: &impl Serialize,
+    ) -> Result<T, Failure> {
+        self.read::<Result<T, String>>(name, method, arg)
+            .await?
+            .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))
+    }
+
     async fn read<T: DeserializeOwned>(
         &self,
         name: &str,
@@ -116,10 +127,9 @@ async fn documents(
         after: decode_cursor(request.after.as_deref())?,
     };
     fixture
-        .read::<Result<_, String>>("explorer_documents", method::EXPLORER_DOCUMENTS, &query)
-        .await?
+        .read_result("explorer_documents", method::EXPLORER_DOCUMENTS, &query)
+        .await
         .map(Json)
-        .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))
 }
 
 async fn entry(
@@ -127,9 +137,8 @@ async fn entry(
     axum::extract::Path(id): axum::extract::Path<u64>,
 ) -> Result<Json<relations::EntryRow>, Failure> {
     fixture
-        .read::<Result<Option<_>, String>>("explorer_entry", method::EXPLORER_ENTRY, &id)
+        .read_result::<Option<_>>("explorer_entry", method::EXPLORER_ENTRY, &id)
         .await?
-        .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))?
         .map(Json)
         .ok_or((StatusCode::NOT_FOUND, "Unknown entry".into()))
 }
@@ -152,12 +161,8 @@ async fn records(
     match page.store {
         Store::RecordsStore if filter.is_none() => {
             fixture
-                .read::<Result<ConsolePage, String>>(
-                    "browse",
-                    method::BROWSE,
-                    &(page.entity, cursor),
-                )
-                .await?
+                .read_result("browse", method::BROWSE, &(page.entity, cursor))
+                .await
         }
         Store::RecordsStore => {
             return Err((
@@ -167,16 +172,15 @@ async fn records(
         }
         Store::RpgStore => {
             fixture
-                .read(
+                .read_result(
                     "rpg_browse",
                     method::RPG_BROWSE,
                     &(page.entity, cursor, filter),
                 )
-                .await?
+                .await
         }
     }
     .map(Json)
-    .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))
 }
 
 async fn browse_data(
@@ -184,10 +188,9 @@ async fn browse_data(
     Json(request): Json<ic_db_cli::browse::Request>,
 ) -> Result<Json<ic_db_cli::browse::Page>, Failure> {
     fixture
-        .read::<Result<_, String>>("explorer_data", method::EXPLORER_DATA, &request)
-        .await?
+        .read_result("explorer_data", method::EXPLORER_DATA, &request)
+        .await
         .map(Json)
-        .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))
 }
 
 fn fixture_routes(fixture: Fixture) -> Router {

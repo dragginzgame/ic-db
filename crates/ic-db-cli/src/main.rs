@@ -14,13 +14,13 @@ use ic_db_cli::host::instance;
 use ic_db_cli::{
     ComparisonFilter, EntityFilters, EntityView, FieldRange, FieldView, FilterComparison,
     FixtureGroupOrder, GroupBounds, IndexView, PayloadFilters, QueryOptions, QueryRequest,
-    RetainedSelection, RowFilters, Status, TypeMemberView, TypeView, decode_hex, lowercase_hex,
+    RetainedSelection, RowFilters, Status, TypeView, decode_hex, lowercase_hex,
 };
 use ic_host_text::{bordered_table, escape};
 use ic_testkit::pocket_ic;
 
 use std::{
-    io::{self, BufRead, IsTerminal, Write},
+    io::{self, IsTerminal, Write},
     time::Instant,
 };
 
@@ -285,9 +285,9 @@ impl InputCommand {
                 entity: args.entity,
                 cursor: args.after.map(|cursor| cursor.0),
                 limit: args.top.unwrap_or(args.limit),
-                entity_filters: args.entity_filters,
-                order: args.order.order_by,
-                descending: args.order.desc,
+                entity_filters: args.common.entity_filters,
+                order: args.common.order.order_by,
+                descending: args.common.order.desc,
                 work: args.work,
                 bytes: FIXTURE_OUTPUT_BYTES,
                 select: args.select,
@@ -298,9 +298,9 @@ impl InputCommand {
                         (Some(_), false) => ic_db_cli::RowMode::Top,
                         (Some(_), true) => ic_db_cli::RowMode::DistinctTop,
                     },
-                    group_bounds: args.group_bounds,
+                    group_bounds: args.common.group_bounds,
                     group_order: args.group_order,
-                    filters: args.filters.into_filters()?,
+                    filters: args.common.filters.into_filters()?,
                 },
             }),
             Self::Aggregate(args) => Action::Aggregate {
@@ -309,12 +309,12 @@ impl InputCommand {
                 selection: RetainedSelection {
                     entity: args.entity,
                     select: args.select,
-                    entity_filters: args.entity_filters,
+                    entity_filters: args.common.entity_filters,
                     limit: args.limit,
-                    group_bounds: args.group_bounds,
+                    group_bounds: args.common.group_bounds,
                     group_order: args.group_order,
-                    filters: args.filters.into_filters()?,
-                    order: (args.order.order_by, args.order.desc),
+                    filters: args.common.filters.into_filters()?,
+                    order: (args.common.order.order_by, args.common.order.desc),
                 },
             },
         })
@@ -323,38 +323,42 @@ impl InputCommand {
 
 const QUERY_ENTITIES: [&str; 4] = ["Entry", "Document", "DecimalRow", "BinaryObject"];
 
+const AGGREGATE_SELECTORS: &str = "Use count for matching rows or count:FIELD for present values. DISTINCT counts include absence.
+Entry supports count, count:amount, distinct-count:amount, distinct-count:category and min/max/sum/avg:amount. Prefix with category, to group, or use category,summary:amount.
+Document supports count, count:note, count:priority, distinct-count:note, min/max:note, min/max:priority, sum:priority and sum:score. Prefix distinct counts, extrema or sums with entry_id, to group.
+DecimalRow supports count and count/distinct-count/min/max/sum/avg on :value or :maybe. Prefix with zone, to group, or use zone,summary:value or zone,summary:maybe.
+BinaryObject supports count and count/distinct-count/min/max on :payload or :optional. Group by payload or optional with count or count:optional.
+All-absent extrema and sums return an absent value in groups. Sums of fixture integers use 128 bits. Averages use Decimal scale 2 with ties to even.";
+
 #[derive(clap::Args, Debug)]
-struct AggregateArgs {
-    #[arg(value_parser=QUERY_ENTITIES)]
-    entity: String,
-    /// Entry: distinct:amount pages distinct values with --page-size; --group-order first accepts --order-by and --desc;
-    /// count/count:amount, distinct-count:amount or distinct-count:category, and min/max/sum/avg:amount;
-    /// Entry supports category,summary:amount; DecimalRow supports zone,summary:value and zone,summary:maybe.
-    /// For single measures, prefix with category, for Entry groups. Document: count/count:note/count:priority,
-    /// distinct-count:note, min/max:note, min/max:priority, sum:priority/sum:score;
-    /// prefix with entry_id, for groups. DecimalRow: count, count/distinct-count/min/max/sum/avg
-    /// of :value or :maybe; prefix with zone, for groups. Unknown entity/selector pairs refuse.
-    /// BinaryObject: count/count:payload/count:optional, distinct-count:payload or :optional,
-    /// min/max:payload or :optional; payload/optional,count or ,count:optional.
-    /// Blob payload bounds filter input before accumulation.
-    /// DISTINCT counts include absence; count:optional counts only present values.
-    #[arg(long, default_value = "count")]
-    select: ic_db_cli::selector::FixtureSelect,
+struct QueryInputArgs {
     #[command(flatten)]
     filters: FilterArgs,
     #[command(flatten)]
     entity_filters: EntityFilters,
+    #[command(flatten)]
+    order: OrderArgs,
+    #[command(flatten)]
+    group_bounds: GroupBounds,
+}
+
+#[derive(clap::Args, Debug)]
+struct AggregateArgs {
+    #[arg(value_parser=QUERY_ENTITIES)]
+    entity: String,
+    #[command(flatten)]
+    common: QueryInputArgs,
+    #[arg(long, default_value = "count", help = format!(
+        "{AGGREGATE_SELECTORS}\nEntry also supports distinct:amount with --page-size. Use --group-order first with --order-by or --desc for traversal order. Document also supports entry_id,count, entry_id,count:note and entry_id,count:priority."
+    ))]
+    select: ic_db_cli::selector::FixtureSelect,
     /// Maximum completed groups across all pages, not an input-row limit.
     #[arg(long, default_value_t=32, value_parser=clap::value_parser!(u32).range(1..=32))]
     limit: u32,
-    #[command(flatten)]
-    group_bounds: GroupBounds,
     /// For grouped summaries use count:asc, sum:desc, avg:desc or the opposite direction.
     /// Key/key-desc order group keys; asc/desc order aggregate values with ascending key ties.
     #[arg(long, value_enum)]
     group_order: Option<FixtureGroupOrder>,
-    #[command(flatten)]
-    order: OrderArgs,
     #[arg(long, default_value_t=2, value_parser=clap::value_parser!(u32).range(1..=512))]
     work: u32,
     #[arg(long, default_value_t=2, value_parser=clap::value_parser!(u32).range(1..=32))]
@@ -366,7 +370,7 @@ struct QueryArgs {
     #[arg(default_value="Entry", value_parser=QUERY_ENTITIES)]
     entity: String,
     #[command(flatten)]
-    filters: FilterArgs,
+    common: QueryInputArgs,
     /// Opaque hexadecimal continuation from a previous page (not a row ID).
     #[arg(long, value_name="CURSOR", value_parser=parse_cursor)]
     after: Option<CursorArg>,
@@ -375,40 +379,15 @@ struct QueryArgs {
     /// Return the best N rows as one result, including an unindexed sort.
     #[arg(long, conflicts_with_all = ["after", "limit"], value_parser=clap::value_parser!(u32).range(1..=32))]
     top: Option<u32>,
-    #[command(flatten)]
-    entity_filters: EntityFilters,
-    #[command(flatten)]
-    order: OrderArgs,
     #[arg(long, default_value_t=128, value_parser=clap::value_parser!(u32).range(1..=512))]
     work: u32,
-    /// full, id, id,amount, category, count, count:FIELD,
-    /// category,count or category,count:FIELD. Field counts exclude absence.
-    /// Entry supports distinct-count:amount or distinct-count:category, optionally grouped by category.
-    /// Document supports distinct-count:note, optionally grouped by entry_id. Distinct tuples include absence.
-    /// title or note projects a single Document text field.
-    /// exists for any entity: one boolean, stopping at the first match.
-    /// min:amount/max:amount for Entry; min:note/max:note and
-    /// min:priority/max:priority for Document. Extrema ignore absence.
-    /// sum:amount for Entry; sum:priority/sum:score for Document (128-bit results).
-    /// category,summary:amount and zone,summary:value or zone,summary:maybe return count, sum and average.
-    /// value/maybe project DecimalRow fields, optionally with --distinct.
-    /// DecimalRow supports count/distinct-count/min/max/sum:value or :maybe,
-    /// optionally grouped by zone. DISTINCT includes one absent value.
-    /// avg:amount/category,avg:amount for Entry; avg:value/avg:maybe with optional
-    /// zone, grouping for DecimalRow. Averages use Decimal scale 2, ties to even.
-    /// Prefix sums/extrema with category, for Entry or entry_id, for Document
-    /// to group results; all-absent groups display an absent value.
-    /// BinaryObject: payload/optional projections, min/max:payload or :optional,
-    /// distinct-count:payload or :optional; payload/optional,count or ,count:optional.
-    /// Blob output uses lowercase 0x-prefixed hex; absence displays as —.
-    /// DISTINCT counts include absence; count:optional counts only present values.
-    #[arg(long, default_value = "full")]
+    #[arg(long, default_value = "full", help = format!(
+        "Select full, id or exists for any entity. Entry also supports id,amount and category, Document supports title and note, DecimalRow supports value and maybe, and BinaryObject supports payload and optional. Blob output uses lowercase 0x-prefixed hex.\n{AGGREGATE_SELECTORS}"
+    ))]
     select: ic_db_cli::selector::FixtureSelect,
     /// Deduplicate projections using live indexed pages or a bounded complete result.
     #[arg(long)]
     distinct: bool,
-    #[command(flatten)]
-    group_bounds: GroupBounds,
     /// For grouped summaries use count:asc, sum:desc, avg:desc or the opposite direction.
     /// Key/key-desc order group keys; asc/desc order aggregate values with ascending key ties.
     #[arg(long, value_parser = query_group_orders())]
@@ -590,161 +569,139 @@ fn print_schema(entities: Vec<EntityView>, types: Vec<TypeView>) {
             "entities"
         }
     );
-    for EntityView {
-        name,
-        primary,
-        mut fields,
-        indexes,
-    } in entities
-    {
-        println!("{}", escape(&name));
-        println!("Primary key: {}\n", escape(&primary.join(", ")));
-        fields.sort_by_key(|field| {
-            primary
-                .iter()
-                .position(|name| name == &field.name)
-                .unwrap_or(usize::MAX)
-        }); // primary first, otherwise canonical order
-        let references = fields.iter().any(|field| field.reference.is_some());
-        let rows: Vec<Vec<String>> = fields
-            .into_iter()
-            .map(
-                |FieldView {
-                     name,
-                     kind,
-                     optional,
-                     info,
-                     reference,
-                 }| {
-                    let key = if primary.contains(&name) {
-                        "Primary"
-                    } else {
-                        "-"
-                    };
-                    let mut row = vec![
-                        name,
-                        kind,
-                        if optional { "Yes" } else { "No" }.into(),
-                        key.into(),
-                        if info.is_empty() { "-".into() } else { info },
-                    ];
-                    if references {
-                        row.extend(match reference {
-                            Some(ic_db_cli::ReferenceView {
-                                target_entity,
-                                target_field,
-                                weak_store,
-                                index,
-                                member,
-                            }) => {
-                                let target = format!("{target_entity}.{target_field}");
-                                let relation = member
-                                    .map_or_else(|| target.clone(), |m| format!("{m} → {target}"));
-                                let lookup = match weak_store {
-                                    Some(store) => format!("weak · {store}"),
-                                    None => format!(
-                                        "({})",
-                                        index.unwrap_or_default().replace(',', ", ")
-                                    ),
-                                };
-                                [relation, lookup]
-                            }
-                            None => ["-".into(), "-".into()],
-                        });
-                    }
-
-                    row
-                },
-            )
-            .collect();
-        let mut columns = vec!["Field", "Type", "Optional", "Key", "Info"];
-        if references {
-            columns.extend(["References", "Reference index"]);
-        }
-        println!("{}", bordered_table(&columns, &rows));
-
-        if indexes.is_empty() {
-            println!("Indexes: none\n");
-        } else {
-            let rows: Vec<Vec<String>> = indexes
-                .into_iter()
-                .map(
-                    |IndexView {
-                         reference,
-                         name,
-                         fields,
-                         unique,
-                         present_only,
-                         filter,
-                     }| {
-                        vec![
-                            name,
-                            match reference {
-                                Some(target) => format!("{} → {target}", fields.join(", ")),
-                                None => fields.join(", "),
-                            },
-                            if unique { "Yes" } else { "No" }.into(),
-                            match filter {
-                                Some((field, value)) => format!("{field} = {value}"),
-                                None if present_only => "All optional keys present".into(),
-                                None => "All rows".into(),
-                            },
-                        ]
-                    },
-                )
-                .collect();
-            println!(
-                "\nIndexes\n{}\n",
-                bordered_table(
-                    &["Name", "Fields (in order)", "Unique", "Membership"],
-                    &rows
-                )
-            );
-        }
+    for entity in entities {
+        println!("{}", escape(&entity.name));
+        println!("Primary key: {}\n", escape(&entity.primary.join(", ")));
+        print_fields(entity.fields, &entity.primary);
+        print_indexes(entity.indexes);
     }
-    for TypeView {
-        name,
-        kind,
-        members,
-    } in types
-    {
-        println!("{}: {}", escape(&kind), escape(&name));
-        let rows: Vec<Vec<String>> = members
-            .into_iter()
-            .map(
-                |TypeMemberView {
-                     name,
-                     kind: ty,
-                     optional,
-                     info,
-                 }| {
-                    vec![
-                        name,
-                        ty,
-                        if optional { "Yes" } else { "No" }.into(),
-                        if info.is_empty() { "-".into() } else { info },
-                    ]
-                },
-            )
-            .collect();
-        println!(
-            "{}\n",
-            bordered_table(
-                &[
-                    match kind.as_str() {
-                        "Enum" => "Variant",
-                        "Set" => "Item",
-                        "Map" => "Role",
-                        _ => "Field",
-                    },
-                    if kind == "Enum" { "Payload" } else { "Type" },
-                    "Optional",
-                    "Info"
-                ],
-                &rows
-            )
-        );
+    for ty in types {
+        print_type_members(ty);
     }
+}
+
+fn print_fields(mut fields: Vec<FieldView>, primary: &[String]) {
+    // Primary fields first in key order, then the remaining fields in canonical order.
+    fields.sort_by_key(|field| {
+        primary
+            .iter()
+            .position(|name| name == &field.name)
+            .unwrap_or(usize::MAX)
+    });
+    let references = fields.iter().any(|field| field.reference.is_some());
+    let rows: Vec<_> = fields
+        .into_iter()
+        .map(|field| {
+            let key = if primary.contains(&field.name) {
+                "Primary"
+            } else {
+                "-"
+            };
+            let mut row = vec![
+                field.name,
+                field.kind,
+                yes_no(field.optional),
+                key.into(),
+                info_cell(field.info),
+            ];
+            if references {
+                row.extend(reference_cells(field.reference));
+            }
+            row
+        })
+        .collect();
+    let mut columns = vec!["Field", "Type", "Optional", "Key", "Info"];
+    if references {
+        columns.extend(["References", "Reference index"]);
+    }
+    println!("{}", bordered_table(&columns, &rows));
+}
+
+fn reference_cells(reference: Option<ic_db_cli::ReferenceView>) -> [String; 2] {
+    let Some(reference) = reference else {
+        return ["-".into(), "-".into()];
+    };
+    let target = format!("{}.{}", reference.target_entity, reference.target_field);
+    let relation = match reference.member {
+        Some(member) => format!("{member} → {target}"),
+        None => target,
+    };
+    let lookup = match reference.weak_store {
+        Some(store) => format!("weak · {store}"),
+        None => format!(
+            "({})",
+            reference.index.unwrap_or_default().replace(',', ", ")
+        ),
+    };
+
+    [relation, lookup]
+}
+
+fn print_indexes(indexes: Vec<IndexView>) {
+    if indexes.is_empty() {
+        println!("Indexes: none\n");
+        return;
+    }
+    let rows: Vec<_> = indexes
+        .into_iter()
+        .map(|index| {
+            let fields = index.fields.join(", ");
+            vec![
+                index.name,
+                match index.reference {
+                    Some(target) => format!("{fields} → {target}"),
+                    None => fields,
+                },
+                yes_no(index.unique),
+                match index.filter {
+                    Some((field, value)) => format!("{field} = {value}"),
+                    None if index.present_only => "All optional keys present".into(),
+                    None => "All rows".into(),
+                },
+            ]
+        })
+        .collect();
+    println!(
+        "\nIndexes\n{}\n",
+        bordered_table(
+            &["Name", "Fields (in order)", "Unique", "Membership"],
+            &rows
+        )
+    );
+}
+
+fn print_type_members(ty: TypeView) {
+    println!("{}: {}", escape(&ty.kind), escape(&ty.name));
+    let rows: Vec<_> = ty
+        .members
+        .into_iter()
+        .map(|member| {
+            vec![
+                member.name,
+                member.kind,
+                yes_no(member.optional),
+                info_cell(member.info),
+            ]
+        })
+        .collect();
+    let (member, kind) = match ty.kind.as_str() {
+        "Enum" => ("Variant", "Payload"),
+        "Set" => ("Item", "Type"),
+        "Map" => ("Role", "Type"),
+        _ => ("Field", "Type"),
+    };
+    println!(
+        "{}\n",
+        bordered_table(&[member, kind, "Optional", "Info"], &rows)
+    );
+}
+
+fn yes_no(value: bool) -> String {
+    if value { "Yes" } else { "No" }.into()
+}
+
+fn info_cell(info: String) -> String {
+    if info.is_empty() { "-".into() } else { info }
 }
 
 fn print_status(
@@ -903,10 +860,6 @@ async fn session(
     if !command.as_ref().is_some_and(Action::emits_json) {
         println!("IC DB — LOCAL M1 FIXTURE (fresh temporary database; discarded on exit)");
     }
-    let interactive = command.is_none()
-        && (io::stdin().is_terminal()
-            || std::env::var_os("IC_DB_TERMINAL_INPUT").as_deref()
-                == Some(std::ffi::OsStr::new("1")));
     let execute = async |command: Action| -> Result<(), String> {
         let json = command.emits_json();
         let mut statistics = Vec::new();
@@ -928,65 +881,42 @@ async fn session(
     };
 
     if let Some(command) = command {
-        execute(command).await
-    } else {
-        let mut editor = io::stdin()
-            .is_terminal()
-            .then(rustyline::DefaultEditor::new)
-            .transpose()
-            .map_err(|e| e.to_string())?;
-        let mut input = io::stdin().lock();
+        return execute(command).await;
+    }
 
-        loop {
-            let line = if let Some(editor) = editor.as_mut() {
-                let Some(line) = terminal::readline(editor)? else {
-                    break Ok(());
-                };
+    let mut editor = io::stdin()
+        .is_terminal()
+        .then(rustyline::DefaultEditor::new)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let interactive = editor.is_some()
+        || std::env::var_os("IC_DB_TERMINAL_INPUT").as_deref() == Some(std::ffi::OsStr::new("1"));
+    while let Some(line) = terminal::next_line(editor.as_mut(), interactive)? {
+        if line.trim().is_empty() {
+            continue;
+        }
 
-                line
-            } else {
-                if interactive {
-                    terminal::request_input().map_err(|e| e.to_string())?;
-                }
-                let mut line = String::new();
-                if std::io::Read::take(&mut input, 4097)
-                    .read_line(&mut line)
-                    .map_err(|e| e.to_string())?
-                    == 0
-                {
-                    break Ok(());
-                }
-
-                line
-            };
-            if line.len() > 4096 {
-                break Err("command exceeds 4096 bytes".into());
-            }
-            if line.trim().is_empty() {
-                continue;
-            }
-
-            // Clap owns the same grammar and validation as argv.
-            match parse_console_line(&line) {
-                Ok(Some(Action::Local(Command::Quit))) => break Ok(()),
-                Ok(Some(command)) => {
-                    if let Err(error) = execute(command).await {
-                        eprintln!("{error}");
-                        if !interactive {
-                            break Err(error);
-                        }
+        // Clap owns the same grammar and validation as argv.
+        match parse_console_line(&line) {
+            Ok(Some(Action::Local(Command::Quit))) => break,
+            Ok(Some(command)) => {
+                if let Err(error) = execute(command).await {
+                    eprintln!("{error}");
+                    if !interactive {
+                        return Err(error);
                     }
                 }
-                Ok(None) => {}
-                Err(error) => {
-                    error.print().map_err(|e| e.to_string())?;
-                    if error.use_stderr() && !interactive {
-                        break Err("invalid command".into());
-                    }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                error.print().map_err(|e| e.to_string())?;
+                if error.use_stderr() && !interactive {
+                    return Err("invalid command".into());
                 }
             }
         }
     }
+    Ok(())
 }
 
 impl Action {

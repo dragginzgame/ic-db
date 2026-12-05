@@ -2,8 +2,8 @@
 
 use super::{
     super::{
-        Accumulator, DistinctKeys, EncodedValue, GroupOrder, Groups, MAX_COMPARISON_KEY,
-        MAX_DISTINCT_VALUES, MAX_STATE_BYTES, Reducer,
+        Accumulator, DistinctKeys, EncodedValue, GroupOrder, GroupState, Groups,
+        MAX_COMPARISON_KEY, MAX_DISTINCT_VALUES, MAX_STATE_BYTES, Reducer,
     },
     storage::{MAX_JOB_BYTES, Record},
 };
@@ -46,7 +46,6 @@ impl Accumulator<'_> {
                 Ok(())
             }
             Self::Scalar(Reducer::Numeric(state)) => state.restore(record.count, &record.state),
-            Self::Scalar(Reducer::Keys(_)) => Err(Error::InvalidQuery),
         }
     }
 
@@ -67,7 +66,6 @@ impl Accumulator<'_> {
             Self::Scalar(Reducer::Numeric(state)) => {
                 state.with_checkpoint(|count, total| (count, total.to_vec()))
             }
-            Self::Scalar(Reducer::Keys(_)) => return Err(Error::InvalidQuery),
         })
     }
 }
@@ -100,17 +98,37 @@ fn restore_winner(
 }
 
 impl Reducer {
+    fn checkpoint_group(&self, writer: &mut Encoder) -> Result<u64, Error> {
+        Ok(match self {
+            Reducer::Distinct { seen, .. } => {
+                write_distinct(writer, seen)?;
+                seen.len() as u64
+            }
+            Reducer::Extremum { selected, .. } => {
+                writer.boolean(selected.is_some())?;
+                if let Some(value) = selected {
+                    writer.bytes(&value.record_bytes)?;
+                }
+                u64::from(selected.is_some())
+            }
+            Reducer::Count { total, .. } => {
+                writer.nat64(*total)?;
+                *total
+            }
+            Reducer::Numeric(state) => state.with_checkpoint(|count, total| {
+                writer.nat64(count)?;
+                writer.bytes(total)?;
+                Ok::<_, Error>(count)
+            })?,
+        })
+    }
+
     fn restore_group(
         &mut self,
         reader: &mut Decoder<'_>,
         entity: &EntitySchema,
-        ordinal: u8,
     ) -> Result<u64, Error> {
         match self {
-            Self::Keys(key) => {
-                *key = ordinal;
-                Ok(1)
-            }
             Self::Distinct {
                 mask,
                 seen,
@@ -172,27 +190,8 @@ impl Groups {
         for (bytes, reducer) in self.rows.values() {
             writer.bytes(bytes)?;
             let present = match reducer {
-                Reducer::Keys(_) => 1,
-                Reducer::Distinct { seen, .. } => {
-                    write_distinct(&mut writer, seen)?;
-                    seen.len() as u64
-                }
-                Reducer::Extremum { selected, .. } => {
-                    writer.boolean(selected.is_some())?;
-                    if let Some(value) = selected {
-                        writer.bytes(&value.record_bytes)?;
-                    }
-                    u64::from(selected.is_some())
-                }
-                Reducer::Count { total, .. } => {
-                    writer.nat64(*total)?;
-                    *total
-                }
-                Reducer::Numeric(state) => state.with_checkpoint(|count, total| {
-                    writer.nat64(count)?;
-                    writer.bytes(total)?;
-                    Ok::<_, Error>(count)
-                })?,
+                GroupState::FirstSeen(_) => 1,
+                GroupState::Measure(reducer) => reducer.checkpoint_group(&mut writer)?,
             };
             count = count.checked_add(present).ok_or(Error::Corrupt)?;
         }
@@ -209,8 +208,11 @@ impl Groups {
         let mut count = 0_u64;
         for position in 0..length {
             let bytes = reader.blob_ref(MAX_ROW_BYTES)?;
-            let mut reducer = self.initial.clone();
-            let present = reducer.restore_group(&mut reader, entity, position as u8)?;
+            let mut state = GroupState::new(self.initial.as_ref(), position as u8);
+            let present = match &mut state {
+                GroupState::FirstSeen(_) => 1,
+                GroupState::Measure(reducer) => reducer.restore_group(&mut reader, entity)?,
+            };
             count = count.checked_add(present).ok_or(Error::Corrupt)?;
             let mut fields = Decoder::new(bytes)?;
             let mut key = Vec::new();
@@ -232,11 +234,11 @@ impl Groups {
                 return Err(Error::Corrupt);
             }
             let bytes = bytes.to_vec();
-            self.state_bytes += key.len() + bytes.capacity() + reducer.retained_bytes();
+            self.state_bytes += key.len() + bytes.capacity() + state.retained_bytes();
             if self.state_bytes > MAX_STATE_BYTES {
                 return Err(Error::Corrupt);
             }
-            if self.rows.insert(key, (bytes, reducer)).is_some() {
+            if self.rows.insert(key, (bytes, state)).is_some() {
                 return Err(Error::Corrupt);
             }
         }

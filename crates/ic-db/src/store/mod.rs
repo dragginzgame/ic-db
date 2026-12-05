@@ -43,12 +43,12 @@ fn next_primary<M: Memory>(
     prefix: &[u8],
     entity: &EntitySchema,
 ) -> Result<Option<(RowKey, Vec<u8>)>, Error> {
-    let Some(entry) = entries.next() else {
+    let Some(entry) = entries
+        .next()
+        .filter(|entry| entry.key().starts_with(prefix))
+    else {
         return Ok(None);
     };
-    if !entry.key().starts_with(prefix) {
-        return Ok(None);
-    }
     let id = entity.decode_key(&entry.key()[ENTITY_PREFIX_BYTES..])?;
 
     Ok(Some((id, entry.into_value())))
@@ -61,6 +61,19 @@ fn decode_primary<E: Entity>(bytes: &[u8], key: E::Key) -> Result<E, Error> {
     }
 
     Ok(row)
+}
+
+// A partially filled page has already consumed the first entry outside the prefix.
+fn more_in_prefix<M: Memory>(
+    entries: &mut MapIter<'_, StoreKey, Vec<u8>, M>,
+    prefix: &[u8],
+    count: usize,
+    limit: usize,
+) -> bool {
+    count == limit
+        && entries
+            .next_key()
+            .is_some_and(|key| key.starts_with(prefix))
 }
 
 // The index value is already the encoded primary key. Validate its exact type
@@ -103,12 +116,12 @@ fn next_index<M: Memory>(
     prefix: &[u8],
     entity: &EntitySchema,
 ) -> Result<Option<IndexedRow>, Error> {
-    let Some(entry) = entries.next() else {
+    let Some(entry) = entries
+        .next()
+        .filter(|entry| entry.key().starts_with(prefix))
+    else {
         return Ok(None);
     };
-    if !entry.key().starts_with(prefix) {
-        return Ok(None);
-    }
     let (key, owner) = entry.into_pair();
     let (id, bytes) = read_index_owner(map, entity, &owner)?;
 
@@ -839,26 +852,23 @@ impl<M: Memory> Database<M> {
         keys: &mut dyn ExactSizeIterator<Item = StoreKey>,
         visit: &mut BulkRowVisitor<'_>,
     ) -> Result<(), Error> {
-        let mut probes = Vec::with_capacity(keys.len());
-        let mut masks = Vec::with_capacity(keys.len());
-        for (slot, key) in keys.enumerate() {
-            let bit = 1_u128 << slot;
-            match probes.binary_search(&key) {
-                Ok(i) => masks[i] |= bit,
-                Err(i) => {
-                    probes.insert(i, key);
-                    masks.insert(i, bit);
-                }
+        let mut ordered: Vec<_> = keys.enumerate().collect();
+        ordered.sort_unstable_by(|left, right| left.1.cmp(&right.1));
+
+        let mut probes = Vec::with_capacity(ordered.len());
+        let mut slots = Vec::with_capacity(ordered.len());
+        for (slot, key) in ordered {
+            if probes.last() != Some(&key) {
+                probes.push(key);
             }
+            slots.push((probes.len() - 1, slot));
         }
-        let mut masks = masks.into_iter();
+
+        let mut groups = slots.chunk_by(|left, right| left.0 == right.0);
         self.map.try_visit_sorted_keys(&probes, |_, bytes| {
-            let slots = masks.next().expect("one visit per distinct key");
+            let group = groups.next().expect("one visit per distinct key");
             if let Some(bytes) = bytes {
-                let mut slots = slots;
-                while slots != 0 {
-                    let slot = slots.trailing_zeros() as usize;
-                    slots &= slots - 1;
+                for &(_, slot) in group {
                     visit(slot, &bytes)?;
                 }
             }
@@ -918,10 +928,7 @@ impl<M: Memory> Database<M> {
         }
 
         // Look ahead only on a full page. The next row is decoded on its own page.
-        let more = rows.len() == limit
-            && entries
-                .next_key()
-                .is_some_and(|key| key.starts_with(&prefix));
+        let more = more_in_prefix(&mut entries, &prefix, rows.len(), limit);
         Ok(Page {
             next_after: if more { last } else { None },
             rows,
@@ -1061,10 +1068,7 @@ impl<M: Memory> Database<M> {
         if staged > batch.remaining_mutations() {
             return Err(Error::Limit);
         }
-        let exhausted = staged < limit
-            || !entries
-                .next_key()
-                .is_some_and(|key| key.starts_with(&prefix));
+        let exhausted = !more_in_prefix(&mut entries, &prefix, staged, limit);
         batch.mutations.extend(keys.into_iter().map(|key| Mutation {
             entity,
             kind: Kind::Delete(key),

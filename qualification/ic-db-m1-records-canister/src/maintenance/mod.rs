@@ -226,7 +226,7 @@ fn maintenance_whole_copy((operation, trap): (u8, bool)) -> Result<WholeCopyRepl
     on_error = crate::transport::endpoint_error
 )]
 fn maintenance_next_copy((operation, trap): (u8, bool)) -> Result<WholeCopyReply, String> {
-    let result = next_copy_control(operation).map_err(|error| format!("{error:?}"))?;
+    let result = next_copy_control(operation.into()).map_err(|error| format!("{error:?}"))?;
     if trap {
         crate::system::trap("successive database copy fixture trap");
     }
@@ -666,181 +666,255 @@ fn whole_copy_control(operation: u8) -> Result<WholeCopyReply, Error> {
 )]
 struct EntryV3 {}
 
-// The third allocation is fresh fixture memory, not a reset/reuse mechanism.
-fn next_copy_control(operation: u8) -> Result<WholeCopyReply, Error> {
-    let host = runtime();
-    if operation == 7 {
-        let (_, _, previous) = whole_declaration()?;
-        let memory = copy_memory(&host, COPY_SOURCE);
-        let mut retired = RetiredSource::resume(memory, &previous, [7; 16], [8; 16])?;
+///
+/// NextCopy
+/// Commands accepted by the second whole-database copy fixture.
+///
+enum NextCopy {
+    SeedSource,
+    FreezeSource,
+    BeginCopy,
+    Resume(NextCopyStep),
+    CheckReference,
+    CleanFirstSource,
+    CleanSecondSource,
+    ReadSource,
+    TransferReference { entry_id: u64 },
+    ReadRoute,
+}
 
-        return Ok((retired.cleanup_step(2)?, None, vec![]));
+///
+/// NextCopyStep
+/// Commands checked after reopening the active copy, including unknown wire values.
+///
+enum NextCopyStep {
+    Copy,
+    Validate,
+    Publish,
+    Cancel,
+    Unknown,
+}
+
+impl From<u8> for NextCopy {
+    fn from(operation: u8) -> Self {
+        match operation {
+            0 => Self::SeedSource,
+            1 => Self::FreezeSource,
+            2 => Self::BeginCopy,
+            3 => Self::Resume(NextCopyStep::Copy),
+            4 => Self::Resume(NextCopyStep::Validate),
+            5 => Self::Resume(NextCopyStep::Publish),
+            6 => Self::CheckReference,
+            7 => Self::CleanFirstSource,
+            8 => Self::CleanSecondSource,
+            9 => Self::Resume(NextCopyStep::Cancel),
+            10 => Self::ReadSource,
+            11 => Self::TransferReference { entry_id: 2 },
+            12 => Self::TransferReference { entry_id: 99 },
+            13 => Self::ReadRoute,
+            _ => Self::Resume(NextCopyStep::Unknown),
+        }
     }
-    let source = whole_schema(EntryV2::SCHEMA)?;
-    let source_memory = copy_memory(&host, COPY_TARGET);
+}
+
+// The third allocation is fresh fixture memory, not a reset/reuse mechanism.
+fn next_copy_control(operation: NextCopy) -> Result<WholeCopyReply, Error> {
+    use NextCopy::*;
+
+    let host = runtime();
+    let source_memory = || copy_memory(&host, COPY_TARGET);
+    let target_memory = || copy_memory(&host, COPY_NEXT);
     let route_memory = || copy_memory(&host, COPY_ROUTE);
     let load_route = || StableCell::<u8, _>::load(route_memory()).map_err(|_| Error::Corrupt);
-    if operation == 0 {
-        let mut db = Database::open(source_memory, source)?;
-        let mut batch = Batch::new();
-        batch.replace(&EntryV2 {
-            id: 0,
-            category: 1,
-            amount: 999,
-        })?;
-        batch.insert(&EntryV2 {
-            id: 2,
-            category: 1,
-            amount: 222,
-        })?;
-        batch.insert(&CopyMapping { id: 3, entry: 2 })?;
-        db.commit(batch)?;
-        StableCell::create(route_memory(), 2_u8);
-
-        return Ok((true, None, vec![]));
-    }
-    let selected = if operation == 13 {
-        Some(*load_route()?.get())
-    } else {
-        None
+    let source = || whole_schema(EntryV2::SCHEMA);
+    let declaration = || {
+        let source = source()?;
+        let target = Schema::new(&[
+            EntryV3::SCHEMA,
+            CopyMapping::SCHEMA,
+            CopyEmpty::SCHEMA,
+            ManagedRow::SCHEMA,
+            Document::SCHEMA,
+        ])?;
+        let transition = SchemaTransition::new(
+            &source,
+            &target,
+            "whole-database-note",
+            TRANSITION_VERSION,
+            &[],
+        )?;
+        Ok::<_, Error>((source, target, transition))
     };
-    if operation == 10 || selected == Some(2) {
-        let db = Database::open(source_memory, source)?;
+    let read_source = || {
+        let db = Database::open(source_memory(), source()?)?;
         let rows = db
             .page::<EntryV2>(None, 32)?
             .rows
             .into_iter()
             .map(|row| (row.id, row.category, row.amount))
             .collect();
-
-        return Ok((true, None, rows));
-    }
-    let target = Schema::new(&[
-        EntryV3::SCHEMA,
-        CopyMapping::SCHEMA,
-        CopyEmpty::SCHEMA,
-        ManagedRow::SCHEMA,
-        Document::SCHEMA,
-    ])?;
-    let transition = SchemaTransition::new(
-        &source,
-        &target,
-        "whole-database-note",
-        TRANSITION_VERSION,
-        &[],
-    )?;
-    if operation == 1 {
-        Database::open(source_memory, source)?.begin_maintenance(&transition)?;
-
-        return Ok((false, None, vec![]));
-    }
-    if operation == 8 {
-        let mut retired = RetiredSource::resume(source_memory, &transition, [8; 16], [9; 16])?;
-
-        return Ok((retired.cleanup_step(2)?, None, vec![]));
-    }
-    let target_memory = copy_memory(&host, COPY_NEXT);
-    if let Some(version) = selected {
-        if version != 3 {
-            return Err(Error::Corrupt);
-        }
-        let db = Database::open(target_memory, target)?;
-        let rows = db
-            .page::<EntryV3>(None, 32)?
-            .rows
-            .into_iter()
-            .map(|row| (row.id, row.category, row.amount))
-            .collect();
-
-        return Ok((true, None, rows));
-    }
-    if operation == 2 {
-        let copy = Maintenance::resume(source_memory, &transition)?.begin_copy(
-            target_memory,
-            source,
-            target,
-            [9; 16],
-        )?;
-
-        return Ok((false, copy.next_entity().map(str::to_owned), vec![]));
-    }
-    if operation == 6 {
-        let mut db = Database::open(target_memory, target)?;
-        let mut batch = Batch::new();
-        batch.delete::<EntryV3>(2)?;
-        let restricted = matches!(db.commit(batch), Err(Error::ReferenceViolation));
-        let rows = db.index_prefix::<EntryV3>("note", &["v3".into()], 32)?;
-
-        return Ok((
-            restricted,
-            None,
-            rows.into_iter()
-                .map(|row| (row.id, row.category, row.amount))
-                .collect(),
-        ));
-    }
-    if matches!(operation, 11 | 12) {
-        let mut db = Database::open(target_memory, target)?;
-        let count = db.query::<ManagedRow>().count()?.value;
-        let mut batch = Batch::at_for_test(Timestamp::from_millis(30));
-        batch.insert_input(ManagedRow::insert().id(1).body("first".into()))?;
-        // Transfer Entry 2's only inbound reference from a copied mapping to a new document.
-        // Operation 12 points outside the copied rows to exercise refusal of the whole batch.
-        batch.delete::<CopyMapping>(3)?;
-        batch.insert(&Document {
-            id: 1,
-            entry_id: if operation == 12 { 99 } else { 2 },
-            title: "first".into(),
-            note: None,
-            published: true,
-            score: 1,
-            previous_score: None,
-            priority: None,
-        })?;
-        db.commit(batch)?;
-        let documents = db.index_prefix::<Document>("entry_id,score", &[2_u64.into()], 2)?;
-
-        return Ok((
-            count == 0
-                && db.get::<ManagedRow>(1)?.is_some()
-                && db.get::<CopyMapping>(3)?.is_none()
-                && matches!(documents.as_slice(), [doc] if doc.id == 1 && doc.entry_id == 2),
-            None,
-            vec![],
-        ));
-    }
-    let mut copy = SchemaCopy::resume(source_memory, target_memory, source, target, &transition)?;
-    let complete = match operation {
-        3 => match copy.next_entity() {
-            Some("A_Mapping") => copy.copy_unchanged::<CopyMapping>(2, 4096)?.complete,
-            Some("Entry") => {
-                copy.copy_next::<EntryV2, EntryV3>(2, 4096, |row, _| {
-                    Ok(EntryV3 {
-                        id: row.id,
-                        category: row.category,
-                        amount: row.amount + 1000,
-                        note: "v3".into(),
-                    })
-                })?
-                .complete
-            }
-            Some("Z_Empty") => copy.copy_unchanged::<CopyEmpty>(2, 4096)?.complete,
-            _ => return Err(Error::InvalidTransition),
-        },
-        4 => copy.validate_next(2)?,
-        5 => {
-            let mut route = load_route()?;
-            if *route.get() != 2 {
-                return Err(Error::InvalidTransition);
-            }
-            copy.publish()?;
-            route.set(3);
-
-            return Ok((true, None, vec![]));
-        }
-        9 => copy.cancel_step(2)?,
-        _ => return Err(Error::InvalidTransition),
+        Ok((true, None, rows))
     };
 
-    Ok((complete, copy.next_entity().map(str::to_owned), vec![]))
+    match operation {
+        CleanFirstSource => {
+            let (_, _, previous) = whole_declaration()?;
+            let memory = copy_memory(&host, COPY_SOURCE);
+            let mut retired = RetiredSource::resume(memory, &previous, [7; 16], [8; 16])?;
+            Ok((retired.cleanup_step(2)?, None, vec![]))
+        }
+        SeedSource => {
+            seed_next_source(Database::open(source_memory(), source()?)?)?;
+            StableCell::create(route_memory(), 2_u8);
+            Ok((true, None, vec![]))
+        }
+        ReadSource => read_source(),
+        ReadRoute => match *load_route()?.get() {
+            2 => read_source(),
+            3 => {
+                let (_, target, _) = declaration()?;
+                let db = Database::open(target_memory(), target)?;
+                let rows = db
+                    .page::<EntryV3>(None, 32)?
+                    .rows
+                    .into_iter()
+                    .map(|row| (row.id, row.category, row.amount))
+                    .collect();
+                Ok((true, None, rows))
+            }
+            _ => Err(Error::Corrupt),
+        },
+        FreezeSource => {
+            let (source, _, transition) = declaration()?;
+            Database::open(source_memory(), source)?.begin_maintenance(&transition)?;
+            Ok((false, None, vec![]))
+        }
+        CleanSecondSource => {
+            let (_, _, transition) = declaration()?;
+            let mut retired =
+                RetiredSource::resume(source_memory(), &transition, [8; 16], [9; 16])?;
+            Ok((retired.cleanup_step(2)?, None, vec![]))
+        }
+        BeginCopy => {
+            let (source, target, transition) = declaration()?;
+            let copy = Maintenance::resume(source_memory(), &transition)?.begin_copy(
+                target_memory(),
+                source,
+                target,
+                [9; 16],
+            )?;
+            Ok((false, copy.next_entity().map(str::to_owned), vec![]))
+        }
+        CheckReference => {
+            let (_, target, _) = declaration()?;
+            let mut db = Database::open(target_memory(), target)?;
+            let mut batch = Batch::new();
+            batch.delete::<EntryV3>(2)?;
+            let restricted = matches!(db.commit(batch), Err(Error::ReferenceViolation));
+            let rows = db.index_prefix::<EntryV3>("note", &["v3".into()], 32)?;
+
+            Ok((
+                restricted,
+                None,
+                rows.into_iter()
+                    .map(|row| (row.id, row.category, row.amount))
+                    .collect(),
+            ))
+        }
+        TransferReference { entry_id } => {
+            let (_, target, _) = declaration()?;
+            transfer_next_reference(Database::open(target_memory(), target)?, entry_id)
+        }
+        Resume(step) => {
+            let (source, target, transition) = declaration()?;
+            let mut copy = SchemaCopy::resume(
+                source_memory(),
+                target_memory(),
+                source,
+                target,
+                &transition,
+            )?;
+            let complete = match step {
+                NextCopyStep::Copy => copy_next_entity(&mut copy)?,
+                NextCopyStep::Validate => copy.validate_next(2)?,
+                NextCopyStep::Cancel => copy.cancel_step(2)?,
+                NextCopyStep::Publish => {
+                    let mut route = load_route()?;
+                    if *route.get() != 2 {
+                        return Err(Error::InvalidTransition);
+                    }
+                    copy.publish()?;
+                    route.set(3);
+                    return Ok((true, None, vec![]));
+                }
+                NextCopyStep::Unknown => return Err(Error::InvalidTransition),
+            };
+            Ok((complete, copy.next_entity().map(str::to_owned), vec![]))
+        }
+    }
+}
+
+fn seed_next_source(mut db: Database) -> Result<(), Error> {
+    let mut batch = Batch::new();
+    batch.replace(&EntryV2 {
+        id: 0,
+        category: 1,
+        amount: 999,
+    })?;
+    batch.insert(&EntryV2 {
+        id: 2,
+        category: 1,
+        amount: 222,
+    })?;
+    batch.insert(&CopyMapping { id: 3, entry: 2 })?;
+    db.commit(batch)
+}
+
+fn transfer_next_reference(mut db: Database, entry_id: u64) -> Result<WholeCopyReply, Error> {
+    let count = db.query::<ManagedRow>().count()?.value;
+    let mut batch = Batch::at_for_test(Timestamp::from_millis(30));
+    batch.insert_input(ManagedRow::insert().id(1).body("first".into()))?;
+    // Transfer Entry 2's only inbound reference from a copied mapping to a new document.
+    // An absent entry exercises refusal of the whole batch.
+    batch.delete::<CopyMapping>(3)?;
+    batch.insert(&Document {
+        id: 1,
+        entry_id,
+        title: "first".into(),
+        note: None,
+        published: true,
+        score: 1,
+        previous_score: None,
+        priority: None,
+    })?;
+    db.commit(batch)?;
+    let documents = db.index_prefix::<Document>("entry_id,score", &[2_u64.into()], 2)?;
+
+    Ok((
+        count == 0
+            && db.get::<ManagedRow>(1)?.is_some()
+            && db.get::<CopyMapping>(3)?.is_none()
+            && matches!(documents.as_slice(), [doc] if doc.id == 1 && doc.entry_id == 2),
+        None,
+        vec![],
+    ))
+}
+
+fn copy_next_entity(copy: &mut SchemaCopy) -> Result<bool, Error> {
+    Ok(match copy.next_entity() {
+        Some("A_Mapping") => copy.copy_unchanged::<CopyMapping>(2, 4096)?.complete,
+        Some("Entry") => {
+            copy.copy_next::<EntryV2, EntryV3>(2, 4096, |row, _| {
+                Ok(EntryV3 {
+                    id: row.id,
+                    category: row.category,
+                    amount: row.amount + 1000,
+                    note: "v3".into(),
+                })
+            })?
+            .complete
+        }
+        Some("Z_Empty") => copy.copy_unchanged::<CopyEmpty>(2, 4096)?.complete,
+        _ => return Err(Error::InvalidTransition),
+    })
 }

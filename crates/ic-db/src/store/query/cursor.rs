@@ -2,7 +2,7 @@
 
 use super::{
     ENTITY_PREFIX_BYTES, MemberNeedle, Plan, Projection, Request, TermOperand, distinct,
-    index_owner_suffix,
+    split_index_key,
 };
 use crate::{EntitySchema, Error};
 use sha2::{Digest, Sha256};
@@ -171,8 +171,9 @@ impl Plan<'_> {
         hash.update(schema);
         hash.update(incarnation);
         hash.update([u8::from(request.descending)]);
-        hash.update((self.cursor_prefix_len as u32).to_le_bytes());
-        hash.update(&self.prefix[..self.cursor_prefix_len]);
+        let prefix = self.cursor_prefix();
+        hash.update((prefix.len() as u32).to_le_bytes());
+        hash.update(prefix);
         for term in &self.terms {
             hash_term(&mut hash, term, entity);
         }
@@ -259,19 +260,17 @@ impl Plan<'_> {
             return Err(Error::InvalidCursor);
         }
         let bytes = cursor.position.as_slice();
-        if bytes.len() > crate::MAX_INDEX_KEY_BYTES
-            || !bytes.starts_with(&self.prefix[..self.cursor_prefix_len])
-        {
+        if bytes.len() > crate::MAX_INDEX_KEY_BYTES || !bytes.starts_with(self.cursor_prefix()) {
             return Err(Error::InvalidCursor);
         }
-        if let Some(index) = self.index {
-            let mut remaining = index_owner_suffix(entity, index, bytes)?;
-            if !index.unique {
-                entity.decode_key(remaining)?;
-                remaining = &[];
-            }
-            if !remaining.is_empty() {
-                return Err(Error::InvalidCursor);
+        if let Some(index) = self.path().index {
+            let (_, owner) = split_index_key(entity, index, bytes, index.fields.len())?;
+            if index.unique {
+                if !owner.is_empty() {
+                    return Err(Error::InvalidCursor);
+                }
+            } else {
+                entity.decode_key(owner)?;
             }
         } else {
             entity.decode_key(

@@ -1,5 +1,22 @@
 # IC DB changelog
 
+## [0.53.6] - Unreleased
+
+### 🔄 Changed
+
+- Exact browse lookups build keys in schema order without allocating a full row of operands. In-memory sorts resolve optional-field encoding once per sort field. Direct and nested literal filters share operand validation and encoding.
+- Query planning carries the selected index and its seek prefix through execution and plan inspection. Sorted and DISTINCT scans share the validated row representation.
+- Cursor validation and DISTINCT paging share secondary-key decoding. Composite-key order matching skips an intermediate list of requested fields.
+- Range and merged scans use the same key/value representation. Retained DISTINCT pages borrow the selected keys for decoding.
+- Retained DISTINCT jobs track first-seen positions as group state and preserve the existing checkpoint encoding.
+- Schema field declarations validate options by primitive type. The fixture CLI shares filter and order arguments and selector help across `query` and `aggregate`.
+- Bulk primary-key reads sort and group input positions for one storage lookup per distinct key. Results retain their original positions, including duplicates and misses.
+
+### 🛠️ Tooling
+
+- The qualification lockfile selects ic-blob-storage and ic-blob-storage-wire 0.118.5. The next mounted-host qualification refresh will evaluate Canic and canic-macros 0.304.2 against the current 0.303.0 fixture.
+- Release preparation uses the qualified ic-build 0.84.1 metadata editor and ic-testkit 0.111.0 launcher. The next host-tool refresh will evaluate ic-build 0.87.8 and the ic-testkit 0.111.1 launcher. The Testkit library already resolves to 0.111.1.
+
 ## [0.53.5] - 2026-12-05
 
 ### 🛠️ Tooling

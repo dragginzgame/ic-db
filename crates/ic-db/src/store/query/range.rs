@@ -107,12 +107,12 @@ fn literal<'a>(term: &'a Term<'_>) -> Option<&'a [u8]> {
 }
 
 #[derive(Clone, Copy)]
-struct Component<'a> {
-    name: &'a str,
+struct Component {
+    name: &'static str,
     has_suffix: bool,
 }
 
-impl Component<'_> {
+impl Component {
     // Only a singleton can use a partial component such as the optional-present tag.
     fn operand<'a>(
         self,
@@ -180,11 +180,11 @@ enum ClauseKind {
 
 // A non-unique index stores the owner key immediately after all declared
 // components. Once they are fixed, owner comparisons bound complete keys.
-fn next_field<'a>(
-    entity: &'a EntitySchema,
-    index: Option<&'a IndexSchema>,
+fn next_field(
+    entity: &EntitySchema,
+    index: Option<&IndexSchema>,
     fixed: usize,
-) -> Option<Component<'a>> {
+) -> Option<Component> {
     if let Some(index) = index {
         if let Some(field) = index.fields.get(fixed) {
             return Some(Component {
@@ -222,7 +222,7 @@ enum ClauseBound<'a> {
 impl<'a> ClauseBound<'a> {
     fn for_field(
         entity: &EntitySchema,
-        component: Component<'_>,
+        component: Component,
         clause: &'a [Term],
         prefix_len: usize,
     ) -> Result<Option<Self>, Error> {
@@ -282,20 +282,13 @@ impl<'a> ClauseBound<'a> {
 #[cfg(feature = "explain")]
 pub(super) fn bounds_clause(
     entity: &EntitySchema,
-    plan: &Plan<'_>,
+    path: super::order::PathRef<'_>,
     prefix: &ScanPrefix,
     terms: &[Term<'_>],
 ) -> Result<bool, Error> {
-    for (component, len) in [
-        (
-            next_field(entity, plan.index, plan.fixed_components),
-            plan.prefix.len(),
-        ),
-        (prefix.owner_tail(entity), prefix.bytes.len()),
-    ] {
-        if let Some(field) = component
-            && ClauseBound::for_field(entity, field, terms, len)?.is_some()
-        {
+    let (leading, owner) = prefix.components(entity, path);
+    for (field, base) in leading.into_iter().chain(owner) {
+        if ClauseBound::for_field(entity, field, terms, base.len())?.is_some() {
             return Ok(true);
         }
     }
@@ -318,7 +311,7 @@ pub(super) fn key_range_proves_clause(
 
 fn component_proves_clause(
     entity: &EntitySchema,
-    component: Component<'_>,
+    component: Component,
     clause: &[Term],
     prefix_len: usize,
 ) -> bool {
@@ -408,7 +401,7 @@ pub(super) fn preserves_primary_bounds(
             entity,
             next_field(entity, None, 0).expect("primary key admitted"),
             clause,
-            plan.prefix.len(),
+            plan.path().prefix.len(),
         )
         .ok()
         .flatten()
@@ -463,34 +456,28 @@ pub(super) fn empty_input(entity: &EntitySchema, request: &Request<'_>, plan: &P
             }
         }
     }
-    super::order::has_conflicting_predicates(entity, request, plan.index)
+    super::order::has_conflicting_predicates(entity, request, plan.path().index)
 }
 
 // The admitted secondary prefix may be followed by the primary owner. Equal
 // leading owner fields shift the next range comparison further into the tuple.
+type BoundComponent<'a> = Option<(Component, &'a [u8])>;
+
 pub(super) struct ScanPrefix {
     bytes: Vec<u8>,
     fixed_owner: usize,
 }
 impl ScanPrefix {
-    pub(super) fn new(entity: &EntitySchema, request: &Request<'_>, plan: &Plan<'_>) -> Self {
-        Self::for_path(
-            entity,
-            request,
-            plan.index,
-            plan.fixed_components,
-            &plan.prefix,
-        )
-    }
-
-    pub(super) fn for_path(
+    pub(super) fn new(
         entity: &EntitySchema,
         request: &Request<'_>,
-        index: Option<&IndexSchema>,
-        fixed: usize,
-        base: &[u8],
+        super::order::PathRef {
+            index,
+            fixed,
+            prefix,
+        }: super::order::PathRef<'_>,
     ) -> Self {
-        let mut bytes = base.to_vec();
+        let mut bytes = prefix.to_vec();
         let mut fixed_owner = 0;
         if !request.predicates.is_empty()
             && index.is_none_or(|index| !index.unique && fixed == index.fields.len())
@@ -509,7 +496,19 @@ impl ScanPrefix {
         })
     }
 
-    fn owner_tail(&self, entity: &EntitySchema) -> Option<Component<'static>> {
+    fn components<'a, 'p>(
+        &'a self,
+        entity: &EntitySchema,
+        path: super::order::PathRef<'p>,
+    ) -> (BoundComponent<'p>, BoundComponent<'a>) {
+        (
+            next_field(entity, path.index, path.fixed).map(|field| (field, path.prefix)),
+            self.owner_tail(entity)
+                .map(|field| (field, self.bytes.as_slice())),
+        )
+    }
+
+    fn owner_tail(&self, entity: &EntitySchema) -> Option<Component> {
         let name = *entity.primary_key.get(self.fixed_owner)?;
         (self.fixed_owner > 0).then_some(Component {
             name,
@@ -526,15 +525,14 @@ pub(super) fn bounds(
     if empty_input(entity, request, plan) {
         return Ok(None);
     }
-    let prefix = ScanPrefix::new(entity, request, plan);
+    let path = plan.path();
+    let prefix = ScanPrefix::new(entity, request, path);
     if prefix.bytes.len() > crate::MAX_INDEX_KEY_BYTES {
         return Ok(None);
     }
-    let next = next_field(entity, plan.index, plan.fixed_components);
-    let exact = next.is_none() || prefix.fixed_owner == entity.primary_key.len();
-    let tail = prefix
-        .owner_tail(entity)
-        .map(|field| (field, prefix.bytes.clone()));
+    let (leading, owner) = prefix.components(entity, path);
+    let exact = leading.is_none() || prefix.fixed_owner == entity.primary_key.len();
+    let owner = owner.map(|(field, base)| (field, base.to_vec()));
     let mut lower = Endpoint {
         key: StoreKey::new(prefix.bytes)?,
         inclusive: true,
@@ -550,68 +548,66 @@ pub(super) fn bounds(
             inclusive: false,
         }
     };
-    for (component, base) in next
-        .map(|field| (field, plan.prefix.as_slice()))
-        .into_iter()
-        .chain(
-            tail.as_ref()
-                .map(|(field, bytes)| (*field, bytes.as_slice())),
-        )
-    {
+    for (component, base) in leading.into_iter().chain(
+        owner
+            .as_ref()
+            .map(|(field, base)| (*field, base.as_slice())),
+    ) {
         // Skip the whole prefix when later fields or an owner suffix can follow it.
         let component_key = |operand: &[u8], after: bool| {
             let bytes = [base, operand].concat();
             StoreKey::new(if after { successor(bytes)? } else { bytes })
         };
         for clause in plan.clauses() {
-            let (term, comparison, operand) =
-                match ClauseBound::for_field(entity, component, clause, base.len())? {
-                    Some(ClauseBound::Single {
-                        term,
-                        comparison,
-                        key,
-                    }) => (term, comparison, key),
-                    Some(ClauseBound::Membership { low, high }) => {
-                        lower.tighten(component_key(low, false)?, true, Ordering::Greater);
-                        upper.tighten(
-                            component_key(high, component.has_suffix)?,
-                            !component.has_suffix,
-                            Ordering::Less,
-                        );
-                        continue;
+            let Some(bound) = ClauseBound::for_field(entity, component, clause, base.len())? else {
+                continue;
+            };
+            use Bound::{Excluded, Included, Unbounded};
+            let mut suffix = component.has_suffix;
+            let (low, high) = match bound {
+                ClauseBound::Membership { low, high } => (Included(low), Included(high)),
+                ClauseBound::Single {
+                    term,
+                    comparison,
+                    key,
+                } => match comparison {
+                    Comparison::Eq => (Included(key), Included(key)),
+                    Comparison::StartsWith => {
+                        suffix = true;
+                        (Included(key), Included(key))
                     }
-                    None => continue,
-                };
-            // Less-than predicates require presence too. Their upper bound alone
-            // would include the optional absent component (00) before present (01).
-            if term.field.optional(entity) && matches!(comparison, Comparison::Lt | Comparison::Le)
-            {
-                lower.tighten(component_key(&[1], false)?, true, Ordering::Greater);
+                    Comparison::Gt => (Excluded(key), Unbounded),
+                    Comparison::Ge => (Included(key), Unbounded),
+                    Comparison::Lt | Comparison::Le => {
+                        // Absent (00) precedes every present optional value (01).
+                        let low = if term.field.optional(entity) {
+                            Included(&[1][..])
+                        } else {
+                            Unbounded
+                        };
+                        let high = if comparison == Comparison::Lt {
+                            Excluded(key)
+                        } else {
+                            Included(key)
+                        };
+                        (low, high)
+                    }
+                    _ => continue,
+                },
+            };
+            match low {
+                Included(key) => lower.tighten(component_key(key, false)?, true, Ordering::Greater),
+                Excluded(key) => {
+                    lower.tighten(component_key(key, suffix)?, suffix, Ordering::Greater)
+                }
+                Unbounded => {}
             }
-
-            match comparison {
-                Comparison::Eq | Comparison::StartsWith => {
-                    lower.tighten(component_key(operand, false)?, true, Ordering::Greater);
-                    let prefix = component.has_suffix || comparison == Comparison::StartsWith;
-                    upper.tighten(component_key(operand, prefix)?, !prefix, Ordering::Less);
+            match high {
+                Included(key) => {
+                    upper.tighten(component_key(key, suffix)?, !suffix, Ordering::Less)
                 }
-                Comparison::Gt => lower.tighten(
-                    component_key(operand, component.has_suffix)?,
-                    component.has_suffix,
-                    Ordering::Greater,
-                ),
-                Comparison::Ge => {
-                    lower.tighten(component_key(operand, false)?, true, Ordering::Greater)
-                }
-                Comparison::Lt => {
-                    upper.tighten(component_key(operand, false)?, false, Ordering::Less)
-                }
-                Comparison::Le => upper.tighten(
-                    component_key(operand, component.has_suffix)?,
-                    !component.has_suffix,
-                    Ordering::Less,
-                ),
-                _ => {}
+                Excluded(key) => upper.tighten(component_key(key, false)?, false, Ordering::Less),
+                Unbounded => {}
             }
         }
     }

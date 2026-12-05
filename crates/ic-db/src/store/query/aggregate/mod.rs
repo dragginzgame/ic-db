@@ -118,27 +118,27 @@ impl GroupRequest<'_> {
     fn admit(
         &self,
         entity: &EntitySchema,
-        reducer: &Reducer,
+        reducer: Option<&Reducer>,
         summary_sum: Option<ValueSchema>,
     ) -> Result<Selection, Error> {
-        let field = match reducer {
-            Reducer::Keys(_) => {
-                let order = self.order.unwrap_or_default();
-                if !self.predicates.is_empty()
-                    || !matches!(
-                        order,
-                        GroupOrder::Key | GroupOrder::KeyDescending | GroupOrder::FirstOccurrence
-                    )
-                {
-                    return Err(Error::InvalidQuery);
-                }
-
-                return Ok(Selection {
-                    predicates: Vec::new(),
+        let Some(reducer) = reducer else {
+            let order = self.order.unwrap_or_default();
+            if !self.predicates.is_empty()
+                || !matches!(
                     order,
-                    optional: false,
-                });
+                    GroupOrder::Key | GroupOrder::KeyDescending | GroupOrder::FirstOccurrence
+                )
+            {
+                return Err(Error::InvalidQuery);
             }
+
+            return Ok(Selection {
+                predicates: Vec::new(),
+                order,
+                optional: false,
+            });
+        };
+        let field = match reducer {
             Reducer::Count { .. } | Reducer::Distinct { .. } => ValueSchema {
                 value: FieldType::Nat64,
                 optional: false,
@@ -814,7 +814,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         plan: &mut Plan<'a>,
         probe: Option<MemberProbe>,
     ) -> Result<(), Error> {
-        if plan.index.is_none() {
+        if plan.path().index.is_none() {
             super::order::select_filtered_path(E::SCHEMA, &self.request, plan, probe)?
                 .apply_index(E::SCHEMA, plan);
         }
@@ -954,7 +954,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
     ) -> Result<Aggregate<Vec<T>>, Error> {
         let mut groups = self
             .request
-            .admit_groups(E::SCHEMA, plan, initial, summary_sum)?;
+            .admit_groups(E::SCHEMA, plan, Some(initial), summary_sum)?;
         let page = self.scan_aggregate(plan, Accumulator::Groups(&mut groups))?;
 
         let mut output_bytes = 0;
@@ -1017,14 +1017,14 @@ impl<'a> super::Request<'a> {
         &self,
         entity: &EntitySchema,
         plan: &Plan<'_>,
-        initial: Reducer,
+        initial: Option<Reducer>,
         summary_sum: Option<ValueSchema>,
     ) -> Result<Groups, Error> {
         if summary_sum.is_none() && matches!(self.groups.order, Some(GroupOrder::Summary(..))) {
             return Err(Error::InvalidQuery);
         }
         Ok(Groups {
-            selection: self.groups.admit(entity, &initial, summary_sum)?,
+            selection: self.groups.admit(entity, initial.as_ref(), summary_sum)?,
             summary_sum,
             mask: plan.row_output.mask().ok_or(Error::InvalidQuery)?,
             initial,
@@ -1172,7 +1172,6 @@ impl EncodedValue {
 
 #[derive(Clone)]
 pub(super) enum Reducer {
-    Keys(u8),
     Numeric(numeric::NumericAggregate),
     Distinct {
         mask: u32,
@@ -1216,7 +1215,6 @@ impl Reducer {
 
     fn retained_bytes(&self) -> usize {
         match self {
-            Self::Keys(_) => 0,
             Self::Numeric(state) => state.retained_bytes(),
             Self::Count { .. } => 8,
             Self::Distinct { key_bytes, .. } => 8 + key_bytes,
@@ -1228,7 +1226,6 @@ impl Reducer {
 
     fn finish(self, needs_numeric_key: bool) -> Result<Completed, Error> {
         match self {
-            Self::Keys(_) => Ok(Completed::Key),
             Self::Count { total, .. } => Ok(Completed::Count(total)),
             Self::Distinct { seen, .. } => Ok(Completed::Count(seen.len() as u64)),
             Self::Extremum { selected, .. } => Ok(Completed::Value(selected)),
@@ -1243,7 +1240,6 @@ impl Reducer {
         allowance: usize,
     ) -> Result<(), Error> {
         match self {
-            Self::Keys(_) => {}
             Self::Numeric(state) => state.push(row.values)?,
             Self::Distinct {
                 mask,
@@ -1382,18 +1378,39 @@ impl Completed {
     }
 }
 
+enum GroupState {
+    FirstSeen(u8),
+    Measure(Reducer),
+}
+
+impl GroupState {
+    fn new(initial: Option<&Reducer>, position: u8) -> Self {
+        match initial {
+            Some(reducer) => Self::Measure(reducer.clone()),
+            None => Self::FirstSeen(position),
+        }
+    }
+
+    fn retained_bytes(&self) -> usize {
+        match self {
+            Self::FirstSeen(_) => 0,
+            Self::Measure(reducer) => reducer.retained_bytes(),
+        }
+    }
+}
+
 pub(super) struct Groups {
     summary_sum: Option<ValueSchema>,
     selection: Selection,
     mask: u32,
-    // Never advanced: each new group receives its own empty reducer state.
-    initial: Reducer,
-    rows: BTreeMap<Box<[u8]>, (Vec<u8>, Reducer)>,
+    // Keys-only jobs retain an insertion ordinal in place of a measure.
+    initial: Option<Reducer>,
+    rows: BTreeMap<Box<[u8]>, (Vec<u8>, GroupState)>,
     state_bytes: usize,
 }
 impl Groups {
     fn max_keys(&self) -> usize {
-        if matches!(self.initial, Reducer::Keys(_)) {
+        if self.initial.is_none() {
             usize::from(u8::MAX)
         } else {
             MAX_GROUPS
@@ -1404,7 +1421,7 @@ impl Groups {
     fn first_occurrences(&self) -> Result<Vec<&[u8]>, Error> {
         let mut ordered = vec![&[][..]; self.rows.len()];
         for (bytes, reducer) in self.rows.values() {
-            let Reducer::Keys(position) = reducer else {
+            let GroupState::FirstSeen(position) = reducer else {
                 return Err(Error::Corrupt);
             };
             ordered[usize::from(*position)] = bytes;
@@ -1420,7 +1437,10 @@ impl Groups {
                 self.selection.order,
                 GroupOrder::AggregateAscending | GroupOrder::AggregateDescending
             );
-        let finalized = self.rows.into_values().map(|(record, reducer)| {
+        let finalized = self.rows.into_values().map(|(record, state)| {
+            let GroupState::Measure(reducer) = state else {
+                return Err(Error::Corrupt);
+            };
             let previous = reducer.retained_bytes();
             let (result, accepted) = if let Some(sum) = self.summary_sum {
                 let Reducer::Numeric(state) = reducer else {
@@ -1446,35 +1466,38 @@ impl Groups {
     fn push(&mut self, row: &ScanRow<'_>, scratch: &mut Vec<u8>) -> Result<(), Error> {
         comparison_key(row.entity, self.mask, row.values, scratch)?;
         let available = MAX_STATE_BYTES - self.state_bytes;
-        if let Some((_, reducer)) = self.rows.get_mut(scratch.as_slice()) {
-            let previous = reducer.retained_bytes();
-            reducer.push(row, scratch, available + previous)?;
-            self.state_bytes = self.state_bytes - previous + reducer.retained_bytes();
+        if let Some((_, state)) = self.rows.get_mut(scratch.as_slice()) {
+            if let GroupState::Measure(reducer) = state {
+                let previous = reducer.retained_bytes();
+                reducer.push(row, scratch, available + previous)?;
+                self.state_bytes = self.state_bytes - previous + reducer.retained_bytes();
+            }
             return Ok(());
         }
 
         let count = self.rows.len();
         let size = projection_size(row.spans, self.mask);
         let base = scratch.len() + size;
-        if count == self.max_keys() || base + self.initial.retained_bytes() > available {
+        if count == self.max_keys()
+            || base + self.initial.as_ref().map_or(0, Reducer::retained_bytes) > available
+        {
             return Err(Error::Limit);
         }
         // The reducer can reuse scratch as soon as the new group's key is owned.
         let key = Box::<[u8]>::from(scratch.as_slice());
-        let mut reducer = self.initial.clone();
-        if let Reducer::Keys(position) = &mut reducer {
-            *position = count as u8;
+        let mut state = GroupState::new(self.initial.as_ref(), count as u8);
+        if let GroupState::Measure(reducer) = &mut state {
+            reducer.push(row, scratch, available - base)?;
         }
-        reducer.push(row, scratch, available - base)?;
         let output = copy_projection(row.bytes, row.spans, self.mask, size);
         // Map/set nodes and fixed bookkeeping are independently bounded by the
         // group and per-group distinct cardinality caps.
-        let retained = key.len() + output.capacity() + reducer.retained_bytes();
+        let retained = key.len() + output.capacity() + state.retained_bytes();
         if retained > available {
             return Err(Error::Limit);
         }
         self.state_bytes += retained;
-        self.rows.insert(key, (output, reducer));
+        self.rows.insert(key, (output, state));
 
         Ok(())
     }

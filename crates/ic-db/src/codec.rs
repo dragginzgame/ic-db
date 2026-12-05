@@ -23,18 +23,20 @@ pub(crate) fn subaccount_parts(value: Option<&Subaccount>) -> (u8, &[u8]) {
     }
 }
 
-pub(crate) fn split_subaccount(bytes: &[u8]) -> Result<(Option<&Subaccount>, &[u8]), Error> {
-    match bytes.split_first() {
-        Some((0, rest)) => Ok((None, rest)),
+pub(crate) fn read_subaccount<'a>(bytes: &mut &'a [u8]) -> Result<Option<&'a Subaccount>, Error> {
+    let (subaccount, rest) = match bytes.split_first() {
+        Some((0, rest)) => (None, rest),
         Some((1, payload)) => {
             let (sub, rest) = payload.split_first_chunk::<32>().ok_or(Error::Corrupt)?;
             if *sub == [0; 32] {
                 return Err(Error::Corrupt);
             }
-            Ok((Some(sub), rest))
+            (Some(sub), rest)
         }
-        _ => Err(Error::Corrupt),
-    }
+        _ => return Err(Error::Corrupt),
+    };
+    *bytes = rest;
+    Ok(subaccount)
 }
 
 /// Read the length prefix of a Text, Blob or collection span already validated by inspect_fields.
@@ -488,65 +490,54 @@ impl<'a> Decoder<'a> {
             Ok(())
         };
 
+        // Each decoder returns its native Ord type. The walk and payload checks are identical.
+        macro_rules! check_keys {
+            ($read:expr) => {
+                self.ordered(count, $read, read_value, |_, ()| {})
+            };
+        }
+
         if let Some(rule) = item.newtype_rule() {
             return match rule {
                 crate::NewtypeRule::Text { .. } => {
-                    self.ordered(count, |r| r.checked_text(rule), read_value, |_, ()| {})
+                    check_keys!(|r| r.checked_text(rule))
                 }
-                crate::NewtypeRule::NonAnonymous => self.ordered(
-                    count,
-                    crate::NonAnonymousPrincipal::decode_from,
-                    read_value,
-                    |_, ()| {},
-                ),
+                crate::NewtypeRule::NonAnonymous => {
+                    check_keys!(crate::NonAnonymousPrincipal::decode_from)
+                }
             };
         }
         match crate::key::operand_type(item) {
-            FieldType::Nat8 => self.ordered(count, Self::nat8, read_value, |_, ()| {}),
-            FieldType::Nat16 => self.ordered(count, Self::nat16, read_value, |_, ()| {}),
-            FieldType::Nat32 => self.ordered(count, Self::nat32, read_value, |_, ()| {}),
-            FieldType::Nat64 => self.ordered(count, Self::nat64, read_value, |_, ()| {}),
-            FieldType::Nat128 => self.ordered(count, Self::nat128, read_value, |_, ()| {}),
-            FieldType::Float32 => self.ordered(count, Self::float32, read_value, |_, ()| {}),
-            FieldType::Float64 => self.ordered(count, Self::float64, read_value, |_, ()| {}),
-            FieldType::Subaccount => self.ordered(count, Self::subaccount, read_value, |_, ()| {}),
-            FieldType::Account => self.ordered(count, Self::account, read_value, |_, ()| {}),
-            FieldType::Ulid => self.ordered(count, Self::ulid, read_value, |_, ()| {}),
-            FieldType::Timestamp => self.ordered(count, Self::timestamp, read_value, |_, ()| {}),
+            FieldType::Nat8 => check_keys!(Self::nat8),
+            FieldType::Nat16 => check_keys!(Self::nat16),
+            FieldType::Nat32 => check_keys!(Self::nat32),
+            FieldType::Nat64 => check_keys!(Self::nat64),
+            FieldType::Nat128 => check_keys!(Self::nat128),
+            FieldType::Float32 => check_keys!(Self::float32),
+            FieldType::Float64 => check_keys!(Self::float64),
+            FieldType::Subaccount => check_keys!(Self::subaccount),
+            FieldType::Account => check_keys!(Self::account),
+            FieldType::Ulid => check_keys!(Self::ulid),
+            FieldType::Timestamp => check_keys!(Self::timestamp),
             FieldType::Decimal { scale } => {
-                self.ordered(count, |r| r.decimal(scale), read_value, |_, ()| {})
+                check_keys!(|r| r.decimal(scale))
             }
-            FieldType::Duration => self.ordered(count, Self::duration, read_value, |_, ()| {}),
-            FieldType::Date => self.ordered(count, Self::date, read_value, |_, ()| {}),
-            FieldType::U256 => self.ordered(count, Self::u256, read_value, |_, ()| {}),
-            FieldType::Int8 => self.ordered(count, Self::int8, read_value, |_, ()| {}),
-            FieldType::Int16 => self.ordered(count, Self::int16, read_value, |_, ()| {}),
-            FieldType::Int32 => self.ordered(count, Self::int32, read_value, |_, ()| {}),
-            FieldType::Int64 => self.ordered(count, Self::int64, read_value, |_, ()| {}),
-            FieldType::Int128 => self.ordered(count, Self::int128, read_value, |_, ()| {}),
-            FieldType::Bool => self.ordered(count, Self::boolean, read_value, |_, ()| {}),
-            FieldType::Principal => self.ordered(count, Self::principal, read_value, |_, ()| {}),
-            FieldType::Text { max_bytes } => self.ordered(
-                count,
-                |r| r.text_ref(max_bytes as usize),
-                read_value,
-                |_, ()| {},
-            ),
-            FieldType::Blob { max_bytes } => self.ordered(
-                count,
-                |r| r.blob_ref(max_bytes as usize),
-                read_value,
-                |_, ()| {},
-            ),
+            FieldType::Duration => check_keys!(Self::duration),
+            FieldType::Date => check_keys!(Self::date),
+            FieldType::U256 => check_keys!(Self::u256),
+            FieldType::Int8 => check_keys!(Self::int8),
+            FieldType::Int16 => check_keys!(Self::int16),
+            FieldType::Int32 => check_keys!(Self::int32),
+            FieldType::Int64 => check_keys!(Self::int64),
+            FieldType::Int128 => check_keys!(Self::int128),
+            FieldType::Bool => check_keys!(Self::boolean),
+            FieldType::Principal => check_keys!(Self::principal),
+            FieldType::Text { max_bytes } => check_keys!(|r| r.text_ref(max_bytes as usize)),
+            FieldType::Blob { max_bytes } => check_keys!(|r| r.blob_ref(max_bytes as usize)),
             FieldType::Named(link) => {
                 let count_variants = unit_enum_len((link.definition)()).ok_or(Error::Corrupt)?;
 
-                self.ordered(
-                    count,
-                    |r| r.unit_enum(count_variants),
-                    read_value,
-                    |_, ()| {},
-                )
+                check_keys!(|r| r.unit_enum(count_variants))
             }
             FieldType::List { .. } => Err(Error::Corrupt),
         }
@@ -570,7 +561,8 @@ impl<'a> Decoder<'a> {
     }
 
     fn tagged_subaccount(&mut self) -> Result<Option<Subaccount>, Error> {
-        let (sub, rest) = split_subaccount(&self.bytes[self.position..])?;
+        let mut rest = &self.bytes[self.position..];
+        let sub = read_subaccount(&mut rest)?;
         self.position = self.bytes.len() - rest.len();
         Ok(sub.copied())
     }

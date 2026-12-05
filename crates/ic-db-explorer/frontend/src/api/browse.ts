@@ -1,3 +1,4 @@
+import { decodeJson } from "./response";
 import type { ResolvedSchema } from "./types";
 
 export type BrowseCell =
@@ -52,6 +53,5 @@ export const fixtureRead: ExplorerHost["readPage"] = async (
     body: JSON.stringify(request),
     signal,
   });
-  if (!response.ok) throw new Error(await response.text());
-  return response.json();
+  return decodeJson<BrowsePage>(response);
 };

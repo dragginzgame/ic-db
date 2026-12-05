@@ -16,32 +16,24 @@ pub(super) struct Keys {
 impl Keys {
     pub fn add(&mut self, item: &ItemStruct, index: &str, components: &[&Field]) {
         // Equivalent named indexes share a lookup shape. Indexes arrive in logical name order.
-        let fields = components.iter().map(|field| &field.name);
-        if !self.components.insert(fields.clone().cloned().collect()) {
+        let fields = components.iter().map(|field| field.name.clone()).collect();
+        if !self.components.insert(fields) {
             return;
         }
         let entity = &item.ident;
-        let suffix = fields
-            .map(|field| {
-                field
-                    .trim_start_matches("r#")
-                    .split('_')
-                    .filter_map(|word| {
-                        let mut chars = word.chars();
-
-                        Some(
-                            chars
-                                .next()?
-                                .to_uppercase()
-                                .chain(chars)
-                                .collect::<String>(),
-                        )
-                    })
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("And");
-        let mut name = format!("{entity}By{suffix}");
+        let mut name = format!("{entity}By");
+        for (position, field) in components.iter().enumerate() {
+            if position != 0 {
+                name.push_str("And");
+            }
+            for word in field.name.trim_start_matches("r#").split('_') {
+                let mut chars = word.chars();
+                if let Some(first) = chars.next() {
+                    name.extend(first.to_uppercase());
+                    name.push_str(chars.as_str());
+                }
+            }
+        }
         // Distinct legal field spellings can have the same Rust type capitalization.
         while !self.names.insert(name.clone()) {
             name.push('_');

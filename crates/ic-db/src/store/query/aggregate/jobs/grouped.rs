@@ -6,7 +6,6 @@ use super::{
     AggregateJobs, CountInput, GroupPage, JobHandle, JobStep, ResumePoint, field_binding, pages,
     prepare, start,
 };
-use crate::store::read_revision;
 use crate::{Entity, Error, Timestamp, Value};
 use ic_storage::Memory;
 use sha2::{Digest, Sha256};
@@ -23,14 +22,14 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         input: CountInput<'_>,
     ) -> Result<GroupJob<'a>, Error> {
         let ReductionPlan { plan, reducer } = self.group_count_plan::<K>(input)?;
-        self.retained_groups(plan, reducer, None, input.field())
+        self.retained_groups(plan, Some(reducer), None, input.field())
     }
 
     pub(super) fn summary_job<K: Value, S: Value, A: Value>(&self) -> Result<GroupJob<'a>, Error> {
         let summary = self.summary_plan::<K, S, A>()?;
         self.retained_groups(
             summary.plan,
-            summary.reducer,
+            Some(summary.reducer),
             Some(summary.sum_output),
             None,
         )
@@ -46,7 +45,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         start(
             jobs,
             job.binding,
-            read_revision(&self.db.read()?.map, E::SCHEMA)?,
+            self,
             now,
             expires,
             &Accumulator::Groups(&mut job.groups),
@@ -69,7 +68,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         } = job;
         let mut record = jobs.load(handle)?;
         let page = page.or_else(|| {
-            matches!(groups.initial, Reducer::Keys(_)).then_some(pages::PageRequest {
+            groups.initial.is_none().then_some(pages::PageRequest {
                 size: super::super::MAX_GROUPS,
                 after: None,
             })
@@ -96,13 +95,13 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         &self,
         ReductionPlan { plan, reducer }: ReductionPlan<'p>,
     ) -> Result<GroupJob<'p>, Error> {
-        self.retained_groups(plan, reducer, None, None)
+        self.retained_groups(plan, Some(reducer), None, None)
     }
 
     pub(super) fn retained_groups<'p>(
         &self,
         plan: Plan<'p>,
-        reducer: Reducer,
+        reducer: Option<Reducer>,
         summary_sum: Option<crate::ValueSchema>,
         count_field: Option<&str>,
     ) -> Result<GroupJob<'p>, Error> {
@@ -126,25 +125,25 @@ fn group_binding(
     count_field: Option<&str>,
 ) -> Result<[u8; 32], Error> {
     let mut hash = Sha256::new();
-    match &groups.initial {
-        Reducer::Keys(_) => {
-            hash.update(b"ic-db:distinct-keys-job:v1\0");
-            hash.update(plan.binding);
-            if groups.selection.order == GroupOrder::KeyDescending {
-                hash.update(b"key-descending\0");
-            } else if groups.selection.order == GroupOrder::FirstOccurrence {
-                hash.update(b"first-occurrence:v1\0");
-            }
-
-            return Ok(hash.finalize().into());
+    let Some(reducer) = &groups.initial else {
+        hash.update(b"ic-db:distinct-keys-job:v1\0");
+        hash.update(plan.binding);
+        if groups.selection.order == GroupOrder::KeyDescending {
+            hash.update(b"key-descending\0");
+        } else if groups.selection.order == GroupOrder::FirstOccurrence {
+            hash.update(b"first-occurrence:v1\0");
         }
+
+        return Ok(hash.finalize().into());
+    };
+    match reducer {
         Reducer::Numeric(_) => {
             hash.update(b"ic-db:group-numeric-job:v1\0");
-            hash.update(super::binding(plan, &groups.initial)?);
+            hash.update(super::binding(plan, reducer)?);
         }
         Reducer::Extremum { .. } => {
             hash.update(b"ic-db:group-extremum-job:v1\0");
-            hash.update(super::binding(plan, &groups.initial)?);
+            hash.update(super::binding(plan, reducer)?);
         }
         Reducer::Distinct { mask, .. } => {
             hash.update(b"ic-db:group-distinct-count-job:v1\0");

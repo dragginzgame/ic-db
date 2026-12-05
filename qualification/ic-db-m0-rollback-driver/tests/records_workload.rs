@@ -299,7 +299,9 @@ async fn scalar_queries() {
     eprintln!("ic-db indexed_listing_instructions={instructions}");
 
     let replacement: Row = (7, 0, 707);
-    let (value, _, _) = replace(replacement).await;
+    let (value, instructions, cycles) = replace(replacement).await;
+    eprintln!("ic-db read_modify_write_instructions={instructions}");
+    eprintln!("ic-db read_modify_write_cycles={cycles}");
     assert_eq!(value, Some(replacement));
     *source.iter_mut().find(|row| row.0 == 7).unwrap() = replacement;
     assert_eq!(lookup(7).await.0, Some(replacement));

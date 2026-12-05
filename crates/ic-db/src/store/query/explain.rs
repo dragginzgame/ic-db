@@ -79,9 +79,10 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
                 })
                 .collect::<Vec<_>>()
         };
+        let path = plan.path();
         let mut equality_prefix = Vec::new();
-        if let Some(index) = plan.index {
-            for &field in &index.fields[..plan.fixed_components] {
+        if path.index.is_some() {
+            for &field in path.fixed_index_fields() {
                 let value = order::fixed_prefix_value(entity, request, &plan, field)
                     .ok_or(Error::InvalidQuery)?;
                 equality_prefix.push((field, value));
@@ -89,16 +90,16 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         } else {
             equality_prefix.extend(super::fixed::prefix(entity.primary_key, entity, request));
         }
-        let scan_prefix = range::ScanPrefix::new(entity, request, &plan);
+        let scan_prefix = range::ScanPrefix::new(entity, request, path);
         let mut range_predicates = Vec::new();
         let mut residual = Vec::new();
         for (clause, terms) in plan.admitted_clauses(request) {
-            if range::bounds_clause(entity, &plan, &scan_prefix, terms)? {
+            if range::bounds_clause(entity, path, &scan_prefix, terms)? {
                 range_predicates.push(predicates(clause));
             }
             if !order::clause_covered(
                 entity,
-                (plan.index, plan.fixed_components, plan.prefix.len()),
+                path,
                 clause,
                 terms,
                 &|name| {
@@ -114,7 +115,7 @@ impl<'a, E: Entity, M: Memory> Query<'a, E, M> {
         }
         Ok(QueryPlan {
             union_indexes: plan.union.iter().map(|prefix| prefix.index).collect(),
-            index: plan.index.map(|index| index.name),
+            index: path.index.map(|index| index.name),
             equality_prefix,
             range_predicates,
             bounds,

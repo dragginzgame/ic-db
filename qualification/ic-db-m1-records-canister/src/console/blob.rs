@@ -1,11 +1,7 @@
 //! Fixed Blob result shapes for the local console; the engine owns all query work.
 
 use super::{Page, display, hex};
-use crate::{
-    handles::Query,
-    schema::BinaryObject,
-    transport::{EntityFilters, PayloadFilters},
-};
+use crate::{handles::Query, schema::BinaryObject, transport::PayloadFilters};
 use ic_db::Comparison;
 use ic_db::design::prelude::*;
 use ic_db_cli::selector::FixtureSelect::{self, Rows};
@@ -25,17 +21,6 @@ pub(super) struct Payload {}
 
 #[record(fields(field(name = "optional", value(opt, item(prim = "Blob", max_bytes = 32)))))]
 pub(super) struct Optional {}
-
-pub(super) fn query<'a>(
-    db: &'a crate::handles::Database,
-    filters: &EntityFilters,
-) -> Result<Query<'a, BinaryObject>, String> {
-    if filters.minimum.is_some() || filters.category.is_some() || filters.entry_id.is_some() {
-        return Err("--min, --category and --entry-id do not apply to BinaryObject".into());
-    }
-
-    Ok(db.query::<BinaryObject>())
-}
 
 pub(super) fn optional_hex(value: Option<Vec<u8>>) -> String {
     value.map_or_else(|| "—".into(), |v| hex(&v))

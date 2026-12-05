@@ -1429,6 +1429,13 @@ impl<'a> Term<'a> {
         let (mut selected, mut spans) = (0, 0);
         let position = left.position;
         let field = &entity.fields[position];
+        let literal = |value, ty, optional| -> Result<_, Error> {
+            predicate.comparison.admit(ty, optional, value)?;
+            Ok(TermOperand::Literal {
+                bytes: value.component(optional),
+                value,
+            })
+        };
         let member = if predicate.comparison == Comparison::Contains {
             member_type(field.value)
         } else {
@@ -1439,16 +1446,8 @@ impl<'a> Term<'a> {
                 if !predicate.comparison.supports_record_member() {
                     return Err(Error::InvalidQuery);
                 }
-                let leaf = member.field();
-                predicate
-                    .comparison
-                    .admit(leaf.value, left.optional(entity), value)?;
-                let literal = value.component(left.optional(entity));
                 spans |= 1 << position;
-                TermOperand::Literal {
-                    bytes: literal,
-                    value,
-                }
+                literal(value, member.field().value, left.optional(entity))?
             }
             (QueryOperand::Length(length), _) => {
                 let selected = left.leaf(entity).value;
@@ -1528,12 +1527,7 @@ impl<'a> Term<'a> {
                     } else {
                         return Err(Error::InvalidQuery);
                     }
-                    predicate
-                        .comparison
-                        .admit(field.value, field.optional, value)?;
-                    let bytes = value.component(field.optional);
-
-                    TermOperand::Literal { bytes, value }
+                    literal(value, field.value, field.optional)?
                 }
             }
         };
@@ -1793,14 +1787,19 @@ enum PlanOutput {
     CountPage,
 }
 
+enum SelectedPath<'a> {
+    Primary(Vec<u8>),
+    Secondary {
+        path: order::IndexPath<'a>,
+        // Filter equalities can extend the seek after cursor admission.
+        cursor_prefix_len: usize,
+    },
+}
+
 struct Plan<'a> {
     union: Vec<union::Prefix>,
     primary: usize,
-    index: Option<&'a IndexSchema>,
-    prefix: Vec<u8>,
-    // Bind cursors to the admitted path before filter equalities extend its seek.
-    cursor_prefix_len: usize,
-    fixed_components: usize,
+    selected_path: SelectedPath<'a>,
     terms: Vec<Term<'a>>,
     selected: u32,
     // Non-orderable fields need only their validated optional tags, never key slots.
@@ -1832,11 +1831,28 @@ impl<'a> Plan<'a> {
         })
     }
 
+    fn path(&self) -> order::PathRef<'_> {
+        match &self.selected_path {
+            SelectedPath::Primary(prefix) => order::PathRef::primary(prefix),
+            SelectedPath::Secondary { path, .. } => path.as_ref(),
+        }
+    }
+
+    fn cursor_prefix(&self) -> &[u8] {
+        match &self.selected_path {
+            SelectedPath::Primary(prefix) => prefix,
+            SelectedPath::Secondary {
+                path,
+                cursor_prefix_len,
+            } => &path.prefix[..*cursor_prefix_len],
+        }
+    }
+
     fn use_index(&mut self, entity: &EntitySchema, path: order::IndexPath<'a>) {
-        self.index = Some(path.index);
-        self.cursor_prefix_len = path.prefix.len();
-        self.prefix = path.prefix;
-        self.fixed_components = path.fixed;
+        self.selected_path = SelectedPath::Secondary {
+            cursor_prefix_len: path.prefix.len(),
+            path,
+        };
         self.selected |= entity.key_fields();
     }
 
@@ -1892,10 +1908,7 @@ impl<'a> Plan<'a> {
         let mut plan = Self {
             union: Vec::new(),
             primary,
-            index: None,
-            prefix: prefix(super::ROW_TAG, entity.id, &[]),
-            cursor_prefix_len: ENTITY_PREFIX_BYTES,
-            fixed_components: 0,
+            selected_path: SelectedPath::Primary(prefix(super::ROW_TAG, entity.id, &[])),
             terms: Vec::new(),
             selected: entity.primary_mask(),
             span_fields: 0,
@@ -1957,19 +1970,17 @@ impl<'a> Plan<'a> {
         // can acquire more from its filters after admitting the requested order.
         if request.index.is_some()
             && !request.predicates.is_empty()
-            && let Some(index) = plan.index
+            && let SelectedPath::Secondary { path, .. } = &mut plan.selected_path
         {
-            for (field, value) in
-                fixed::prefix(&index.fields[plan.fixed_components..], entity, request)
-            {
+            for (field, value) in fixed::prefix(&path.index.fields[path.fixed..], entity, request) {
                 let schema = entity.index_field(field).ok_or(Error::InvalidSchema)?;
-                let len = plan.prefix.len();
-                value.append_component(schema.optional, &mut plan.prefix);
-                if plan.prefix.len() > crate::MAX_INDEX_KEY_BYTES {
-                    plan.prefix.truncate(len);
+                let len = path.prefix.len();
+                value.append_component(schema.optional, &mut path.prefix);
+                if path.prefix.len() > crate::MAX_INDEX_KEY_BYTES {
+                    path.prefix.truncate(len);
                     break;
                 }
-                plan.fixed_components += 1;
+                path.fixed += 1;
             }
         }
         if matches!(output, PlanOutput::CountPage) {
@@ -2005,29 +2016,25 @@ impl<'a> Plan<'a> {
 }
 
 // Cursor framing and DISTINCT equivalence boundaries use the same key decoder.
-fn consume_index_component(
+fn split_index_key<'a>(
     entity: &EntitySchema,
     index: &IndexSchema,
-    name: &str,
-    remaining: &mut &[u8],
-) -> Result<(), Error> {
-    let field = entity.index_field(name).ok_or(Error::InvalidQuery)?;
-
-    key::consume_component(remaining, field, index.present_only, Error::InvalidCursor)
-}
-
-fn index_owner_suffix<'a>(
-    entity: &EntitySchema,
-    index: &IndexSchema,
-    stored_key: &'a [u8],
-) -> Result<&'a [u8], Error> {
-    let mut remaining = stored_key
+    position: &'a [u8],
+    components: usize,
+) -> Result<(&'a [u8], &'a [u8]), Error> {
+    let mut remaining = position
         .get(INDEX_PREFIX_BYTES..)
         .ok_or(Error::InvalidCursor)?;
-    for name in index.fields {
-        consume_index_component(entity, index, name, &mut remaining)?;
+    for name in index.fields.iter().take(components) {
+        let field = entity.index_field(name).ok_or(Error::InvalidQuery)?;
+        key::consume_component(
+            &mut remaining,
+            field,
+            index.present_only,
+            Error::InvalidCursor,
+        )?;
     }
-    Ok(remaining)
+    Ok(position.split_at(position.len() - remaining.len()))
 }
 
 // Entity decoding keeps the read guard through the terminal expression. Projections
@@ -2081,55 +2088,26 @@ const fn candidate_byte_limit(row_bytes: usize) -> usize {
 }
 
 enum Scan<'a, R, M: Memory> {
-    Primary(R),
-    Secondary(R),
+    Range(R),
     Merged(union::Merge<'a, M>),
-}
-
-enum IndexEvidence<'a> {
-    Primary,
-    Secondary,
-    Merged(&'a [StoreKey]),
-}
-
-impl<'a> IndexEvidence<'a> {
-    fn keys(self, stored_key: &'a StoreKey) -> Option<&'a [StoreKey]> {
-        match self {
-            Self::Primary => None,
-            Self::Secondary => Some(std::slice::from_ref(stored_key)),
-            Self::Merged(keys) => Some(keys),
-        }
-    }
-}
-
-struct Candidate<'a> {
-    stored_key: StoreKey,
-    stored_value: Vec<u8>,
-    evidence: IndexEvidence<'a>,
 }
 
 impl<R, M: Memory> Scan<'_, R, M>
 where
     R: FnMut() -> Option<(StoreKey, Vec<u8>)>,
 {
-    fn next<'a>(
+    fn next(
         &mut self,
         entity: u32,
-        keys: &'a mut Vec<StoreKey>,
-    ) -> Result<Option<Candidate<'a>>, Error> {
-        let (entry, evidence) = match self {
-            Self::Primary(next) => (next(), IndexEvidence::Primary),
-            Self::Secondary(next) => (next(), IndexEvidence::Secondary),
+        keys: &mut Vec<StoreKey>,
+    ) -> Result<Option<(StoreKey, Vec<u8>)>, Error> {
+        match self {
+            Self::Range(next) => Ok(next()),
             Self::Merged(merge) => {
                 keys.clear();
-                (merge.next(entity, keys)?, IndexEvidence::Merged(keys))
+                merge.next(entity, keys)
             }
-        };
-        Ok(entry.map(|(stored_key, stored_value)| Candidate {
-            stored_key,
-            stored_value,
-            evidence,
-        }))
+        }
     }
 }
 
@@ -2143,8 +2121,8 @@ struct ScanRow<'a> {
 enum ScanOutput<'a, 'state, 'request> {
     Rows,
     Aggregate(&'a mut aggregate::Accumulator<'state>),
-    Distinct(&'a mut distinct::Collection),
-    Sorted(&'a mut sort::Collection<'request>),
+    Distinct(distinct::Collection),
+    Sorted(sort::Collection<'request>),
 }
 
 // A complete terminal must observe exhaustion. Pageable scans can pause at the
@@ -2181,30 +2159,25 @@ fn execute_inner<M: Memory>(
     let Some(bounds) = bounds else {
         return Ok(page);
     };
+    let path = plan.path();
     let terminal = range::terminal_key(&bounds, plan.descending);
     let covered = match plan.row_output {
         RowOutput::CountPage { covered } => covered,
         RowOutput::Keys => order::page_covers_predicates(entity, request, plan),
         _ => false,
     };
-    let mut scan = if !plan.union.is_empty() {
+    let merged = !plan.union.is_empty();
+    let mut scan = if merged {
         Scan::Merged(union::Merge::new(map, plan, &bounds)?)
     } else {
-        let next = range::entries(
+        Scan::Range(range::entries(
             map,
             &bounds,
             plan.descending,
-            covered && plan.index.is_none(),
-        );
-        if plan.index.is_some() {
-            Scan::Secondary(next)
-        } else {
-            Scan::Primary(next)
-        }
+            covered && path.index.is_none(),
+        ))
     };
     let mut union_keys = Vec::new();
-    let mut distinct_rows;
-    let mut sorted_rows;
     let (mut output, page_boundary, mut input_bytes) = match task {
         ScanTask::Reduce(acc) => (
             ScanOutput::Aggregate(acc),
@@ -2216,25 +2189,19 @@ fn execute_inner<M: Memory>(
             (ScanOutput::Aggregate(acc), FullChunk::ProbeEnd, Some(bytes))
         }
         ScanTask::Rows => match plan.distinct {
-            distinct::Strategy::Complete { key_fields } => {
-                distinct_rows = distinct::Collection::new(
+            distinct::Strategy::Complete { key_fields } => (
+                ScanOutput::Distinct(distinct::Collection::new(
                     plan.row_output.mask().ok_or(Error::InvalidQuery)?,
                     key_fields,
-                );
-                (
-                    ScanOutput::Distinct(&mut distinct_rows),
-                    FullChunk::RequireExhaustion,
-                    None,
-                )
-            }
-            _ if plan.sort.is_some() => {
-                sorted_rows = sort::Collection::new(request, plan.distinct);
-                (
-                    ScanOutput::Sorted(&mut sorted_rows),
-                    FullChunk::RequireExhaustion,
-                    None,
-                )
-            }
+                )),
+                FullChunk::RequireExhaustion,
+                None,
+            ),
+            _ if plan.sort.is_some() => (
+                ScanOutput::Sorted(sort::Collection::new(request, plan.distinct)),
+                FullChunk::RequireExhaustion,
+                None,
+            ),
             _ => (ScanOutput::Rows, FullChunk::Pause, None),
         },
     };
@@ -2247,12 +2214,13 @@ fn execute_inner<M: Memory>(
     let mut right_component = Vec::new();
     // Only suppress a class already emitted by this traversal.
     let mut previous = if let Some(cursor) = request.cursor.filter(|c| c.resume == Resume::After) {
-        distinct::boundary(entity, plan.index, plan.distinct, &cursor.position)?.map(<[u8]>::to_vec)
+        distinct::boundary(entity, path.index, plan.distinct, &cursor.position)?.map(<[u8]>::to_vec)
     } else {
         None
     };
     let candidate_bytes = candidate_byte_limit(entity.max_row_bytes);
-    let needs_spans = !matches!(scan, Scan::Primary(_))
+    let needs_spans = merged
+        || path.index.is_some()
         || plan.span_fields != 0
         || match &output {
             ScanOutput::Aggregate(accumulator) => accumulator.needs_spans(),
@@ -2261,16 +2229,14 @@ fn execute_inner<M: Memory>(
     // Inspection overwrites every declared field's span, including absent fields.
     let mut spans = [FieldSpan::default(); crate::schema::MAX_FIELDS];
     let mut index_info = None;
-    while let Some(Candidate {
-        stored_key,
-        stored_value,
-        evidence,
-    }) = scan.next(entity.id, &mut union_keys)?
-    {
+    while let Some((stored_key, stored_value)) = scan.next(entity.id, &mut union_keys)? {
         // Overlapping entries count separately, but an owner is emitted atomically.
         // A fresh page has enough work for every prefix, so a retry makes progress.
-        let merged = matches!(evidence, IndexEvidence::Merged(_));
-        let index_keys = evidence.keys(&stored_key);
+        let index_keys = if merged {
+            Some(union_keys.as_slice())
+        } else {
+            path.index.map(|_| std::slice::from_ref(&stored_key))
+        };
         let cost = index_keys.map_or(1, <[_]>::len);
         if cost > request.work - page.examined {
             if merged && request.goal == RowGoal::Page {
@@ -2283,9 +2249,10 @@ fn execute_inner<M: Memory>(
         let mut read_bytes = stored_key.len();
         let (owner, bytes) = if covered && index_keys.is_some() {
             let owner = entity.decode_key(&stored_value)?;
-            if let Some(index) = plan.index {
-                let remaining =
-                    index_owner_suffix(entity, index, &stored_key).map_err(|_| Error::Corrupt)?;
+            if let Some(index) = path.index {
+                let (_, remaining) =
+                    split_index_key(entity, index, &stored_key, index.fields.len())
+                        .map_err(|_| Error::Corrupt)?;
                 let suffix = if index.unique {
                     &[][..]
                 } else {
@@ -2347,7 +2314,7 @@ fn execute_inner<M: Memory>(
         if matches && request.goal == RowGoal::Complete(0) {
             return Err(Error::TooManyRows);
         }
-        let boundary = distinct::boundary(entity, plan.index, plan.distinct, &stored_key)?;
+        let boundary = distinct::boundary(entity, path.index, plan.distinct, &stored_key)?;
         let duplicate = boundary.is_some_and(|key| previous.as_deref() == Some(key));
         if matches {
             match &mut output {
@@ -2360,7 +2327,7 @@ fn execute_inner<M: Memory>(
                     }
                 }
                 ScanOutput::Distinct(collection) => {
-                    collection.push(entity, request, &values, &bytes, &spans, &mut component)?;
+                    collection.push(&row, request, &mut component)?;
                     // First occurrences follow traversal order, so first() can finish here.
                     if request
                         .goal
@@ -2370,7 +2337,7 @@ fn execute_inner<M: Memory>(
                     }
                 }
                 ScanOutput::Sorted(collection) => {
-                    collection.push(entity, plan, &values, &bytes, &spans, &mut component)?;
+                    collection.push(&row, plan, &mut component)?;
                 }
                 ScanOutput::Rows if !duplicate => {
                     request.goal.check_result_count(page.rows.len() + 1)?;
@@ -2395,7 +2362,7 @@ fn execute_inner<M: Memory>(
                     if request
                         .goal
                         .filled_ordered_result(page.rows.len(), request.rows)
-                        || plan.distinct.finishes_on_match(plan.fixed_components)
+                        || plan.distinct.finishes_on_match(path.fixed)
                     {
                         return Ok(page);
                     }
@@ -2433,7 +2400,7 @@ fn execute_inner<M: Memory>(
     match output {
         ScanOutput::Distinct(collection) => {
             page.output_bytes = collection.output_bytes;
-            page.rows = std::mem::take(&mut collection.rows);
+            page.rows = collection.rows;
         }
         ScanOutput::Sorted(collection) => collection.finish(request.bytes, &mut page)?,
         ScanOutput::Rows | ScanOutput::Aggregate(_) => {}

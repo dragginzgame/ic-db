@@ -1,3 +1,4 @@
+import { Pager } from "./Pager";
 import { useCursorHistory } from "../useCursorHistory";
 import { useRead } from "../useRead";
 import { useCallback } from "react";
@@ -105,25 +106,15 @@ export function BrowseData({
     );
   }
   const compounds = entity.indexes.filter((idx) => idx.reference);
+  const nextCursor = page?.next;
   return (
     <section aria-label="Data">
       <div className="section-line">
         <h2>Data</h2>
-        <div className="pager">
-          <button
-            disabled={history.pageNumber === 1}
-            onClick={history.previous}
-          >
-            Previous
-          </button>
-          <span>Page {history.pageNumber}</span>
-          <button
-            disabled={!page?.next}
-            onClick={() => page?.next && history.next(page.next)}
-          >
-            Next
-          </button>
-        </div>
+        <Pager
+          history={history}
+          next={nextCursor ? () => history.next(nextCursor) : undefined}
+        />
       </div>
       {error ? (
         <p role="alert">{error}</p>

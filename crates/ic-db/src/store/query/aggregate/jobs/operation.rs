@@ -1,6 +1,6 @@
 //! Typed aggregate selections. Planning and progress are performed at the terminal.
 use super::super::{
-    Completed, CountInput, Extremum, GroupCount, GroupSummary, GroupValue, Reducer, ReductionPlan,
+    Completed, CountInput, Extremum, GroupCount, GroupSummary, GroupValue, ReductionPlan,
     decode_group_count, decode_group_value, decode_record,
     numeric::{Operation, decode_summary},
 };
@@ -73,39 +73,35 @@ impl<'a, E: Entity, M: Memory> RetainedQuery<'a, E, M> {
 
     /// Select the retained equivalent of [`Query::min`].
     pub fn min<R: Value>(self) -> RetainedValue<'a, E, M, R> {
-        RetainedValue {
-            query: self.query,
-            plan: |q| q.extremum_plan::<R>(Extremum::Min),
-            result: PhantomData,
-        }
+        self.value(|q| q.extremum_plan::<R>(Extremum::Min))
     }
 
     /// Select the retained equivalent of [`Query::max`].
     pub fn max<R: Value>(self) -> RetainedValue<'a, E, M, R> {
-        RetainedValue {
-            query: self.query,
-            plan: |q| q.extremum_plan::<R>(Extremum::Max),
-            result: PhantomData,
-        }
+        self.value(|q| q.extremum_plan::<R>(Extremum::Max))
     }
 
     /// Select the retained equivalent of [`Query::sum`].
     pub fn sum<R: Value>(self) -> RetainedValue<'a, E, M, R> {
-        RetainedValue {
-            query: self.query,
-            plan: |q| q.numeric_plan::<R>(None, Operation::Sum),
-            result: PhantomData,
-        }
+        self.value(|q| q.numeric_plan::<R>(None, Operation::Sum))
     }
 
     /// Select the retained equivalent of [`Query::avg`].
     pub fn avg<R: Value>(self) -> RetainedValue<'a, E, M, R> {
+        self.value(|q| q.numeric_plan::<R>(None, Operation::Average))
+    }
+
+    fn value<R: Value>(
+        self,
+        plan: fn(&Query<'a, E, M>) -> Result<ReductionPlan<'a>, Error>,
+    ) -> RetainedValue<'a, E, M, R> {
         RetainedValue {
             query: self.query,
-            plan: |q| q.numeric_plan::<R>(None, Operation::Average),
+            plan,
             result: PhantomData,
         }
     }
+
     fn groups<T, I>(
         self,
         input: I,
@@ -131,7 +127,7 @@ impl<'a, E: Entity, M: Memory> RetainedQuery<'a, E, M> {
                 if q.request.rows != crate::store::MAX_PAGE_ROWS {
                     return Err(Error::InvalidQuery);
                 }
-                q.retained_groups(plan, Reducer::Keys(0), None, None)
+                q.retained_groups(plan, None, None, None)
             },
             |bytes, value| match value {
                 Completed::Key => decode_record(bytes),

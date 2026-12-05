@@ -12,13 +12,13 @@ use quote::quote;
 /// WrapperOptions
 /// Common wrapper metadata and the option specific to its declaration grammar.
 ///
-pub(super) struct WrapperOptions<T> {
-    pub(super) name: String,
-    pub(super) kind: Kind,
-    pub(super) extra: Option<T>,
+struct WrapperOptions<T> {
+    name: String,
+    kind: Kind,
+    extra: Option<T>,
 }
 
-pub(super) fn options<T>(
+fn options<T>(
     args: TokenStream,
     ident: &syn::Ident,
     label: &str,
@@ -49,19 +49,23 @@ pub(super) fn options<T>(
     Ok(WrapperOptions { name, kind, extra })
 }
 
+pub(super) fn collection_options(
+    args: TokenStream,
+    ident: &syn::Ident,
+    label: &str,
+) -> syn::Result<(String, ParsedValue, u32)> {
+    let WrapperOptions { name, kind, extra } =
+        options(args, ident, label, "max_items", parse_max_items)?;
+    let bound = extra
+        .ok_or_else(|| syn::Error::new_spanned(ident, format!("{label} requires max_items")))?;
+    Ok((name, ParsedValue::required(kind), bound))
+}
+
 pub(super) fn list(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
     let item = declaration(item, "list")?;
     let ident = item.ident;
-    let WrapperOptions {
-        name,
-        kind,
-        extra: bound,
-    } = options(args, &ident, "list", "max_items", parse_max_items)?;
-    let bound = bound.ok_or_else(|| syn::Error::new_spanned(&ident, "list requires max_items"))?;
-    let mut field = ParsedValue {
-        max_items: Some(bound),
-        ..ParsedValue::required(kind)
-    };
+    let (name, mut field, bound) = collection_options(args, &ident, "list")?;
+    field.max_items = Some(bound);
     field.resolve_self(&ident);
     let attrs = crate::schema_attrs(&item.attrs)?;
     let vis = item.vis;

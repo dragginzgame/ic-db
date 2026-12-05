@@ -8,9 +8,15 @@ use ic_db_cli::selector::{
     Operation::*,
 };
 
+macro_rules! each_entity_selector {
+    (($emit:ident) $({$($declaration:tt)*})+) => { $( $emit! { $($declaration)* } )+ };
+}
+
 macro_rules! entity_selectors {
-    ($emit:ident) => {
-        $emit! { EntrySelector, entry for Entry(query) {
+    ($emit:ident) => { entity_selectors!(each_entity_selector; $emit); };
+    ($emit:ident; $($args:tt)*) => {
+        $emit! { ($($args)*)
+        { EntrySelector, entry for Entry(query) {
             Scalar {
                 Count => Scalar(Count, None)
                     => query.count() => display_count;
@@ -68,7 +74,7 @@ macro_rules! entity_selectors {
             }
         }}
 
-        $emit! { DecimalRowSelector, decimal for DecimalRow(query) {
+        { DecimalRowSelector, decimal for DecimalRow(query) {
             Scalar {
                 CountValue => Scalar(Count, Some("value"))
                     => query.count_field("value") => display_count;
@@ -154,7 +160,7 @@ macro_rules! entity_selectors {
             }
         }}
 
-        $emit! { DocumentSelector, document for Document(query) {
+        { DocumentSelector, document for Document(query) {
             Scalar {
                 Count => Scalar(Count, None)
                     => query.count() => display_count;
@@ -217,7 +223,7 @@ macro_rules! entity_selectors {
             }
         }}
 
-        $emit! { BinaryObjectSelector, blob for BinaryObject(query) {
+        { BinaryObjectSelector, blob for BinaryObject(query) {
             Scalar {
                 Count => Scalar(Count, None)
                     => query.count() => display_count;
@@ -255,7 +261,7 @@ macro_rules! entity_selectors {
                     => |step| display_counts(step, "optional", |k| blob::optional_hex(k.optional));
             }
         }}
-
+        }
     };
 }
 

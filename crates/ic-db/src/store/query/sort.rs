@@ -4,8 +4,7 @@ use super::{
     MAX_COMPARISON_KEY, Plan, QueryPage, Request, admit_output, copy_projection, projection_size,
     retain_row_bytes,
 };
-use crate::codec::FieldSpan;
-use crate::{EntitySchema, Error, IndexValue};
+use crate::Error;
 
 pub(super) struct Collection<'a> {
     rows: Vec<Row>,
@@ -34,13 +33,16 @@ impl<'a> Collection<'a> {
 
     pub(super) fn push(
         &mut self,
-        entity: &EntitySchema,
+        row: &super::ScanRow<'_>,
         plan: &Plan<'_>,
-        values: &[IndexValue<'_>],
-        bytes: &[u8],
-        spans: &[FieldSpan],
         key: &mut Vec<u8>,
     ) -> Result<(), Error> {
+        let super::ScanRow {
+            entity,
+            bytes,
+            values,
+            spans,
+        } = *row;
         if self.prefix_len.is_none() {
             self.request.goal.check_result_count(self.rows.len() + 1)?;
         }
@@ -50,10 +52,8 @@ impl<'a> Collection<'a> {
         // value. Its leading components suffice for both ranking and equality.
         for term in order.iter().take(self.prefix_len.unwrap_or(order.len())) {
             let start = key.len();
-            term.field
-                .with_value(entity, bytes, values, spans, |value, optional| {
-                    value.append_component(optional, key)
-                })?;
+            let value = term.field.read(entity, bytes, values, spans)?;
+            value.append_component(term.optional, key);
             if key.len() > MAX_COMPARISON_KEY {
                 return Err(Error::Limit);
             }
@@ -128,11 +128,11 @@ impl<'a> Collection<'a> {
 
     // Only called after the scanner observes exhaustion. Retained keys are unique.
     pub(super) fn finish(
-        &mut self,
+        self,
         byte_limit: usize,
         page: &mut QueryPage<Vec<u8>>,
     ) -> Result<(), Error> {
-        for row in self.rows.drain(..) {
+        for row in self.rows {
             admit_output(row.bytes.len(), byte_limit, &mut page.output_bytes)?;
             page.rows.push(row.bytes);
         }

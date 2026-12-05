@@ -1,3 +1,4 @@
+import { decodeJson } from "./response";
 import type { Page, ResolvedSchema, Schema } from "./types";
 
 // 64-bit integers cross JSON as decimal strings. Optional database fields retain null.
@@ -19,9 +20,7 @@ export interface DocumentRow {
 
 export async function read<T>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(path, { signal });
-  if (!response.ok)
-    throw new Error((await response.text()) || response.statusText);
-  return response.json();
+  return decodeJson<T>(response);
 }
 
 export async function readStoreSchema(store: string, signal: AbortSignal): Promise<ResolvedSchema> {

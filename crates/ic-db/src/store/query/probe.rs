@@ -90,14 +90,14 @@ fn point_members<'a>(
     if entity.primary_key.len() != 1 || plan.terms.len() < 2 {
         return None;
     }
-    let (position, repeat_owner) = match plan.index {
+    let path = plan.path();
+    let (position, repeat_owner) = match path.index {
         None => (plan.primary, false),
-        Some(index) if index.is_unique_lookup(plan.fixed_components + 1) => (
-            entity.field_position(index.fields[plan.fixed_components])?,
-            false,
-        ),
+        Some(index) if index.is_unique_lookup(path.fixed + 1) => {
+            (entity.field_position(index.fields[path.fixed])?, false)
+        }
         // Non-unique keys end with the owner ID, even when it is also a declared field.
-        Some(index) if !index.unique => match index.fields.get(plan.fixed_components..)? {
+        Some(index) if !index.unique => match index.fields.get(path.fixed..)? {
             [] => (plan.primary, false),
             [last] if *last == entity.primary_key[0] => (plan.primary, true),
             _ => return None,
@@ -126,11 +126,11 @@ fn point_members<'a>(
         let key = bytes.as_slice();
         if *value == crate::IndexValue::Absent {
             // An admitted present-only index has no physical key for absence.
-            plan.index.filter(|index| index.present_only)?;
+            path.index.filter(|index| index.present_only)?;
             continue;
         }
         // This is an exact, complete key. One too large to store cannot match.
-        if plan.prefix.len() + key.len() * (1 + usize::from(repeat_owner))
+        if path.prefix.len() + key.len() * (1 + usize::from(repeat_owner))
             > crate::MAX_INDEX_KEY_BYTES
         {
             continue;
@@ -202,7 +202,7 @@ fn point_members<'a>(
     Some(members.into_iter().map(move |candidate| {
         let suffix = if repeat_owner { candidate.key } else { &[] };
         ProbeKey {
-            components: [plan.prefix.as_slice(), candidate.key, suffix],
+            components: [path.prefix, candidate.key, suffix],
             needs_row: candidate.needs_row,
         }
     }))

@@ -21,7 +21,7 @@ use crate::{
     open,
     queries::{IdOnly, Summary as EntrySummary},
     runtime,
-    schema::{DecimalRow, Document, Entry},
+    schema::{BinaryObject, DecimalRow, Document, Entry},
     transport::{
         ConsolePage as Page, DisplayPage, EntityFilters, FieldRange, FilterComparison,
         QueryRequest, RowFilters,
@@ -122,7 +122,7 @@ fn query(request: QueryRequest) -> Result<Page, String> {
 
     match request.entity.as_str() {
         "Entry" => parsed.execute(
-            entry_query(&db, entity_filters)?,
+            entity_query::<Entry>(&db, entity_filters)?,
             &["id", "category", "amount"],
             |r| {
                 vec![
@@ -134,7 +134,7 @@ fn query(request: QueryRequest) -> Result<Page, String> {
             entry_selection,
         ),
         "Document" => parsed.execute(
-            document_query(&db, entity_filters)?,
+            entity_query::<Document>(&db, entity_filters)?,
             &[
                 "id",
                 "entry_id",
@@ -160,7 +160,7 @@ fn query(request: QueryRequest) -> Result<Page, String> {
             document_selection,
         ),
         "DecimalRow" => parsed.execute(
-            decimal_query(&db, entity_filters)?,
+            entity_query::<DecimalRow>(&db, entity_filters)?,
             &["id", "zone", "value", "maybe"],
             |r| {
                 vec![
@@ -173,7 +173,7 @@ fn query(request: QueryRequest) -> Result<Page, String> {
             decimal_selection,
         ),
         "BinaryObject" => parsed.execute(
-            blob::query(&db, entity_filters)?,
+            entity_query::<BinaryObject>(&db, entity_filters)?,
             &["id", "payload", "optional"],
             |r| {
                 vec![
@@ -437,48 +437,37 @@ fn group_order(order: crate::transport::FixtureGroupOrder) -> GroupOrder {
     }
 }
 
-fn entry_query<'a>(
+fn entity_query<'a, E: Entity>(
     db: &'a crate::handles::Database,
     filters: &EntityFilters,
-) -> Result<Query<'a, Entry>, String> {
-    if filters.entry_id.is_some() {
-        return Err("--entry-id applies to Document".into());
+) -> Result<Query<'a, E>, String> {
+    let mut query = db.query::<E>();
+    match E::SCHEMA.name {
+        "Entry" => {
+            if filters.entry_id.is_some() {
+                return Err("--entry-id applies to Document".into());
+            }
+            if let Some(minimum) = filters.minimum {
+                query = query.gte("amount", minimum);
+            }
+            Ok(query.eq_if_some("category", filters.category))
+        }
+        "Document" => {
+            if filters.minimum.is_some() || filters.category.is_some() {
+                return Err("--min and --category apply to Entry".into());
+            }
+            Ok(query.eq_if_some("entry_id", filters.entry_id))
+        }
+        name => {
+            if filters.minimum.is_some() || filters.category.is_some() || filters.entry_id.is_some()
+            {
+                return Err(format!(
+                    "--min, --category and --entry-id do not apply to {name}"
+                ));
+            }
+            Ok(query)
+        }
     }
-    let mut query = db.query::<Entry>();
-    if let Some(value) = filters.minimum {
-        query = query.filter("amount", Comparison::Ge, value);
-    }
-    if let Some(value) = filters.category {
-        query = query.filter("category", Comparison::Eq, value);
-    }
-
-    Ok(query)
-}
-
-fn document_query<'a>(
-    db: &'a crate::handles::Database,
-    filters: &EntityFilters,
-) -> Result<Query<'a, Document>, String> {
-    if filters.minimum.is_some() || filters.category.is_some() {
-        return Err("--min and --category apply to Entry".into());
-    }
-    let mut query = db.query::<Document>();
-    if let Some(value) = filters.entry_id {
-        query = query.filter("entry_id", Comparison::Eq, value);
-    }
-
-    Ok(query)
-}
-
-fn decimal_query<'a>(
-    db: &'a crate::handles::Database,
-    filters: &EntityFilters,
-) -> Result<Query<'a, DecimalRow>, String> {
-    if filters.minimum.is_some() || filters.category.is_some() || filters.entry_id.is_some() {
-        return Err("--min, --category and --entry-id do not apply to DecimalRow".into());
-    }
-
-    Ok(db.query::<DecimalRow>())
 }
 
 fn select_groups<'a, E: Entity + GroupThresholds>(
@@ -668,14 +657,22 @@ fn optional_summary_row(
     )
 }
 
-fn summary_table<T>(
-    groups: Vec<T>,
-    key: &str,
-    render: fn(T) -> Vec<String>,
-) -> (Vec<String>, Vec<Vec<String>>) {
-    (
-        [key, "count", "sum", "avg"].map(String::from).into(),
-        groups.into_iter().map(render).collect(),
+fn table(columns: &[&str], rows: impl IntoIterator<Item = Vec<String>>) -> DisplayPage {
+    DisplayPage {
+        columns: columns.iter().map(|&name| name.to_owned()).collect(),
+        rows: rows.into_iter().collect(),
+        next: None,
+    }
+}
+
+fn scalar_table(column: &str, value: Option<String>) -> DisplayPage {
+    table(&[column], value.into_iter().map(|value| vec![value]))
+}
+
+fn summary_table<T>(groups: Vec<T>, key: &str, render: fn(T) -> Vec<String>) -> DisplayPage {
+    table(
+        &[key, "count", "sum", "avg"],
+        groups.into_iter().map(render),
     )
 }
 
@@ -683,18 +680,9 @@ fn display_summary<T>(r: Aggregate<Vec<T>>, key: &str, render: fn(T) -> Vec<Stri
     aggregate_page(r, |groups| summary_table(groups, key, render))
 }
 
-fn aggregate_page<T>(
-    r: Aggregate<T>,
-    table: impl FnOnce(T) -> (Vec<String>, Vec<Vec<String>>),
-) -> Page {
-    let (columns, rows) = table(r.value);
-
+fn aggregate_page<T>(r: Aggregate<T>, render: impl FnOnce(T) -> DisplayPage) -> Page {
     Page {
-        page: DisplayPage {
-            columns,
-            rows,
-            next: None,
-        },
+        page: render(r.value),
         examined: r.examined as u32,
         fetched: r.fetched as u32,
         output_bytes: r.output_bytes as u32,
@@ -706,44 +694,31 @@ fn value_table<K, R>(
     columns: &[&str; 2],
     key: fn(K) -> String,
     render: fn(R) -> String,
-) -> (Vec<String>, Vec<Vec<String>>) {
-    (
-        columns.iter().map(|c| (*c).into()).collect(),
+) -> DisplayPage {
+    table(
+        columns,
         rows.into_iter()
-            .map(|g| vec![key(g.key), g.value.map_or_else(|| "—".into(), render)])
-            .collect(),
+            .map(|g| vec![key(g.key), g.value.map_or_else(|| "—".into(), render)]),
     )
 }
 
 fn display_value<R>(r: Aggregate<Option<R>>, column: &str, render: fn(R) -> String) -> Page {
-    aggregate_page(r, |value| {
-        (
-            vec![column.into()],
-            value.into_iter().map(|value| vec![render(value)]).collect(),
-        )
-    })
+    aggregate_page(r, |value| scalar_table(column, value.map(render)))
 }
 
 fn display_scalar<T: ToString>(r: Aggregate<T>, column: &str) -> Page {
-    aggregate_page(r, |value| {
-        (vec![column.into()], vec![vec![value.to_string()]])
-    })
+    aggregate_page(r, |value| scalar_table(column, Some(value.to_string())))
 }
 
 fn display_groups<K>(r: Aggregate<Vec<GroupCount<K>>>, column: &str, key: fn(K) -> String) -> Page {
     aggregate_page(r, |rows| count_table(rows, column, key))
 }
 
-fn count_table<K>(
-    rows: Vec<GroupCount<K>>,
-    column: &str,
-    key: fn(K) -> String,
-) -> (Vec<String>, Vec<Vec<String>>) {
-    (
-        vec![column.into(), "count".into()],
+fn count_table<K>(rows: Vec<GroupCount<K>>, column: &str, key: fn(K) -> String) -> DisplayPage {
+    table(
+        &[column, "count"],
         rows.into_iter()
-            .map(|g| vec![key(g.key), g.count.to_string()])
-            .collect(),
+            .map(|g| vec![key(g.key), g.count.to_string()]),
     )
 }
 

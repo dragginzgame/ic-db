@@ -4,7 +4,7 @@ use super::{
     AmountOnly, AverageAmount, CategoryOnly, EntryIdOnly, NoteOnly, OptionalDecimal, PriorityOnly,
     TotalAmount, TotalDecimal, TotalPriority, TotalScore, ZoneOnly,
     blob::{self, Optional, Payload},
-    decimal_query, document_query, entry_query, optional, select_groups,
+    entity_query, optional, select_groups,
 };
 use crate::{
     aggregate_store::open_jobs,
@@ -146,30 +146,23 @@ macro_rules! selectors {
 
 entity_selectors!(selectors);
 
-enum ConfiguredQuery<'a> {
-    Entry(EntrySelector, Query<'a, Entry>),
-    Document(DocumentSelector, Query<'a, Document>),
-    DecimalRow(DecimalRowSelector, Query<'a, DecimalRow>),
-    BinaryObject(BinaryObjectSelector, Query<'a, BinaryObject>),
-}
-
-impl<'a> ConfiguredQuery<'a> {
-    fn build(db: &'a crate::handles::Database, selection: &'a Selection) -> Result<Self, String> {
-        macro_rules! configured_entity {
-            ($entity:ident, $selector:ident, $query:path) => {{
-                let selector = $selector::parse(&selection.select).map_err(|e| e.to_string())?;
-                let query = $query(db, &selection.entity_filters)?;
-                Self::$entity(selector, configured(query, selection, selector.paging())?)
-            }};
-        }
-        Ok(match selection.entity.as_str() {
-            "Entry" => configured_entity!(Entry, EntrySelector, entry_query),
-            "Document" => configured_entity!(Document, DocumentSelector, document_query),
-            "DecimalRow" => configured_entity!(DecimalRow, DecimalRowSelector, decimal_query),
-            "BinaryObject" => configured_entity!(BinaryObject, BinaryObjectSelector, blob::query),
+// Select the typed query once, then call the requested operation on its selector.
+macro_rules! dispatch {
+    (($db:expr, $selection:expr, |$chosen:ident, $typed:ident| $call:expr)
+        $({$selector:ident, $immediate:ident for $entity:ident ($query:ident) $body:tt})+
+    ) => {{
+        let selection = $selection;
+        match selection.entity.as_str() {
+            $(stringify!($entity) => {
+                let $chosen = $selector::parse(&selection.select).map_err(|e| e.to_string())?;
+                let query = entity_query::<$entity>($db, &selection.entity_filters)?;
+                let $typed = configured(query, selection, $chosen.paging())?;
+                $call
+            })+
             _ => return Err(Error::InvalidQuery.to_string()),
-        })
-    }
+        }
+    }};
+
 }
 
 // Reconstructed on every call; product admission binds these semantics to the job.
@@ -210,18 +203,7 @@ pub(super) fn start_at(selection: &Selection, now: Timestamp) -> Result<Vec<u8>,
             .checked_add(60_000)
             .ok_or("clock overflow")?,
     );
-    let result = match ConfiguredQuery::build(&db, selection)? {
-        ConfiguredQuery::Entry(selector, query) => selector.start(query, &mut jobs, now, expires),
-        ConfiguredQuery::Document(selector, query) => {
-            selector.start(query, &mut jobs, now, expires)
-        }
-        ConfiguredQuery::DecimalRow(selector, query) => {
-            selector.start(query, &mut jobs, now, expires)
-        }
-        ConfiguredQuery::BinaryObject(selector, query) => {
-            selector.start(query, &mut jobs, now, expires)
-        }
-    };
+    let result = entity_selectors!(dispatch; &db, selection, |selector, query| selector.start(query, &mut jobs, now, expires));
 
     result
         .map(|handle| handle.to_bytes())
@@ -248,13 +230,13 @@ fn display_summary<T>(
     key: &str,
     render: fn(T) -> Vec<String>,
 ) -> Response {
-    display(step, |p| {
-        group_display(super::summary_table(p.rows, key, render), p.next)
-    })
+    group_display(step, |rows| super::summary_table(rows, key, render))
 }
 
 fn display_count(step: JobStep<u64>) -> Response {
-    display(step, |count| scalar("count", Some(count.to_string())))
+    display(step, |count| {
+        super::scalar_table("count", Some(count.to_string()))
+    })
 }
 
 fn display_optional<T>(
@@ -262,26 +244,17 @@ fn display_optional<T>(
     label: &str,
     render: impl FnOnce(T) -> String,
 ) -> Response {
-    display(step, |value| scalar(label, value.map(render)))
+    display(step, |value| super::scalar_table(label, value.map(render)))
 }
 
-fn scalar(label: &str, value: Option<String>) -> DisplayPage {
-    DisplayPage {
-        columns: vec![label.into()],
-        rows: value.into_iter().map(|v| vec![v]).collect(),
-        next: None,
-    }
-}
-
-fn group_display(
-    (columns, rows): (Vec<String>, Vec<Vec<String>>),
-    next: Option<GroupCursor>,
-) -> DisplayPage {
-    DisplayPage {
-        columns,
-        rows,
-        next: next.map(|cursor| cursor.to_bytes()),
-    }
+fn group_display<T>(
+    step: JobStep<GroupPage<T>>,
+    render: impl FnOnce(Vec<T>) -> DisplayPage,
+) -> Response {
+    display(step, |page| DisplayPage {
+        next: page.next.map(|cursor| cursor.to_bytes()),
+        ..render(page.rows)
+    })
 }
 
 fn display_counts<K>(
@@ -289,9 +262,7 @@ fn display_counts<K>(
     column: &str,
     key: fn(K) -> String,
 ) -> Response {
-    display(step, |page| {
-        group_display(super::count_table(page.rows, column, key), page.next)
-    })
+    group_display(step, |rows| super::count_table(rows, column, key))
 }
 
 fn display_values<K, R>(
@@ -300,28 +271,21 @@ fn display_values<K, R>(
     key: fn(K) -> String,
     render: fn(R) -> String,
 ) -> Response {
-    display(step, |page| {
-        group_display(
-            super::value_table(page.rows, &columns, key, render),
-            page.next,
-        )
-    })
+    group_display(step, |rows| super::value_table(rows, &columns, key, render))
 }
 
 fn display_amounts(step: JobStep<GroupPage<AmountOnly>>) -> Response {
-    display(step, |page| {
-        let rows = page
-            .rows
-            .into_iter()
-            .map(|r| vec![r.amount.to_string()])
-            .collect();
-        group_display((vec!["amount".into()], rows), page.next)
+    group_display(step, |rows| {
+        super::table(
+            &["amount"],
+            rows.into_iter().map(|r| vec![r.amount.to_string()]),
+        )
     })
 }
 
 fn display_blob_extremum(step: JobStep<Option<Optional>>) -> Response {
     display(step, |value| {
-        scalar(
+        super::scalar_table(
             "optional",
             value.and_then(|r| r.optional).map(|v| super::hex(&v)),
         )
@@ -341,14 +305,7 @@ pub(super) fn resume_at(request: &RetainedResume, now: Timestamp) -> Result<Resp
         now,
         cursor: cursor.as_ref(),
     };
-    match ConfiguredQuery::build(&db, &request.selection)? {
-        ConfiguredQuery::Entry(selector, query) => selector.resume(query, &mut jobs, &resume),
-        ConfiguredQuery::Document(selector, query) => selector.resume(query, &mut jobs, &resume),
-        ConfiguredQuery::DecimalRow(selector, query) => selector.resume(query, &mut jobs, &resume),
-        ConfiguredQuery::BinaryObject(selector, query) => {
-            selector.resume(query, &mut jobs, &resume)
-        }
-    }
+    entity_selectors!(dispatch; &db, &request.selection, |selector, query| selector.resume(query, &mut jobs, &resume))
 }
 
 type RetainedQuery<'a, E> = ic_db::RetainedQuery<'a, E, crate::Backing>;

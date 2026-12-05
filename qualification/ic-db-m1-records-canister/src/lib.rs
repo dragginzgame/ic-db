@@ -521,9 +521,7 @@ fn replace_wide_numbers(
         })
         .unwrap();
     db.commit(batch).unwrap();
-    if trap {
-        crate::system::trap("M1 wide-number application trap");
-    }
+    trap_after_commit(trap, "M1 wide-number application trap");
 }
 
 // narrow_numbers
@@ -613,9 +611,7 @@ fn replace_narrow_numbers((value, trap): (NarrowValue, bool)) -> EmptyReply {
         })
         .unwrap();
     db.commit(batch).unwrap();
-    if trap {
-        crate::system::trap("M1 narrow-number application trap");
-    }
+    trap_after_commit(trap, "M1 narrow-number application trap");
 }
 
 // Private decoder probe: transport carries opaque bytes, never decodes a row.
@@ -690,9 +686,7 @@ fn replace_binary_object(((payload, optional), trap): (BinaryValue, bool)) -> Re
         })
         .map_err(|_| 1)?;
     db.commit(batch).map_err(|_| 2)?;
-    if trap {
-        crate::system::trap("M1 binary application trap");
-    }
+    trap_after_commit(trap, "M1 binary application trap");
 
     Ok(())
 }
@@ -752,9 +746,7 @@ fn replace_principal_record(((owner, optional), trap): (PrincipalValue, bool)) -
     let mut batch = Batch::new();
     batch.replace(&row).unwrap();
     db.commit(batch).unwrap();
-    if trap {
-        crate::system::trap("M1 principal application trap");
-    }
+    trap_after_commit(trap, "M1 principal application trap");
 
     Ok(())
 }
@@ -814,9 +806,7 @@ fn indexed_batch((rows, trap): (Vec<IndexedWrite>, bool)) -> Result<(), u8> {
         batch.upsert(&changed).map_err(|_| 2)?;
     }
     db.commit(batch).map_err(|_| 3)?;
-    if trap {
-        crate::system::trap("M1 indexed batch application trap");
-    }
+    trap_after_commit(trap, "M1 indexed batch application trap");
 
     Ok(())
 }
@@ -886,9 +876,7 @@ fn text_index_batch((rows, trap): (Vec<(u64, String, bool)>, bool)) -> Result<()
         batch.upsert(&row).map_err(|_| 1)?;
     }
     db.commit(batch).map_err(|_| 2)?;
-    if trap {
-        crate::system::trap("M1 text index application trap");
-    }
+    trap_after_commit(trap, "M1 text index application trap");
 
     Ok(())
 }
@@ -957,9 +945,7 @@ fn optional_index_batch((rows, trap): (OptionalWrites, bool)) -> Result<(), u8> 
         batch.upsert(&document).map_err(|_| 2)?;
     }
     db.commit(batch).map_err(|_| 3)?;
-    if trap {
-        crate::system::trap("M1 optional index application trap");
-    }
+    trap_after_commit(trap, "M1 optional index application trap");
 
     Ok(())
 }
@@ -1030,9 +1016,7 @@ fn optional_reference_batch(
         batch.upsert(&row).map_err(|_| 1)?;
     }
     db.commit(batch).map_err(|_| 2)?;
-    if trap {
-        crate::system::trap("M1 optional reference application trap");
-    }
+    trap_after_commit(trap, "M1 optional reference application trap");
 
     Ok(())
 }
@@ -1534,6 +1518,12 @@ fn u256_batch((rows, trap): (Vec<WideRow>, bool)) -> Result<(), u8> {
     })
 }
 
+fn trap_after_commit(trap: bool, message: &str) {
+    if trap {
+        crate::system::trap(message);
+    }
+}
+
 fn scalar_batch<T, E: Entity>(
     rows: Vec<T>,
     trap: bool,
@@ -1547,10 +1537,18 @@ fn scalar_batch<T, E: Entity>(
         batch.upsert(&convert(input)?).map_err(|_| 1_u8)?;
     }
     db.commit(batch).map_err(|_| 2_u8)?;
-    if trap {
-        crate::system::trap(trap_message);
-    }
+    trap_after_commit(trap, trap_message);
     Ok(())
+}
+
+fn scalar_ids<E: Entity<Key = u64>>(index: &str, prefix: &[ic_db::IndexValue<'_>]) -> Vec<u64> {
+    let host = runtime();
+    open(&host)
+        .index_prefix::<E>(index, prefix, 32)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.id().key())
+        .collect()
 }
 
 fn scalar_rows<E: Entity<Key = u64>>(index: &str) -> (Vec<(u64, Vec<u8>)>, u64) {
@@ -1596,18 +1594,10 @@ fn u256_rows((): ()) -> (Vec<(u64, Vec<u8>)>, u64) {
     on_error = crate::transport::endpoint_error
 )]
 fn u256_lookup(value: [u8; 32]) -> Vec<u64> {
-    let host = runtime();
-
-    open(&host)
-        .index_prefix::<schema::BigNumbers>(
-            "zone,value,id",
-            &[true.into(), ic_db::U256::from_be_bytes(value).into()],
-            32,
-        )
-        .unwrap()
-        .into_iter()
-        .map(|row| row.id)
-        .collect()
+    scalar_ids::<schema::BigNumbers>(
+        "zone,value,id",
+        &[true.into(), ic_db::U256::from_be_bytes(value).into()],
+    )
 }
 
 // u256_decodes
@@ -1703,14 +1693,7 @@ fn float_rows(small: bool) -> (Vec<(u64, Vec<u8>)>, u64) {
 )]
 fn float_lookup(bits: u64) -> Result<Vec<u64>, u8> {
     let value = ic_db::Float64::try_new(f64::from_bits(bits)).ok_or(1_u8)?;
-    let host = runtime();
-
-    Ok(open(&host)
-        .index_prefix::<schema::FloatRow>("maybe", &[value.into()], 32)
-        .unwrap()
-        .into_iter()
-        .map(|r| r.id)
-        .collect())
+    Ok(scalar_ids::<schema::FloatRow>("maybe", &[value.into()]))
 }
 
 // float_decodes
@@ -1798,14 +1781,7 @@ fn account_rows(sub: bool) -> (Vec<(u64, Vec<u8>)>, u64) {
 )]
 fn account_lookup(value: AccountInput) -> Result<Vec<u64>, u8> {
     let value = admitted_account(value)?;
-    let host = runtime();
-
-    Ok(open(&host)
-        .index_prefix::<schema::AccountRow>("maybe", &[value.into()], 32)
-        .unwrap()
-        .into_iter()
-        .map(|r| r.id)
-        .collect())
+    Ok(scalar_ids::<schema::AccountRow>("maybe", &[value.into()]))
 }
 
 // account_decodes
@@ -1885,18 +1861,10 @@ fn ulid_rows((): ()) -> (Vec<(u64, Vec<u8>)>, u64) {
     on_error = crate::transport::endpoint_error
 )]
 fn ulid_lookup(value: [u8; 16]) -> Vec<u64> {
-    let host = runtime();
-
-    open(&host)
-        .index_prefix::<schema::UlidRow>(
-            "zone,value,id",
-            &[true.into(), ic_db::Ulid::from_bytes(value).into()],
-            32,
-        )
-        .unwrap()
-        .into_iter()
-        .map(|row| row.id)
-        .collect()
+    scalar_ids::<schema::UlidRow>(
+        "zone,value,id",
+        &[true.into(), ic_db::Ulid::from_bytes(value).into()],
+    )
 }
 
 // ulid_decodes
@@ -2002,23 +1970,11 @@ fn date_rows((): ()) -> (Vec<(u64, Vec<u8>)>, u64) {
     on_error = crate::transport::endpoint_error
 )]
 fn date_lookup(value: i32) -> Result<Vec<u64>, u8> {
-    let host = runtime();
-
-    Ok(open(&host)
-        .index_prefix::<schema::DateRow>(
-            "zone,value,id",
-            &[
-                true.into(),
-                ic_db::Date::try_from_days_since_epoch(value)
-                    .ok_or(1_u8)?
-                    .into(),
-            ],
-            32,
-        )
-        .unwrap()
-        .into_iter()
-        .map(|row| row.id)
-        .collect())
+    let value = ic_db::Date::try_from_days_since_epoch(value).ok_or(1_u8)?;
+    Ok(scalar_ids::<schema::DateRow>(
+        "zone,value,id",
+        &[true.into(), value.into()],
+    ))
 }
 
 // date_decodes
@@ -2270,9 +2226,7 @@ fn key_batch((rows, links, deletes, numbered_deletes, trap): KeyBatchInput) -> R
         batch.delete::<Numbered>(id).map_err(|_| 1_u8)?;
     }
     db.commit(batch).map_err(|_| 2_u8)?;
-    if trap {
-        crate::system::trap("after ULID primary-key batch");
-    }
+    trap_after_commit(trap, "after ULID primary-key batch");
 
     Ok(())
 }
@@ -2387,9 +2341,7 @@ fn integer_key_batch(
             .map_err(|_| 1_u8)?;
     }
     db.commit(batch).map_err(|_| 2_u8)?;
-    if trap {
-        crate::system::trap("after integer-key batch");
-    }
+    trap_after_commit(trap, "after integer-key batch");
 
     Ok(())
 }

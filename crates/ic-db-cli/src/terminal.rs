@@ -2,7 +2,7 @@
 
 use rustyline::{DefaultEditor, error::ReadlineError};
 use std::{
-    io::{self, BufRead, Write},
+    io::{self, BufRead, Read, Write},
     process::Child,
 };
 
@@ -10,14 +10,43 @@ use std::{
 // escapes control characters (including JSON), so it cannot request input.
 const INPUT_REQUEST: u8 = 5;
 
-pub(super) fn request_input() -> io::Result<()> {
+const MAX_LINE_BYTES: usize = 4096;
+
+fn request_input() -> io::Result<()> {
     let mut output = io::stdout().lock();
     output.write_all(&[INPUT_REQUEST])?;
 
     output.flush()
 }
 
-pub(super) fn readline(editor: &mut DefaultEditor) -> Result<Option<String>, String> {
+pub(super) fn next_line(
+    editor: Option<&mut DefaultEditor>,
+    interactive: bool,
+) -> Result<Option<String>, String> {
+    let line = if let Some(editor) = editor {
+        readline(editor)?
+    } else {
+        if interactive {
+            request_input().map_err(|e| e.to_string())?;
+        }
+        let mut line = String::new();
+        let n = io::stdin()
+            .lock()
+            .take(MAX_LINE_BYTES as u64 + 1)
+            .read_line(&mut line)
+            .map_err(|e| e.to_string())?;
+        (n > 0).then_some(line)
+    };
+    if line
+        .as_ref()
+        .is_some_and(|line| line.len() > MAX_LINE_BYTES)
+    {
+        return Err(format!("command exceeds {MAX_LINE_BYTES} bytes"));
+    }
+    Ok(line)
+}
+
+fn readline(editor: &mut DefaultEditor) -> Result<Option<String>, String> {
     loop {
         match editor.readline("db> ") {
             Ok(line) => {
@@ -27,7 +56,7 @@ pub(super) fn readline(editor: &mut DefaultEditor) -> Result<Option<String>, Str
                 }
                 // Rustyline retains at most 100 entries and ignores empty lines
                 // and consecutive duplicates. No history file is opened.
-                if line.len() < 4096 {
+                if line.len() < MAX_LINE_BYTES {
                     editor
                         .add_history_entry(line.as_str())
                         .map_err(|e| e.to_string())?;

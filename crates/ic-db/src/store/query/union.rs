@@ -25,7 +25,7 @@ pub(super) fn prefixes(
     if entity.primary_key != [order.field]
         || request.distinct
         || request.index.is_some()
-        || plan.index.is_some()
+        || plan.path().index.is_some()
         || plan.sort.is_some()
         || request.work < 2
     {
@@ -97,7 +97,7 @@ impl<'a, M: Memory> Merge<'a, M> {
         for prefix in &plan.union {
             let translate = |bound: &Bound<StoreKey>| -> Result<Bound<StoreKey>, Error> {
                 let project = |key: &StoreKey| {
-                    if let Some(suffix) = key.strip_prefix(plan.prefix.as_slice()) {
+                    if let Some(suffix) = key.strip_prefix(plan.path().prefix) {
                         StoreKey::new([prefix.bytes.as_slice(), suffix].concat())
                     } else {
                         // The exclusive upper bound immediately beyond this entity.

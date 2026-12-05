@@ -1,5 +1,12 @@
 # IC DB Explorer changelog
 
+## [0.7.9] - Unreleased
+
+### 🔄 Changed
+
+- Stored records, hosted data and related documents use one set of page controls. Each view keeps its own cursor history and labels.
+- The local data browser shows the HTTP status text when a failed browse request returns an empty body.
+
 ## [0.7.8] - 2026-12-04
 
 ### 🔄 Changed

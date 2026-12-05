@@ -668,12 +668,17 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
         mut indexes,
     } = EntityDeclaration::parse(args, &item.ident)?;
     let fail = |message| syn::Error::new_spanned(&item.ident, message);
-    let names: BTreeSet<_> = authored.iter().map(|field| &field.name).collect();
-    if names.len() != authored.len()
+    let mut canonical: Vec<_> = (0..authored.len()).collect();
+    canonical.sort_unstable_by_key(|&position| &authored[position].name);
+    if canonical
+        .array_windows()
+        .any(|&[a, b]| authored[a].name == authored[b].name)
         || authored.is_empty()
         || authored.len() > 32
         || !(1..=4).contains(&primary.len())
-        || primary.iter().any(|key| !names.contains(key))
+        || primary
+            .iter()
+            .any(|key| !authored.iter().any(|field| field.name == *key))
         || primary
             .iter()
             .enumerate()
@@ -710,19 +715,20 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
         .collect::<syn::Result<Vec<_>>>()?;
     let descriptions = resolved.iter().map(|index| &index.schema);
     let encoded_indexes = resolved.iter().map(|index| &index.encoded);
-    let compound_targets = indexes.iter().filter_map(|index| index.reference.as_ref());
     let lookup_keys = unique_keys.declarations;
     let name = &item.ident;
     let attrs = crate::schema_attrs(&item.attrs)?;
     let visibility = &item.vis;
-    let mut ordered: Vec<_> = authored.iter().collect();
-    ordered.sort_by_key(|field| &field.name);
+    let mut declaration_order = vec![0u8; authored.len()];
+    let ordered: Vec<_> = canonical
+        .into_iter()
+        .enumerate()
+        .map(|(slot, position)| {
+            declaration_order[position] = slot as u8;
+            &authored[position]
+        })
+        .collect();
     let ordered_ids: Vec<_> = ordered.iter().map(|field| &field.ident).collect();
-    let declaration_order = authored.iter().map(|field| {
-        ordered
-            .binary_search_by_key(&&field.name, |field| &field.name)
-            .expect("authored field in canonical order") as u8
-    });
     let columns = quote::format_ident!("__IcDb{}Columns", name);
     let column_types = ordered.iter().map(|field| field.value.rust_type());
     let column_positions = (0..ordered.len()).map(|position| position as u8);
@@ -783,19 +789,22 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
         |limit| quote!(#limit),
     );
     let membership = membership(name);
+    let same_store = |target: &syn::Path| {
+        quote! {
+            { fn same_store<T: ::ic_db::Entity<Store = #store>>() {} let _ = same_store::<#target>; }
+        }
+    };
     let reference_checks = authored.iter().filter_map(|field| {
         let reference = field.reference.as_ref()?;
         let target = &reference.target;
-        if matches!(reference.kind, field::ReferenceKind::Weak) {
-            return Some(quote! {
+        Some(match reference.kind {
+            field::ReferenceKind::Strong { .. } => same_store(target),
+            field::ReferenceKind::Weak => quote! {
                 { fn same_canister<S: ::ic_db::Store<Canister = <#store as ::ic_db::Store>::Canister>>() {}
                   let _ = same_canister::<<#target as ::ic_db::Entity>::Store>; }
-            });
-        }
-        Some(quote! {
-            { fn same_store<T: ::ic_db::Entity<Store = #store>>() {} let _ = same_store::<#target>; }
+            },
         })
-    });
+    }).chain(indexes.iter().filter_map(|index| index.reference.as_ref()).map(same_store));
     let list_links = authored.iter().filter(|f| f.reference.as_ref().is_some_and(|r| matches!(r.kind, field::ReferenceKind::Strong { .. })) && f.value.max_items.is_some()).map(|f| {
         let ident = &f.ident;
         let logical = &f.name;
@@ -837,7 +846,7 @@ fn expand(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             const FIELD_ORDER: &'static [u8] = &[#(#declaration_order),*];
             type Store = #store;
             type Key = #key_type;
-            fn declaration_path() -> &'static str { #(#reference_checks)* #( { fn same_store<T: ::ic_db::Entity<Store = #store>>() {} let _ = same_store::<#compound_targets>; } )* concat!(module_path!(), "::", stringify!(#name)) }
+            fn declaration_path() -> &'static str { #(#reference_checks)* concat!(module_path!(), "::", stringify!(#name)) }
             const SCHEMA: &'static ::ic_db::EntitySchema = &::ic_db::EntitySchema {
                 max_row_bytes: #max_row_bytes, id: ::ic_db::__private::handle(#logical_name), name: #logical_name, fields: &[#(#descriptions_fields),*], primary_key: &[#(#primary),*], auto_increment: #auto_increment,
                 indexes: &[#(#descriptions),*],

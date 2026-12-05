@@ -1,12 +1,12 @@
 //! Variable-size winners through the existing typed engine and job store.
 
-use super::{EntryId, open_jobs, runtime};
+use super::{EntryId, open_jobs, page_result, runtime};
 use crate::{
     open,
     schema::{BinaryObject, Document, EnvelopeRow},
 };
 use ic_db::design::prelude::*;
-use ic_db::{Batch, GroupCursor, GroupOrder, JobHandle, JobOutcome};
+use ic_db::{Batch, GroupOrder, GroupPage, JobHandle, JobStep};
 
 // job_values_write
 // Populate the value and text inputs for retained aggregates.
@@ -213,30 +213,19 @@ fn advance(
     // native oracle. No fixture-side comparison, sorting or aggregation.
     match operation {
         0 | 1 => {
-            let step = if operation == 0 {
-                query
-                    .group_min::<EntryId, Note>()
-                    .page(size as usize, cursor.as_ref())
-                    .resume(&mut jobs, &handle, sequence, now)?
+            let aggregate = if operation == 0 {
+                query.group_min::<EntryId, Note>()
             } else {
-                query
-                    .group_max::<EntryId, Note>()
-                    .page(size as usize, cursor.as_ref())
-                    .resume(&mut jobs, &handle, sequence, now)?
+                query.group_max::<EntryId, Note>()
             };
+            let step = aggregate
+                .page(size as usize, cursor.as_ref())
+                .resume(&mut jobs, &handle, sequence, now)?;
 
-            Ok(response(step, |page| {
+            Ok(response(step, |row| {
                 (
-                    page.rows
-                        .into_iter()
-                        .map(|row| {
-                            (
-                                row.key.entry_id,
-                                row.value.and_then(|v| v.note).map(String::into_bytes),
-                            )
-                        })
-                        .collect::<Vec<_>>(),
-                    page.next,
+                    row.key.entry_id,
+                    row.value.and_then(|v| v.note).map(String::into_bytes),
                 )
             }))
         }
@@ -249,15 +238,7 @@ fn advance(
                 .group_max::<IdText, Text>()
                 .page(size as usize, cursor.as_ref())
                 .resume(&mut jobs, &handle, sequence, now)?,
-            |page| {
-                (
-                    page.rows
-                        .into_iter()
-                        .map(|row| (row.key.id, row.value.map(|v| v.a.into_bytes())))
-                        .collect::<Vec<_>>(),
-                    page.next,
-                )
-            },
+            |row| (row.key.id, row.value.map(|v| v.a.into_bytes())),
         )),
         3 => Ok(response(
             db.query::<BinaryObject>()
@@ -268,34 +249,17 @@ fn advance(
                 .group_max::<Id, Payload>()
                 .page(size as usize, cursor.as_ref())
                 .resume(&mut jobs, &handle, sequence, now)?,
-            |page| {
-                (
-                    page.rows
-                        .into_iter()
-                        .map(|row| (row.key.id, row.value.map(|v| v.payload)))
-                        .collect(),
-                    page.next,
-                )
-            },
+            |row| (row.key.id, row.value.map(|v| v.payload)),
         )),
         _ => Err(ic_db::Error::InvalidQuery),
     }
 }
 
 fn response<T>(
-    step: ic_db::JobStep<T>,
-    map: impl FnOnce(T) -> (Vec<(u64, Option<Vec<u8>>)>, Option<GroupCursor>),
+    step: JobStep<GroupPage<T>>,
+    render: impl FnMut(T) -> (u64, Option<Vec<u8>>),
 ) -> Response {
-    let (phase, rows, next) = match step.outcome {
-        JobOutcome::Running => (0, vec![], None),
-        JobOutcome::Complete(value) => {
-            let (rows, next) = map(value);
-
-            (1, rows, next.map(|c| c.to_bytes()))
-        }
-        JobOutcome::Invalidated => (2, vec![], None),
-        JobOutcome::Expired => (3, vec![], None),
-    };
+    let (phase, rows, next) = page_result(step.outcome, render);
 
     (step.sequence, phase, rows, next, step.examined)
 }

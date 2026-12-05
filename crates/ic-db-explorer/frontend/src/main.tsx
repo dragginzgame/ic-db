@@ -1,3 +1,4 @@
+import { Pager } from "./components/Pager";
 import { useCursorHistory } from "./useCursorHistory";
 import { useRead } from "./useRead";
 import { useCallback, useMemo, useState } from "react";
@@ -134,28 +135,16 @@ function EntityTables({ entity, store, lookup, targetStore }: {
   }
   const rank = (field: Field) => columnOrder.get(field.name) ?? Infinity;
   const orderedFields = [...entity.fields].sort((a, b) => rank(a) - rank(b));
+  const nextCursor = page?.next;
   return (
     <>
       <section aria-label="Stored records" className="records">
         <div className="section-line">
           <h2>Records</h2>
-          <div className="pager">
-            <button
-              disabled={history.pageNumber === 1}
-              onClick={history.previous}
-            >
-              Previous
-            </button>
-            <span>Page {history.pageNumber}</span>
-            <button
-              disabled={!page?.next}
-              onClick={() => {
-                if (page?.next) history.next(cursorHex(page.next));
-              }}
-            >
-              Next
-            </button>
-          </div>
+          <Pager
+            history={history}
+            next={nextCursor ? () => history.next(cursorHex(nextCursor)) : undefined}
+          />
         </div>
         {documents && (
           <label>

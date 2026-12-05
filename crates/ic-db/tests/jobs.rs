@@ -2767,9 +2767,22 @@ fn retained_distinct_preserves_first_index_occurrence_and_rejects_duplicate_chec
     let key = StableKey::parse("test.jobs.v1").unwrap();
     let raw = runtime.open_memory(&key).unwrap();
     let mut record = raw_frame(&raw, 1);
-    // The last projected Int128 is present. Turn it into a duplicate of the first.
+    // The checkpoint stores three framed projections in first-seen order.
+    let mut payload = vec![3];
+    for amount in [Some(8_i128), None, Some(9)] {
+        let size = if amount.is_some() { 17_u32 } else { 1 };
+        payload.extend(size.to_le_bytes());
+        payload.push(u8::from(amount.is_some()));
+        if let Some(value) = amount {
+            payload.extend(value.to_le_bytes());
+        }
+    }
+    let mut framed = (payload.len() as u32).to_le_bytes().to_vec();
+    framed.extend(payload);
+    assert!(record.ends_with(&framed));
+
+    // Turn the final value into a duplicate of the first.
     let tail = record.len() - 16;
-    assert_eq!(&record[tail..], &9_i128.to_le_bytes());
     record[tail..].copy_from_slice(&8_i128.to_le_bytes());
     set_raw_frame(&raw, 1, &record);
     drop(raw);

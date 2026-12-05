@@ -185,10 +185,9 @@ pub(super) fn equality_transfers<'a>(
 // A fixed member does not fix its parent. Only complete top-level fields
 // can be omitted from a projected tuple's comparison key.
 pub(super) fn fixed_fields(entity: &EntitySchema, request: &Request<'_>, plan: &Plan<'_>) -> u32 {
-    let prefix = plan
-        .index
-        .map_or(&[][..], |index| &index.fields[..plan.fixed_components]);
-    let mut fields = prefix
+    let mut fields = plan
+        .path()
+        .fixed_index_fields()
         .iter()
         .filter_map(|name| entity.field_position(name))
         .fold(0, |mask, pos| mask | (1 << pos));

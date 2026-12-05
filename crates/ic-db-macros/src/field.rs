@@ -612,57 +612,46 @@ pub(super) fn parse_item(meta: &Meta) -> syn::Result<Kind> {
             ));
         }
     }
+    let error = |message: &str| syn::Error::new_spanned(meta, message);
     if let Some(path) = named {
-        if prim.is_some() || max.is_some() || scale.is_some() {
-            return Err(syn::Error::new_spanned(
-                meta,
+        return match (prim, max, scale) {
+            (None, None, None) => Ok(Kind::Named(path, indirect)),
+            _ => Err(error(
                 "named types cannot also declare prim, max_bytes or scale",
-            ));
-        }
-
-        return Ok(Kind::Named(path, indirect));
+            )),
+        };
     }
     if indirect {
-        return Err(syn::Error::new_spanned(
-            meta,
-            "indirect currently requires a named type",
-        ));
-    }
-    if prim.as_deref() == Some("Decimal") && max.is_none() {
-        return scale
-            .map(Kind::Decimal)
-            .ok_or_else(|| syn::Error::new_spanned(meta, "Decimal requires scale"));
-    }
-    if scale.is_some() {
-        return Err(syn::Error::new_spanned(
-            meta,
-            "scale is only supported for Decimal without max_bytes",
-        ));
+        return Err(error("indirect currently requires a named type"));
     }
 
-    if max.is_none()
-        && let Some(integer) = INTEGERS
-            .iter()
-            .find(|kind| Some(kind.schema) == prim.as_deref())
-    {
-        return Ok(Kind::Integer(integer));
-    }
-    if max.is_none()
-        && let Some(scalar) = prim.as_deref().and_then(Scalar::parse)
-    {
-        return Ok(Kind::Scalar(scalar));
-    }
-    match (prim.as_deref(), max) {
-        (Some("Bool"), None) => Ok(Kind::Bool),
-        (Some("Principal"), None) => Ok(Kind::Principal),
-        (Some("Text"), Some(max)) => Ok(Kind::Text(max)),
-        (Some("Text"), None) => Err(syn::Error::new_spanned(meta, "Text requires max_bytes")),
-        (Some("Blob"), Some(max)) => Ok(Kind::Blob(max)),
-        (Some("Blob"), None) => Err(syn::Error::new_spanned(meta, "Blob requires max_bytes")),
-        _ => Err(syn::Error::new_spanned(
-            meta,
+    let unsupported = || {
+        error(
             "supported here: Nat/Int8/16/32/64/128, U256, Ulid, Date, Timestamp, Duration, Decimal(scale), Float32/Float64, Bool, Principal, Subaccount, Account, Text(max_bytes), Blob(max_bytes); other types remain unimplemented",
+        )
+    };
+    match (prim.as_deref(), max, scale) {
+        (Some("Decimal"), None, scale) => scale
+            .map(Kind::Decimal)
+            .ok_or_else(|| error("Decimal requires scale")),
+        (_, _, Some(_)) => Err(error(
+            "scale is only supported for Decimal without max_bytes",
         )),
+        (Some("Text"), max, None) => max
+            .map(Kind::Text)
+            .ok_or_else(|| error("Text requires max_bytes")),
+        (Some("Blob"), max, None) => max
+            .map(Kind::Blob)
+            .ok_or_else(|| error("Blob requires max_bytes")),
+        (Some("Bool"), None, None) => Ok(Kind::Bool),
+        (Some("Principal"), None, None) => Ok(Kind::Principal),
+        (Some(name), None, None) => INTEGERS
+            .iter()
+            .find(|kind| kind.schema == name)
+            .map(Kind::Integer)
+            .or_else(|| Scalar::parse(name).map(Kind::Scalar))
+            .ok_or_else(unsupported),
+        _ => Err(unsupported()),
     }
 }
 

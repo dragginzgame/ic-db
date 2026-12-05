@@ -1,22 +1,12 @@
 //! Named scalar/unit-enum sets; field parsing and codecs retain their existing owner.
 
-use super::{
-    declaration,
-    field::{ParsedValue, parse_max_items},
-    wrapped::{WrapperOptions, options},
-};
+use super::{declaration, wrapped};
 use proc_macro2::TokenStream;
 use quote::quote;
 
 pub(super) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
     let item = declaration(item, "set")?;
-    let WrapperOptions {
-        name,
-        kind,
-        extra: max,
-    } = options(args, &item.ident, "set", "max_items", parse_max_items)?;
-    let max = max.ok_or_else(|| syn::Error::new_spanned(&item.ident, "set requires max_items"))?;
-    let field = ParsedValue::required(kind);
+    let (name, field, max) = wrapped::collection_options(args, &item.ident, "set")?;
     let ty = field.rust_type();
     let description = field.type_description();
     let (write, read) = field.codec(&quote!(value));
@@ -24,7 +14,7 @@ pub(super) fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenS
     let visibility = item.vis;
     let attrs = crate::schema_attrs(&item.attrs)?;
 
-    let codec = super::wrapped::value_impl(
+    let codec = wrapped::value_impl(
         &ident,
         &name,
         &quote!(::ic_db::TypeBody::Set { item: #description, max_items: #max }),

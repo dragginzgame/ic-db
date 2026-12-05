@@ -528,9 +528,8 @@ impl EntitySchema {
                     Some(position) => ResolvedField::direct(position),
                     None => ResolvedField::resolve_member(self, name).ok_or(Error::Corrupt)?,
                 };
-                field.with_value(self, bytes, keys, spans, |value, optional| {
-                    *slot = key::IndexComponent { value, optional };
-                })?;
+                slot.value = field.read(self, bytes, keys, spans)?;
+                slot.optional = field.optional(self);
                 if slot.value == IndexValue::Absent && !slot.optional {
                     return Err(Error::Corrupt);
                 }

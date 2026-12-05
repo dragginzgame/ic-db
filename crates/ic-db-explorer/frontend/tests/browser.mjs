@@ -243,6 +243,9 @@ try {
   await page.getByRole("heading",{name:"Entry",exact:true}).waitFor();
   await data.locator("tbody tr").first().waitFor();
   assert.equal(await data.locator("tbody tr").count(),1);
+  await page.route("**/api/browse", route => route.fulfill({ status: 503, body: "" }), { times: 1 });
+  await page.reload();
+  await data.getByRole("alert").filter({ hasText: "Service Unavailable" }).waitFor();
   const subaccount = key => page.request.post(base + "/api/browse", {
     data: {store: "RecordsStore", entity: "SubaccountKey", key: [key], rows: 1, bytes: 4096},
   });

@@ -1,6 +1,7 @@
 //! Read-only, schema-driven pages from one admitted store.
 use super::{Database, Decoder, Error, Memory, Projection, QueryCursor, Request};
 use crate::codec::FieldSpan;
+use crate::primary::{KeyComponent, RowKey};
 use crate::{FieldSchema, FieldType, IndexValue, TypeBody};
 
 /// Application-owned exposure rule for one entity in an already selected store.
@@ -230,13 +231,14 @@ impl<M: Memory> Database<M> {
                     if parts.len() != entity.primary_key.len() {
                         return Err(Error::InvalidOperand);
                     }
-                    let mut values = [IndexValue::Absent; crate::schema::MAX_FIELDS];
-                    for (&name, &value) in entity.primary_key.iter().zip(parts) {
-                        let pos = entity.field_position(name).ok_or(Error::InvalidSchema)?;
-                        value.admit(entity.fields[pos].value, false)?;
-                        values[pos] = value;
-                    }
-                    let key = super::super::row_key(entity.id, entity.row_identity(&values)?);
+                    let mut parts = parts.iter();
+                    let identity = RowKey::from_fields(entity.primary_key, |name| {
+                        let field = entity.field_by_name(name).ok_or(Error::InvalidSchema)?;
+                        let &value = parts.next().ok_or(Error::InvalidOperand)?;
+                        value.admit(field.value, false)?;
+                        KeyComponent::from_index(value)
+                    })?;
+                    let key = super::super::row_key(entity.id, identity);
                     Some((
                         std::ops::Bound::Included(key.clone()),
                         std::ops::Bound::Included(key),

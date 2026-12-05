@@ -593,6 +593,10 @@ async fn projected_bulk_lookup_matches_full_and_fluent_reads() {
             "scattered-misses",
             (0..32).rev().map(|i| 35 + 16 * i).collect(),
         ),
+        (
+            "shuffled-hits",
+            (0..32).map(|i| 34 + 16 * ((i * 13) % 32)).collect(),
+        ),
         ("one-repeated-hit", vec![34; 32]),
         ("100-distinct", (0..100).map(|i| 34 + 4 * i).collect()),
         (

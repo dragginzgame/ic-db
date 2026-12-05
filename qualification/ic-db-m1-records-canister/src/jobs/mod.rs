@@ -170,15 +170,9 @@ fn job_advance(
             .resume(&mut jobs, &handle, sequence, now)
             .map(|s| {
                 progress(s, |rows| {
-                    Some(
-                        rows.rows
-                            .into_iter()
-                            .map(|row| {
-                                format!("{}:{}", row.key.category, row.value.unwrap().amount)
-                            })
-                            .collect::<Vec<_>>()
-                            .join(","),
-                    )
+                    Some(group_text(rows, |row| {
+                        format!("{}:{}", row.key.category, row.value.unwrap().amount)
+                    }))
                 })
             }),
         5 => query
@@ -187,15 +181,9 @@ fn job_advance(
             .resume(&mut jobs, &handle, sequence, now)
             .map(|s| {
                 progress(s, |rows| {
-                    Some(
-                        rows.rows
-                            .into_iter()
-                            .map(|row| {
-                                format!("{}:{}", row.key.category, row.value.unwrap().amount)
-                            })
-                            .collect::<Vec<_>>()
-                            .join(","),
-                    )
+                    Some(group_text(rows, |row| {
+                        format!("{}:{}", row.key.category, row.value.unwrap().amount)
+                    }))
                 })
             }),
         6 => db
@@ -213,13 +201,9 @@ fn job_advance(
             .resume(&mut jobs, &handle, sequence, now)
             .map(|s| {
                 progress(s, |rows| {
-                    Some(
-                        rows.rows
-                            .into_iter()
-                            .map(|row| format!("{}:{}", row.key.entry_id, row.count))
-                            .collect::<Vec<_>>()
-                            .join(","),
-                    )
+                    Some(group_text(rows, |row| {
+                        format!("{}:{}", row.key.entry_id, row.count)
+                    }))
                 })
             }),
         8 => query
@@ -253,21 +237,15 @@ fn job_advance(
             .map(|step| {
                 progress(step, |page| {
                     assert!(page.next.is_none());
-                    Some(
-                        page.rows
-                            .into_iter()
-                            .map(|group| {
-                                format!(
-                                    "{}:{}:{}:{}",
-                                    group.key.timestamp.as_millis(),
-                                    group.count,
-                                    group.sum.unwrap().duration.as_millis(),
-                                    group.average.unwrap().duration.as_millis()
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                            .join(","),
-                    )
+                    Some(group_text(page, |group| {
+                        format!(
+                            "{}:{}:{}:{}",
+                            group.key.timestamp.as_millis(),
+                            group.count,
+                            group.sum.unwrap().duration.as_millis(),
+                            group.average.unwrap().duration.as_millis()
+                        )
+                    }))
                 })
             }),
         _ => Err(ic_db::Error::InvalidQuery),
@@ -607,15 +585,19 @@ fn query(db: &Database, operation: u8) -> Query<'_, Entry> {
 type Response = (u64, u64, u64, u64, u8, Option<String>, u64);
 type AdvanceRequest = (Vec<u8>, u8, u64, u32, i64, u64, bool);
 type Progress = (u64, u64, u64, u64, u8, Option<String>);
+fn group_text<T>(page: ic_db::GroupPage<T>, render: impl FnMut(T) -> String) -> String {
+    page.rows
+        .into_iter()
+        .map(render)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 fn category_counts(step: JobStep<ic_db::GroupPage<ic_db::GroupCount<Category>>>) -> Progress {
     progress(step, |page| {
-        Some(
-            page.rows
-                .into_iter()
-                .map(|row| format!("{}:{}", row.key.category, row.count))
-                .collect::<Vec<_>>()
-                .join(","),
-        )
+        Some(group_text(page, |row| {
+            format!("{}:{}", row.key.category, row.count)
+        }))
     })
 }
 

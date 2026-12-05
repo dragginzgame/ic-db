@@ -100,7 +100,15 @@ pub struct GroupBounds {
 
 /// Actions in the fixed local migration demonstration.
 #[derive(
-    Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, strum::FromRepr, strum::IntoStaticStr,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::FromRepr,
+    strum::IntoStaticStr,
 )]
 #[repr(u8)]
 #[serde(from = "u8")]
@@ -130,12 +138,6 @@ pub enum MigrationAction {
 impl From<u8> for MigrationAction {
     fn from(value: u8) -> Self {
         Self::from_repr(value).unwrap_or(Self::Unknown)
-    }
-}
-
-impl serde::Serialize for MigrationAction {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_unit_variant("MigrationAction", *self as u32, self.into())
     }
 }
 

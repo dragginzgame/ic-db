@@ -1,11 +1,10 @@
 //! Projected equality: adjacent live pages or one bounded complete collection.
 
 use super::{
-    INDEX_PREFIX_BYTES, MAX_DISTINCT_VALUES, Plan, Request, admit_ordered_fields, admit_output,
-    comparison_key, consume_index_component, copy_projection, projection_size, retain_row_bytes,
+    MAX_DISTINCT_VALUES, Plan, Request, admit_ordered_fields, admit_output, comparison_key,
+    copy_projection, projection_size, retain_row_bytes, split_index_key,
 };
-use crate::codec::FieldSpan;
-use crate::{EntitySchema, Error, IndexSchema, IndexValue};
+use crate::{EntitySchema, Error, IndexSchema};
 
 // Sorted lookup keys. Inserting a new tuple moves at most 31 handles.
 pub(super) type DistinctKeys = Vec<Box<[u8]>>;
@@ -71,8 +70,7 @@ pub(super) fn admit(
         return Ok(Strategy::Identity);
     }
     // Fixed fields and projected fields together can identify one matching owner.
-    let index = plan.index;
-    let fixed = plan.fixed_components;
+    let super::order::PathRef { index, fixed, .. } = plan.path();
     let fields = index.map_or(&[][..], |selected| selected.fields);
     let (prefix_fields, suffix_fields) = fields.split_at(fixed);
     let constants = super::fixed::fixed_fields(entity, request, plan);
@@ -185,14 +183,8 @@ pub(super) fn boundary<'a>(
         return Ok(Some(&[]));
     }
     let index = index.ok_or(Error::InvalidQuery)?;
-    let mut remaining = position
-        .get(INDEX_PREFIX_BYTES..)
-        .ok_or(Error::InvalidCursor)?;
-    for name in index.fields.iter().take(components) {
-        consume_index_component(entity, index, name, &mut remaining)?;
-    }
-
-    Ok(Some(&position[..position.len() - remaining.len()]))
+    let (prefix, _) = split_index_key(entity, index, position, components)?;
+    Ok(Some(prefix))
 }
 
 // Only canonical comparison keys and the first matching projected bytes are kept.
@@ -219,13 +211,16 @@ impl Collection {
 
     pub(super) fn push(
         &mut self,
-        entity: &EntitySchema,
+        row: &super::ScanRow<'_>,
         request: &Request<'_>,
-        values: &[IndexValue<'_>],
-        bytes: &[u8],
-        spans: &[FieldSpan],
         scratch: &mut Vec<u8>,
     ) -> Result<(), Error> {
+        let super::ScanRow {
+            entity,
+            bytes,
+            values,
+            spans,
+        } = *row;
         comparison_key(entity, self.key_fields, values, scratch)?;
         let Err(position) = self
             .seen

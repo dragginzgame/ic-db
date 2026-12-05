@@ -164,7 +164,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         start(
             jobs,
             expected,
-            read_revision(&self.db.read()?.map, E::SCHEMA)?,
+            &self,
             now,
             expires,
             &Accumulator::Scalar(&mut reducer),
@@ -222,7 +222,7 @@ impl<E: Entity, M: Memory> Query<'_, E, M> {
         start(
             jobs,
             binding(&plan, &reducer)?,
-            read_revision(&self.db.read()?.map, E::SCHEMA)?,
+            self,
             now,
             expires,
             &Accumulator::Scalar(&mut reducer),
@@ -329,14 +329,16 @@ fn binding(plan: &Plan<'_>, reducer: &Reducer) -> Result<[u8; 32], Error> {
     Ok(hash.finalize().into())
 }
 
-fn start<M: Memory>(
+fn start<E: Entity, M: Memory>(
     jobs: &mut AggregateJobs<M>,
     binding: [u8; 32],
-    revision: u64,
+    query: &Query<'_, E, M>,
     now: Timestamp,
     expires: Timestamp,
     accumulator: &Accumulator<'_>,
 ) -> Result<JobHandle, Error> {
+    let db = query.db.read()?;
+    let revision = read_revision(&db.map, query.schema)?;
     let lifetime = expires
         .as_millis()
         .checked_sub(now.as_millis())

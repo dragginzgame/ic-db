@@ -1,3 +1,4 @@
+import { Pager } from "./Pager";
 import { useCursorHistory } from "../useCursorHistory";
 import { useRead } from "../useRead";
 import { useCallback } from "react";
@@ -29,6 +30,7 @@ export function RelatedRecords({
     return { lines: page.rows.map((doc) => `${doc.title} · Score ${doc.score}`), next: page.next };
   }, [kind, id, after]));
   const title = kind === "Entry" ? `Entry ${id}` : `Documents for Entry ${id}`;
+  const nextCursor = result?.next;
   return (
     <section aria-label={title}>
       <div className="section-line">
@@ -49,23 +51,11 @@ export function RelatedRecords({
         <p>No documents on this page.</p>
       )}
       {kind === "Documents" && (
-        <div className="pager">
-          <button
-            disabled={history.pageNumber === 1}
-            onClick={history.previous}
-          >
-            Previous documents
-          </button>
-          <span>Page {history.pageNumber}</span>
-          <button
-            disabled={!result?.next}
-            onClick={() =>
-              result?.next && history.next(cursorHex(result.next))
-            }
-          >
-            Next documents
-          </button>
-        </div>
+        <Pager
+          history={history}
+          subject="documents"
+          next={nextCursor ? () => history.next(cursorHex(nextCursor)) : undefined}
+        />
       )}
     </section>
   );

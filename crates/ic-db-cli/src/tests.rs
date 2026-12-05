@@ -81,6 +81,28 @@ fn compound_filter_errors_are_reported_at_command_admission() {
 }
 
 #[test]
+fn query_and_aggregate_keep_their_own_defaults() {
+    let Some(Action::Query(query)) = parse_console_line("query").unwrap() else {
+        panic!("expected a query");
+    };
+    assert_eq!(query.entity, "Entry");
+    assert_eq!(query.select.to_string(), "full");
+    assert_eq!((query.work, query.limit), (128, 3));
+
+    assert!(parse_console_line("aggregate").is_err());
+    let Some(Action::Aggregate {
+        selection,
+        work,
+        page_size,
+    }) = parse_console_line("aggregate Entry").unwrap()
+    else {
+        panic!("expected a retained aggregate");
+    };
+    assert_eq!(selection.select.to_string(), "count");
+    assert_eq!((work, selection.limit, page_size), (2, 32, 2));
+}
+
+#[test]
 fn console_help_uses_claps_help_subcommand() {
     for command in ["help", "help query", "help aggregate"] {
         let error = parse_console_line(command).err().unwrap();

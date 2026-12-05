@@ -543,13 +543,16 @@ pub(crate) fn consume_component(
     consume(bytes, field.value)
 }
 
-pub(crate) fn split_owner(bytes: &[u8]) -> Result<(&[u8], &[u8]), Error> {
+pub(crate) fn read_owner<'a>(bytes: &mut &'a [u8]) -> Result<&'a [u8], Error> {
     let (&len, rest) = bytes.split_first().ok_or(Error::Corrupt)?;
     if usize::from(len) > crate::codec::MAX_PRINCIPAL_BYTES {
         return Err(Error::Corrupt);
     }
-    rest.split_at_checked(usize::from(len))
-        .ok_or(Error::Corrupt)
+    let (owner, tail) = rest
+        .split_at_checked(usize::from(len))
+        .ok_or(Error::Corrupt)?;
+    *bytes = tail;
+    Ok(owner)
 }
 
 pub(crate) fn read_unit_ordinal(
@@ -621,20 +624,18 @@ fn consume(bytes: &mut &[u8], field: FieldType) -> Result<(), Error> {
         return Err(Error::Corrupt);
     }
     if field == FieldType::Subaccount {
-        *bytes = crate::codec::split_subaccount(bytes)?.1;
+        crate::codec::read_subaccount(bytes)?;
         return Ok(());
     }
     if matches!(field, FieldType::Principal | FieldType::Account) {
-        let (owner, rest) = split_owner(bytes)?;
+        let owner = read_owner(bytes)?;
         if let Some(crate::NewtypeRule::NonAnonymous) = rule {
             let principal = Principal::try_from_slice(owner).map_err(|_| Error::Corrupt)?;
             crate::NonAnonymousPrincipal::try_from(principal).map_err(|_| Error::Corrupt)?;
         }
-        *bytes = if field == FieldType::Account {
-            crate::codec::split_subaccount(rest)?.1
-        } else {
-            rest
-        };
+        if field == FieldType::Account {
+            crate::codec::read_subaccount(bytes)?;
+        }
         return Ok(());
     }
     let width = fixed_width(field).ok_or(Error::Corrupt)?;

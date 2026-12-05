@@ -277,16 +277,17 @@ impl KeyComponent {
             FieldType::U256 => Ok(Self::U256(U256::from_be_bytes(integer(bytes, 0)?))),
             FieldType::Ulid => Ok(Self::Ulid(Ulid::from_bytes(integer(bytes, 0)?))),
             FieldType::Subaccount => Ok(Self::Subaccount(
-                read_subaccount(bytes)?.unwrap_or_default(),
+                crate::codec::read_subaccount(bytes)?
+                    .copied()
+                    .unwrap_or_default(),
             )),
             FieldType::Principal | FieldType::Account => {
-                let (owner, suffix) = crate::key::split_owner(bytes)?;
+                let owner = crate::key::read_owner(bytes)?;
                 let owner = Principal::try_from_slice(owner).map_err(|_| Error::Corrupt)?;
-                *bytes = suffix;
                 if field == FieldType::Account {
                     Ok(Self::Account(Account {
                         owner,
-                        subaccount: read_subaccount(bytes)?,
+                        subaccount: crate::codec::read_subaccount(bytes)?.copied(),
                     }))
                 } else {
                     Ok(Self::Principal(owner))
@@ -295,12 +296,6 @@ impl KeyComponent {
             _ => Err(Error::Corrupt),
         }
     }
-}
-
-fn read_subaccount(bytes: &mut &[u8]) -> Result<Option<Subaccount>, Error> {
-    let (sub, rest) = crate::codec::split_subaccount(bytes)?;
-    *bytes = rest;
-    Ok(sub.copied())
 }
 
 // Keep scalar query operands independent of complete row identities.

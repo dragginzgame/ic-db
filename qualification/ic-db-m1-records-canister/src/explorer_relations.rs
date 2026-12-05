@@ -4,7 +4,7 @@ use ic_db_cli::fixture_codec::method;
 
 use ic_db_cli::relations::{DocumentPage, DocumentRow, Documents, EntryRow};
 
-fn entry_row(row: Entry) -> EntryRow {
+fn entry_row(row: &Entry) -> EntryRow {
     EntryRow {
         id: row.id.to_string(),
         category: row.category.to_string(),
@@ -22,7 +22,7 @@ fn entry_row(row: Entry) -> EntryRow {
 fn explorer_entry(id: u64) -> Result<Option<EntryRow>, String> {
     open(&runtime())
         .get::<Entry>(id)
-        .map(|row| row.map(entry_row))
+        .map(|row| row.as_ref().map(entry_row))
         .map_err(message)
 }
 
@@ -64,12 +64,15 @@ fn explorer_documents(
     } else {
         Vec::new()
     };
-    let mut entries = entries.into_iter();
+    let mut entries = entries.iter();
     let mut rows = Vec::with_capacity(page.rows.len());
     for row in page.rows {
         let entry = if include_entry {
             Some(entry_row(
-                entries.next().flatten().ok_or("Missing referenced entry")?,
+                entries
+                    .next()
+                    .and_then(Option::as_ref)
+                    .ok_or("Missing referenced entry")?,
             ))
         } else {
             None

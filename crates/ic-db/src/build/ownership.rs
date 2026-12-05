@@ -66,13 +66,17 @@ impl Registry {
             return Err(Error::EmptyModule);
         }
         let (canisters, stores) = self.ownership(&subtree)?;
-        let mut entities_by_store: BTreeMap<_, Vec<_>> = stores
-            .iter()
-            .map(|store| (store.path, Vec::new()))
+        let mut groups: Vec<_> = stores
+            .into_iter()
+            .map(|store| (store, Vec::new()))
+            .collect();
+        let mut members_by_store: BTreeMap<_, _> = groups
+            .iter_mut()
+            .map(|(store, members)| (store.path, members))
             .collect();
         for entity in &self.nodes {
             if let Some(path) = entity.path.strip_prefix(&subtree) {
-                let members = entities_by_store.get_mut(entity.store).ok_or_else(|| {
+                let members = members_by_store.get_mut(entity.store).ok_or_else(|| {
                     Error::Ownership(format!(
                         "{} names missing store {}",
                         entity.path, entity.store
@@ -81,7 +85,7 @@ impl Registry {
                 members.push((path, entity.schema));
             }
         }
-        if !owned && stores.len() != 1 {
+        if !owned && groups.len() != 1 {
             return Err(Error::Ownership(format!(
                 "{source} requires one local store; use the producer-owned build for multiple stores"
             )));
@@ -94,17 +98,14 @@ impl Registry {
                 error
             }
         };
-        if let Some(first) = stores.first() {
+        if let Some((first, _)) = groups.first() {
             self.prepare(source)
                 .map_err(|error| context(error, first.path))?;
         }
-        let schemas = stores
+        let schemas = groups
             .into_iter()
-            .map(|store| {
-                let members = entities_by_store
-                    .get_mut(store.path)
-                    .expect("registered store");
-                let schema = SelectedSchema::admit(source, members)
+            .map(|(store, mut members)| {
+                let schema = SelectedSchema::admit(source, &mut members)
                     .map_err(|error| context(error, store.path))?;
                 Ok((store, schema))
             })

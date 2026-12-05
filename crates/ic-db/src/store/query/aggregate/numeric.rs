@@ -402,22 +402,12 @@ impl NumericAggregate {
         output: ValueSchema,
         selection: &super::Selection,
     ) -> Result<(Completed, bool), Error> {
-        let (sum_key, sum) = self
-            .encode_result(
-                output,
-                Operation::Sum,
-                selection.needs_summary_key(SummaryMeasure::Sum),
-            )?
-            .map(|value| (value.comparison_key, value.record_bytes))
-            .unzip();
-        let (avg_key, average) = self
-            .encode_result(
-                self.output,
-                Operation::Average,
-                selection.needs_summary_key(SummaryMeasure::Average),
-            )?
-            .map(|value| (value.comparison_key, value.record_bytes))
-            .unzip();
+        let encode = |output, operation, measure| {
+            self.encode_result(output, operation, selection.needs_summary_key(measure))
+                .map(|value| value.map(|v| (v.comparison_key, v.record_bytes)).unzip())
+        };
+        let (sum_key, sum) = encode(output, Operation::Sum, SummaryMeasure::Sum)?;
+        let (avg_key, average) = encode(self.output, Operation::Average, SummaryMeasure::Average)?;
         let count_key = self.count.to_be_bytes();
         let accepted = selection.accepts(|measure| match measure {
             Some(SummaryMeasure::Count) => Some(&count_key),

@@ -1,7 +1,7 @@
 //! Bounded pages over immutable completed groups; no additional durable state.
 
 use super::{
-    super::{Completed, GroupOrder, Groups, Reducer, admit_output},
+    super::{Completed, GroupOrder, Groups, admit_output},
     JobHandle, JobOutcome,
     storage::Record,
 };
@@ -104,52 +104,37 @@ pub(super) fn group_page<T>(
     handle: &JobHandle,
     decode: fn(&[u8], Completed) -> Result<T, Error>,
 ) -> Result<(GroupPage<T>, usize), Error> {
-    if groups.selection.order == GroupOrder::FirstOccurrence {
-        let keys = groups.first_occurrences()?;
-        let (selected, used) = select(keys.into_iter(), |key| key.len(), bytes, page, handle)?;
+    if groups.initial.is_none() {
+        let (selected, used) = select_keys(&groups, bytes, page, handle)?;
         return Ok((selected.try_map(|key| decode(key, Completed::Key))?, used));
     }
-    let (page, used) = select_rows(groups, limit, bytes, page, handle)?;
-
-    Ok((page.try_map(|(key, value)| decode(&key, value))?, used))
-}
-
-type EncodedPage = GroupPage<(Vec<u8>, Completed)>;
-
-// Keep traversal and ownership of the result buffers outside the typed conversion.
-#[inline(never)]
-fn select_rows(
-    groups: Groups,
-    limit: usize,
-    bytes: usize,
-    page: Option<PageRequest<'_>>,
-    handle: &JobHandle,
-) -> Result<(EncodedPage, usize), Error> {
-    if matches!(groups.initial, Reducer::Keys(_)) {
-        let mut keys = groups
-            .rows
-            .into_values()
-            .map(|(key, _)| (key, Completed::Key));
-        let mut reversed;
-        let ordered: &mut dyn ExactSizeIterator<Item = _> =
-            if groups.selection.order == GroupOrder::KeyDescending {
-                reversed = keys.rev();
-                &mut reversed
-            } else {
-                &mut keys
-            };
-
-        return select(ordered, |(key, _)| key.len(), bytes, page, handle);
-    }
-    // Finalize every group before selection; even an excluded overflow must refuse.
+    // Finalize every measure before selection; even an excluded overflow must refuse.
     let rows = groups.into_output(limit)?;
-    select(
+    let (selected, used) = select(
         rows.into_iter(),
         |(key, value)| key.len() + value.encoded_len(),
         bytes,
         page,
         handle,
-    )
+    )?;
+    Ok((selected.try_map(|(key, value)| decode(&key, value))?, used))
+}
+
+fn select_keys<'a>(
+    groups: &'a Groups,
+    bytes: usize,
+    page: Option<PageRequest<'_>>,
+    handle: &JobHandle,
+) -> Result<(GroupPage<&'a [u8]>, usize), Error> {
+    let select = |keys: &mut dyn ExactSizeIterator<Item = &'a [u8]>| {
+        select(keys, |key| key.len(), bytes, page, handle)
+    };
+    let mut keys = groups.rows.values().map(|(key, _)| key.as_slice());
+    match groups.selection.order {
+        GroupOrder::FirstOccurrence => select(&mut groups.first_occurrences()?.into_iter()),
+        GroupOrder::KeyDescending => select(&mut keys.rev()),
+        _ => select(&mut keys),
+    }
 }
 
 fn select<T>(
